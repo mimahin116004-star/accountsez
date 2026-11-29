@@ -30,9 +30,11 @@ interface Props {
   lang: Language;
   onSaveOpeningBalances: (opening: OpeningBalanceEntry) => void;
   onAddAdjustment: (adj: BalanceAdjustment) => void;
+  onDeleteAdjustment: (id: string) => void;
   onSaveExpense: (exp: ExpenseRecord, isEdit: boolean) => void;
   onDeleteExpense: (id: string) => void;
   onAddSettlement: (settlement: SettlementRecord) => void;
+  onDeleteSettlement: (id: string) => void;
   onSaveExpenseCategories: (cats: ExpenseCategory[]) => void;
   onAddTransfer: (tr: TransferRecord) => void;
   onDeleteTransfer: (id: string) => void;
@@ -45,9 +47,11 @@ export const CashBalanceView: React.FC<Props> = ({
   lang,
   onSaveOpeningBalances,
   onAddAdjustment,
+  onDeleteAdjustment,
   onSaveExpense,
   onDeleteExpense,
   onAddSettlement,
+  onDeleteSettlement,
   onSaveExpenseCategories,
   onAddTransfer,
   onDeleteTransfer,
@@ -117,6 +121,9 @@ export const CashBalanceView: React.FC<Props> = ({
     (e) =>
       !currentMonthCatIds.has(e.categoryId) &&
       ledger.profile.expenseCategories.find((c) => c.id === e.categoryId)?.isRecurring !== false
+  );
+  const expenseSettlementsInMonth = ledger.settlements.filter(
+    (st) => st.kind === 'expense' && st.date.slice(0, 7) === selectedMonth
   );
 
   const handleSaveOpeningSubmit = (e: React.FormEvent) => {
@@ -655,8 +662,8 @@ export const CashBalanceView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteTransfer(tr.id)}
-                        aria-label="Delete transfer"
-                        className="text-red-600 p-1 cursor-pointer"
+                        aria-label={`Delete transfer ${tr.amount}`}
+                        className="text-red-600 hover:bg-red-50 rounded p-1.5 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -666,6 +673,72 @@ export const CashBalanceView: React.FC<Props> = ({
               </div>
             )}
           </form>
+
+          {/* Recorded Balance Adjustments list (deletable) */}
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Scale className="w-4 h-4 text-[var(--accent-ink)]" />
+                <h3 className="text-base font-bold text-[var(--text-primary)]">
+                  {t('balanceAdjustments', lang)}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdjModal(true)}
+                className="text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+              >
+                + {lang === 'bn' ? 'সমন্বয় যোগ' : 'Add Adjustment'}
+              </button>
+            </div>
+            {monthSnapshot.adjustments.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)]">
+                {lang === 'bn'
+                  ? 'এই মাসে কোনো ব্যালেন্স সমন্বয় নেই।'
+                  : 'No balance adjustments recorded for this month.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] text-xs">
+                {monthSnapshot.adjustments.map((adj) => {
+                  const accLabel =
+                    accountOptions.find((a) => a.id === adj.account)?.label || adj.account;
+                  return (
+                    <div
+                      key={adj.id}
+                      className="flex items-center justify-between gap-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-[var(--text-primary)] truncate">
+                          {adj.reason}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {adj.date} · {accLabel}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <strong
+                          className={`font-mono-num ${
+                            adj.amount >= 0 ? 'text-emerald-700' : 'text-red-700'
+                          }`}
+                        >
+                          {adj.amount >= 0 ? '+' : ''}
+                          {formatBDT(adj.amount, lang)}
+                        </strong>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteAdjustment(adj.id)}
+                          aria-label={`Delete adjustment ${adj.reason}`}
+                          className="text-red-600 hover:bg-red-50 rounded p-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -736,7 +809,7 @@ export const CashBalanceView: React.FC<Props> = ({
                             {t('makePayment', lang)}
                           </button>
                         )}
-                        {fullExp && fullExp.monthKey === selectedMonth && (
+                        {fullExp && (fullExp.monthKey === selectedMonth || fullExp.date.slice(0, 7) === selectedMonth) && (
                           <>
                             <button
                               type="button"
@@ -750,7 +823,7 @@ export const CashBalanceView: React.FC<Props> = ({
                                 setExpPayments(fullExp.payments);
                                 setExpNote(fullExp.note || '');
                               }}
-                              aria-label="Edit expense"
+                              aria-label={`Edit expense ${item.categoryName}`}
                               className="p-1.5 text-[var(--text-secondary)] cursor-pointer"
                             >
                               <Edit2 className="w-4 h-4" />
@@ -758,7 +831,7 @@ export const CashBalanceView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => onDeleteExpense(fullExp.id)}
-                              aria-label="Delete expense"
+                              aria-label={`Delete expense ${item.categoryName}`}
                               className="p-1.5 text-red-600 cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -771,6 +844,46 @@ export const CashBalanceView: React.FC<Props> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {expenseSettlementsInMonth.length > 0 && (
+          <div className="border-t border-[var(--border-hairline)] px-5 py-4 space-y-2.5 bg-[var(--bg-subtle)]/30">
+            <h4 className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-wide">
+              {lang === 'bn' ? 'বকেয়া খরচ পরিশোধ তালিকা' : 'Expense Payment Settlements'}
+            </h4>
+            <div className="divide-y divide-[var(--border-hairline)] text-xs">
+              {expenseSettlementsInMonth.map((st) => {
+                const parentExp = ledger.expenses.find((e) => e.id === st.referenceId);
+                const accLabel =
+                  accountOptions.find((a) => a.id === st.accountId)?.label || st.accountId;
+                return (
+                  <div key={st.id} className="flex items-center justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {parentExp?.categoryName || st.note || (lang === 'bn' ? 'ব্যয় পরিশোধ' : 'Expense Settlement')}
+                      </span>
+                      <span className="text-[var(--text-muted)] ml-2">
+                        {st.date} · {accLabel}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <strong className="font-mono-num text-[var(--text-primary)]">
+                        {formatBDT(st.amount, lang)}
+                      </strong>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSettlement(st.id)}
+                        aria-label={`Delete expense settlement ${parentExp?.categoryName || st.amount}`}
+                        className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -847,12 +960,32 @@ export const CashBalanceView: React.FC<Props> = ({
                   />
                 </div>
               ))}
-              <button
-                type="submit"
-                className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
-              >
-                {t('save', lang)}
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                >
+                  {t('save', lang)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cleared: OpeningBalanceEntry = {
+                      monthKey: ledger.profile.initialMonthKey,
+                      cash: 0,
+                      bank: 0,
+                      bkash: 0,
+                      otherMfs: {},
+                    };
+                    setOpenDraft(cleared);
+                    onSaveOpeningBalances(cleared);
+                    setEditingOpening(false);
+                  }}
+                  className="min-h-[44px] px-4 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'সব ০-তে রিসেট করুন' : 'Clear / Reset'}
+                </button>
+              </div>
             </form>
           </div>
         </div>

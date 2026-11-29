@@ -33,6 +33,11 @@ import type {
 import { recomputeLedgerState } from './utils/accounting';
 import { safeFetchJson } from './utils/api';
 import { getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
+import {
+  LOCAL_OFFLINE_TOKEN,
+  localDemoAuth,
+  localSaveUserLedger,
+} from './utils/localAuthFallback';
 import { clearOfflineEnvelope, loadOfflineEnvelope, saveOfflineEnvelope } from './utils/offlineDb';
 
 export default function App() {
@@ -71,9 +76,25 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [dhakaToday]);
 
-  // Sync function (idempotent merge on server)
+  // Sync function (idempotent merge on server, or local IndexedDB persistence in static/offline mode)
   const syncWithServer = useCallback(
     async (targetLedger: LedgerData, targetDeleted: Record<string, string>, currentToken: string, activeUser: UserAccount) => {
+      if (currentToken === LOCAL_OFFLINE_TOKEN) {
+        try {
+          await localSaveUserLedger(activeUser.id, targetLedger);
+          await saveOfflineEnvelope({
+            user: activeUser,
+            ledger: targetLedger,
+            deletedIds: targetDeleted,
+            hasPendingSync: false,
+            lastSyncedAt: new Date().toISOString(),
+          });
+          setHasPendingSync(false);
+        } catch {
+          setHasPendingSync(true);
+        }
+        return;
+      }
       if (!navigator.onLine) {
         setHasPendingSync(true);
         return;
@@ -97,6 +118,9 @@ export default function App() {
           body: JSON.stringify({ ledger: targetLedger, deletedIds: targetDeleted }),
         });
         if (!res.ok || !res.data?.ledger) {
+          if (res.apiUnavailable) {
+            await localSaveUserLedger(activeUser.id, targetLedger).catch(() => {});
+          }
           setHasPendingSync(true);
           return;
         }
@@ -137,25 +161,60 @@ export default function App() {
         setHasPendingSync(offlineEnv.hasPendingSync);
       }
 
-      if (navigator.onLine) {
+      if (autostart) {
         try {
-          if (autostart) {
-            const demoRes = await safeFetchJson<{
-              token: string;
-              user: UserAccount;
-              ledger: LedgerData;
-            }>('/api/auth/demo', {
-              method: 'POST',
-              headers: { 'X-Requested-With': 'AccountsEZ' },
+          const demoRes = navigator.onLine
+            ? await safeFetchJson<{
+                token: string;
+                user: UserAccount;
+                ledger: LedgerData;
+              }>('/api/auth/demo', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'AccountsEZ' },
+              })
+            : { ok: false, status: 0, data: null, error: null, apiUnavailable: true };
+
+          const payload =
+            demoRes.ok && demoRes.data?.user
+              ? demoRes.data
+              : demoRes.apiUnavailable
+              ? await localDemoAuth()
+              : null;
+
+          if (payload && !cancelled) {
+            setToken(payload.token);
+            setUser(payload.user);
+            setLedger(payload.ledger);
+            setDeletedIds({});
+            setHasPendingSync(false);
+            await saveOfflineEnvelope({
+              user: payload.user,
+              ledger: payload.ledger,
+              deletedIds: {},
+              hasPendingSync: false,
+              lastSyncedAt: new Date().toISOString(),
             });
-            if (demoRes.ok && demoRes.data?.user) {
-              const data = demoRes.data;
-              if (!cancelled) {
-                setToken(data.token);
-                setUser(data.user);
+          }
+        } catch {
+          // ignore
+        }
+      } else if (navigator.onLine) {
+        try {
+          const meRes = await safeFetchJson<{
+            authenticated: boolean;
+            token?: string;
+            user: UserAccount | null;
+            ledger?: LedgerData;
+          }>('/api/auth/session');
+          if (meRes.ok && meRes.data) {
+            const data = meRes.data;
+            if (!cancelled && data.authenticated && data.user && data.ledger) {
+              if (data.token) setToken(data.token);
+              setUser(data.user);
+              if (offlineEnv && offlineEnv.hasPendingSync && offlineEnv.user.id === data.user.id) {
+                await syncWithServer(offlineEnv.ledger, offlineEnv.deletedIds || {}, data.token || '', data.user);
+              } else {
                 setLedger(data.ledger);
-                setDeletedIds({});
-                setHasPendingSync(false);
                 await saveOfflineEnvelope({
                   user: data.user,
                   ledger: data.ledger,
@@ -165,32 +224,9 @@ export default function App() {
                 });
               }
             }
-          } else {
-            const meRes = await safeFetchJson<{
-              authenticated: boolean;
-              token?: string;
-              user: UserAccount | null;
-              ledger?: LedgerData;
-            }>('/api/auth/session');
-            if (meRes.ok && meRes.data) {
-              const data = meRes.data;
-              if (!cancelled && data.authenticated && data.user && data.ledger) {
-                if (data.token) setToken(data.token);
-                setUser(data.user);
-                if (offlineEnv && offlineEnv.hasPendingSync && offlineEnv.user.id === data.user.id) {
-                  await syncWithServer(offlineEnv.ledger, offlineEnv.deletedIds || {}, data.token || '', data.user);
-                } else {
-                  setLedger(data.ledger);
-                  await saveOfflineEnvelope({
-                    user: data.user,
-                    ledger: data.ledger,
-                    deletedIds: {},
-                    hasPendingSync: false,
-                    lastSyncedAt: new Date().toISOString(),
-                  });
-                }
-              }
-            }
+          } else if (meRes.apiUnavailable && offlineEnv && !cancelled) {
+            setToken(LOCAL_OFFLINE_TOKEN);
+            setHasPendingSync(false);
           }
         } catch {
           // Offline fallback already loaded from IndexedDB
@@ -291,7 +327,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (navigator.onLine) {
+    if (navigator.onLine && token !== LOCAL_OFFLINE_TOKEN) {
       try {
         await fetch('/api/auth/logout', { method: 'POST' });
       } catch {
@@ -613,6 +649,26 @@ export default function App() {
               balanceAdjustments: [...prev.balanceAdjustments, adj],
             }));
           }}
+          onDeleteAdjustment={(adjId: string) => {
+            const target = ledger.balanceAdjustments.find((a) => a.id === adjId);
+            mutateLedger(
+              (prev) => ({
+                ...prev,
+                balanceAdjustments: prev.balanceAdjustments.filter((a) => a.id !== adjId),
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: 'delete',
+                    entityType: 'BalanceAdjustment',
+                    summary: `Deleted balance adjustment (${target?.account || ''} ${target?.amount || 0})`,
+                  },
+                ],
+              }),
+              adjId
+            );
+          }}
           onSaveExpense={(exp: ExpenseRecord, isEdit: boolean) => {
             mutateLedger((prev) => ({
               ...prev,
@@ -622,6 +678,10 @@ export default function App() {
             }));
           }}
           onDeleteExpense={(id: string) => {
+            const target = ledger.expenses.find((e) => e.id === id);
+            const removedSettlementIds = ledger.settlements
+              .filter((st) => st.kind === 'expense' && st.referenceId === id)
+              .map((st) => st.id);
             mutateLedger(
               (prev) => ({
                 ...prev,
@@ -629,8 +689,18 @@ export default function App() {
                 settlements: prev.settlements.filter(
                   (st) => !(st.kind === 'expense' && st.referenceId === id)
                 ),
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: 'delete',
+                    entityType: 'Expense',
+                    summary: `Deleted expense ${target?.categoryName || id} (${target?.totalAmount || 0})`,
+                  },
+                ],
               }),
-              id
+              [id, ...removedSettlementIds]
             );
           }}
           onAddSettlement={(settlement: SettlementRecord) => {
@@ -638,6 +708,26 @@ export default function App() {
               ...prev,
               settlements: [...prev.settlements, settlement],
             }));
+          }}
+          onDeleteSettlement={(settlementId: string) => {
+            const target = ledger.settlements.find((st) => st.id === settlementId);
+            mutateLedger(
+              (prev) => ({
+                ...prev,
+                settlements: prev.settlements.filter((st) => st.id !== settlementId),
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: 'delete',
+                    entityType: 'ExpenseSettlement',
+                    summary: `Deleted expense settlement (${target?.amount || 0})`,
+                  },
+                ],
+              }),
+              settlementId
+            );
           }}
           onSaveExpenseCategories={(cats: ExpenseCategory[]) => {
             mutateLedger((prev) => ({
@@ -652,10 +742,21 @@ export default function App() {
             }));
           }}
           onDeleteTransfer={(id: string) => {
+            const target = ledger.transfers.find((t) => t.id === id);
             mutateLedger(
               (prev) => ({
                 ...prev,
                 transfers: prev.transfers.filter((t) => t.id !== id),
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: 'delete',
+                    entityType: 'Transfer',
+                    summary: `Deleted transfer (${target?.fromAccount || ''} -> ${target?.toAccount || ''} ${target?.amount || 0})`,
+                  },
+                ],
               }),
               id
             );

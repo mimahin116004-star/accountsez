@@ -7,6 +7,7 @@ import {
   sumPaymentAllocation,
   validateSaleStock,
 } from './accounting';
+import { safeFetchJson } from './api';
 import { createDemoLedger, createEmptyLedger } from './demoSeed';
 
 test('Moving Weighted Average Cost & COGS calculate accurately across purchases and sales', () => {
@@ -262,3 +263,107 @@ test('Demo ledger computes cleanly with zero stock violations and valid AP/AR re
     demo.sales[0].totalPrice
   );
 });
+
+test('Deleting Cash Balance items (adjustments, transfers, expense settlements, expenses) reverts balances cleanly', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.openingBalances = { monthKey: '2026-11', cash: 10000, bank: 5000, bkash: 0, otherMfs: {} };
+
+  ledger.balanceAdjustments = [
+    {
+      id: 'adj1',
+      account: 'cash',
+      date: '2026-11-05',
+      amount: 1500,
+      reason: 'Petty cash top-up',
+      createdAt: '2026-11-05T10:00:00Z',
+    },
+  ];
+  ledger.transfers = [
+    {
+      id: 'tr1',
+      fromAccount: 'cash',
+      toAccount: 'bank',
+      amount: 2000,
+      date: '2026-11-06',
+      createdAt: '2026-11-06T10:00:00Z',
+    },
+  ];
+  ledger.expenses = [
+    {
+      id: 'exp1',
+      categoryId: 'rent',
+      categoryName: 'Rent',
+      monthKey: '2026-11',
+      date: '2026-11-07',
+      totalAmount: 3000,
+      isAdvanceRent: false,
+      advanceMonths: 1,
+      payments: { cash: 1000, bank: 0, bkash: 0, otherMfs: {}, credit: 2000 },
+      createdAt: '2026-11-07T10:00:00Z',
+      updatedAt: '2026-11-07T10:00:00Z',
+    },
+  ];
+  ledger.settlements = [
+    {
+      id: 'set_exp1',
+      kind: 'expense',
+      referenceId: 'exp1',
+      date: '2026-11-10',
+      amount: 1000,
+      accountId: 'bank',
+      createdAt: '2026-11-10T10:00:00Z',
+    },
+  ];
+
+  const withItems = recomputeLedgerState(ledger, '2026-11-15').months['2026-11'];
+  assert.equal(withItems.closingBalances.cash, 10000 + 1500 - 2000 - 1000); // 8500
+  assert.equal(withItems.closingBalances.bank, 5000 + 2000 - 1000); // 6000
+  assert.equal(withItems.unpaidExpensesTotal, 1000);
+
+  // Delete adjustment & transfer & expense settlement
+  ledger.balanceAdjustments = [];
+  ledger.transfers = [];
+  ledger.settlements = [];
+  const afterPartialDelete = recomputeLedgerState(ledger, '2026-11-15').months['2026-11'];
+  assert.equal(afterPartialDelete.closingBalances.cash, 9000); // 10000 - 1000
+  assert.equal(afterPartialDelete.closingBalances.bank, 5000);
+  assert.equal(afterPartialDelete.unpaidExpensesTotal, 2000);
+
+  // Delete expense too
+  ledger.expenses = [];
+  const afterAllDelete = recomputeLedgerState(ledger, '2026-11-15').months['2026-11'];
+  assert.equal(afterAllDelete.closingBalances.cash, 10000);
+  assert.equal(afterAllDelete.closingBalances.bank, 5000);
+  assert.equal(afterAllDelete.recognizedOperatingExpenses, 0);
+  assert.equal(afterAllDelete.unpaidExpensesTotal, 0);
+});
+
+test('safeFetchJson marks non-JSON 404 page errors as apiUnavailable=true without masking JSON API errors', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () =>
+      new Response('The page could not be found', {
+        status: 404,
+        headers: { 'Content-Type': 'text/plain' },
+      });
+    const missingApi = await safeFetchJson('/api/auth/login');
+    assert.equal(missingApi.ok, false);
+    assert.equal(missingApi.status, 404);
+    assert.equal(missingApi.apiUnavailable, true);
+
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ error: 'Invalid email or password' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const realAuthError = await safeFetchJson('/api/auth/login');
+    assert.equal(realAuthError.ok, false);
+    assert.equal(realAuthError.status, 401);
+    assert.equal(realAuthError.apiUnavailable, false);
+    assert.equal(realAuthError.error, 'Invalid email or password');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

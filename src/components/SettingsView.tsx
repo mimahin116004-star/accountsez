@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Download, Plus, Trash2, Upload } from 'lucide-react';
 import type { BusinessProfile, Language, LedgerData, MfsAccount, ThemeId, UserAccount } from '../types/ledger';
 import { safeFetchJson } from '../utils/api';
+import { LOCAL_OFFLINE_TOKEN, localChangePassword } from '../utils/localAuthFallback';
 import { t } from '../utils/i18n';
 import { THEME_PALETTES } from './BusinessSetupWizard';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -73,6 +74,22 @@ export const SettingsView: React.FC<Props> = ({
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPassMsg('');
+    if (token === LOCAL_OFFLINE_TOKEN) {
+      const localRes = await localChangePassword({
+        email: user.email,
+        currentPassword: currPass,
+        newPassword: newPass,
+      });
+      if (!localRes.ok) {
+        setPassMsg(localRes.error);
+        return;
+      }
+      setPassMsg(lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন হয়েছে।' : 'Password changed successfully.');
+      setCurrPass('');
+      setNewPass('');
+      return;
+    }
+
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Requested-With': 'AccountsEZ',
@@ -85,6 +102,21 @@ export const SettingsView: React.FC<Props> = ({
       headers,
       body: JSON.stringify({ currentPassword: currPass, newPassword: newPass }),
     });
+    if (res.apiUnavailable) {
+      const localRes = await localChangePassword({
+        email: user.email,
+        currentPassword: currPass,
+        newPassword: newPass,
+      });
+      if (!localRes.ok) {
+        setPassMsg(localRes.error);
+        return;
+      }
+      setPassMsg(lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন হয়েছে।' : 'Password changed successfully.');
+      setCurrPass('');
+      setNewPass('');
+      return;
+    }
     if (!res.ok) {
       setPassMsg(res.error || 'Unable to change password.');
       return;

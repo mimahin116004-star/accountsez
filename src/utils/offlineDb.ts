@@ -30,7 +30,7 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-async function idbGet<T>(key: string): Promise<T | null> {
+export async function idbGet<T>(key: string): Promise<T | null> {
   try {
     const db = await openDB();
     return await new Promise<T | null>((resolve, reject) => {
@@ -45,7 +45,7 @@ async function idbGet<T>(key: string): Promise<T | null> {
   }
 }
 
-async function idbSet<T>(key: string, value: T): Promise<void> {
+export async function idbSet<T>(key: string, value: T): Promise<void> {
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {
@@ -60,7 +60,7 @@ async function idbSet<T>(key: string, value: T): Promise<void> {
   }
 }
 
-async function idbDelete(key: string): Promise<void> {
+export async function idbDelete(key: string): Promise<void> {
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {

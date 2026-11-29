@@ -2,6 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, KeyRound, Languages, Mail, ShieldCheck } from 'lucide-react';
 import type { Language, LedgerData, UserAccount } from '../types/ledger';
 import { safeFetchJson } from '../utils/api';
+import {
+  localDemoAuth,
+  localForgotPassword,
+  localLogin,
+  localRegister,
+  localResetPassword,
+} from '../utils/localAuthFallback';
 
 interface Props {
   lang: Language;
@@ -126,6 +133,15 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
           body: JSON.stringify({ email: cleanEmail, password }),
         });
+        if (res.apiUnavailable) {
+          const localRes = await localLogin({ email: cleanEmail, password });
+          if (!localRes.ok) {
+            setError(localRes.error);
+            return;
+          }
+          onAuthenticated(localRes.data);
+          return;
+        }
         if (!res.ok || !res.data?.user) {
           setError(res.error || 'Login failed');
           return;
@@ -142,6 +158,20 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
             confirmPassword,
           }),
         });
+        if (res.apiUnavailable) {
+          const localRes = await localRegister({
+            fullName: fullName.trim(),
+            email: cleanEmail,
+            password,
+            confirmPassword,
+          });
+          if (!localRes.ok) {
+            setError(localRes.error);
+            return;
+          }
+          onAuthenticated(localRes.data);
+          return;
+        }
         if (!res.ok || !res.data?.user) {
           setError(res.error || 'Registration failed');
           return;
@@ -153,24 +183,32 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
           headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
           body: JSON.stringify({ email: cleanEmail }),
         });
-        if (!res.ok || !res.data?.ok) {
+        let forgotData = res.data;
+        if (res.apiUnavailable) {
+          const localRes = await localForgotPassword(cleanEmail);
+          if (!localRes.ok) {
+            setError(localRes.error);
+            return;
+          }
+          forgotData = localRes.data;
+        } else if (!res.ok || !res.data?.ok) {
           setError(res.error || 'Unable to send reset email');
           return;
         }
-        setPreviewEmail(res.data.previewEmail || null);
+        setPreviewEmail(forgotData?.previewEmail || null);
         setPassword('');
         setConfirmPassword('');
         setResetCode('');
         setResetToken('');
         setMode('reset');
         setSuccessMsg(
-          res.data.deliveryMode === 'email'
+          forgotData?.deliveryMode === 'email'
             ? lang === 'bn'
               ? `${cleanEmail} ঠিকানায় পাসওয়ার্ড রিসেট কোড ও লিংক পাঠানো হয়েছে। ইনবক্স দেখুন।`
               : `Password reset code & link sent to ${cleanEmail}. Please check your email inbox.`
             : lang === 'bn'
-            ? `${cleanEmail}-এর জন্য পাসওয়ার্ড রিসেট কোড তৈরি হয়েছে (নিচে প্রিভিউ দেখুন)।`
-            : `Password reset email prepared for ${cleanEmail}.`
+            ? `${cleanEmail}-এর জন্য পাসওয়ার্ড রিসেট কোড তৈরি হয়েছে (নিচে দেখুন)।`
+            : `Password reset code prepared for ${cleanEmail}.`
         );
       } else {
         const res = await safeFetchJson<ResetApiPayload>('/api/auth/reset-password', {
@@ -184,7 +222,18 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
             confirmPassword,
           }),
         });
-        if (!res.ok || !res.data?.ok) {
+        if (res.apiUnavailable) {
+          const localRes = await localResetPassword({
+            email: cleanEmail,
+            code: resetCode.trim(),
+            newPassword: password,
+            confirmPassword,
+          });
+          if (!localRes.ok) {
+            setError(localRes.error);
+            return;
+          }
+        } else if (!res.ok || !res.data?.ok) {
           setError(res.error || 'Password reset failed');
           return;
         }
@@ -218,6 +267,11 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
         method: 'POST',
         headers: { 'X-Requested-With': 'AccountsEZ' },
       });
+      if (res.apiUnavailable) {
+        const localDemo = await localDemoAuth();
+        onAuthenticated(localDemo);
+        return;
+      }
       if (!res.ok || !res.data?.user) {
         setError(res.error || 'Failed to load demo workspace');
         return;

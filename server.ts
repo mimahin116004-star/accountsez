@@ -9,7 +9,7 @@ import nodemailer from 'nodemailer';
 import { createDemoLedger, createEmptyLedger } from './src/utils/demoSeed.ts';
 import type { LedgerData } from './src/types/ledger.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'accounts-ez-store.json');
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
