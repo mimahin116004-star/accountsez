@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Archive, Download, Printer } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Archive, Download, FileDown, Printer } from 'lucide-react';
 import type { Language, LedgerData } from '../types/ledger';
 import {
   ComputedLedgerState,
@@ -26,11 +26,14 @@ export const ReportsView: React.FC<Props> = ({
   lang,
 }) => {
   const ordered = ledgerState.orderedMonthKeys;
+  const reportRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<ReportMode>('individual');
   const [startMonth, setStartMonth] = useState(ordered[0] || selectedMonth);
   const [endMonth, setEndMonth] = useState(selectedMonth);
   const [customStartDate, setCustomStartDate] = useState(`${selectedMonth}-01`);
   const [customEndDate, setCustomEndDate] = useState(ledgerState.asOfDate);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfMessage, setPdfMessage] = useState('');
 
   const mfsAccounts = ledger.profile.mfsAccounts;
   const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
@@ -164,8 +167,110 @@ export const ReportsView: React.FC<Props> = ({
     };
   }, [mode, selectedMonth, startMonth, endMonth, customStartDate, customEndDate, ordered, ledgerState, ledger]);
 
-  const handlePrintPdf = () => {
-    window.print();
+  const handleSavePdf = async () => {
+    const el = reportRef.current;
+    if (!el || exportingPdf) return;
+    setExportingPdf(true);
+    setPdfMessage('');
+    try {
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas-pro'),
+        import('jspdf'),
+      ]);
+      const canvas = await html2canvas(el, {
+        scale: 2,
+        backgroundColor: '#ffffff',
+        useCORS: true,
+        logging: false,
+        windowWidth: Math.max(el.scrollWidth, 960),
+      });
+
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageWidth = pdf.internal.pageSize.getWidth(); // 210mm
+      const pageHeight = pdf.internal.pageSize.getHeight(); // 297mm
+      const margin = 10;
+      const contentWidth = pageWidth - margin * 2; // 190mm
+      const contentHeight = pageHeight - margin * 2; // 277mm
+
+      const pxPerMm = canvas.width / contentWidth;
+      const sliceHeightPx = Math.floor(contentHeight * pxPerMm);
+
+      let renderedPx = 0;
+      let pageIndex = 0;
+
+      while (renderedPx < canvas.height) {
+        const remainingPx = canvas.height - renderedPx;
+        const currentSlicePx = Math.min(sliceHeightPx, remainingPx);
+
+        const sliceCanvas = document.createElement('canvas');
+        sliceCanvas.width = canvas.width;
+        sliceCanvas.height = currentSlicePx;
+        const ctx = sliceCanvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+          ctx.drawImage(
+            canvas,
+            0,
+            renderedPx,
+            canvas.width,
+            currentSlicePx,
+            0,
+            0,
+            canvas.width,
+            currentSlicePx
+          );
+        }
+
+        const imgData = sliceCanvas.toDataURL('image/png');
+        const imgHeightMm = currentSlicePx / pxPerMm;
+        if (pageIndex > 0) {
+          pdf.addPage();
+        }
+        pdf.addImage(imgData, 'PNG', margin, margin, contentWidth, imgHeightMm);
+
+        renderedPx += currentSlicePx;
+        pageIndex += 1;
+      }
+
+      const safePeriod = selectedMonth.replace(/[^a-zA-Z0-9_-]/g, '-');
+      pdf.save(`accounts-ez-report-${safePeriod}-${mode}.pdf`);
+      setPdfMessage(
+        lang === 'bn'
+          ? 'PDF ফাইল সফলভাবে ডাউনলোড হয়েছে।'
+          : 'PDF report downloaded successfully.'
+      );
+      setTimeout(() => setPdfMessage(''), 4000);
+    } catch {
+      setPdfMessage(
+        lang === 'bn'
+          ? 'PDF তৈরি করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+          : 'Could not generate PDF file. Please try again.'
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handlePrint = () => {
+    setPdfMessage('');
+    const before = Date.now();
+    try {
+      window.print();
+      if (Date.now() - before < 120 && window.self !== window.top) {
+        setPdfMessage(
+          lang === 'bn'
+            ? 'এমবেডেড ভিউতে ব্রাউজার প্রিন্ট ডায়ালগ সীমিত হতে পারে; সরাসরি PDF ডাউনলোড করতে "PDF ডাউনলোড করুন" বাটনে ক্লিক করুন।'
+            : 'Direct print dialog may be restricted in this embedded view; please click "Save PDF" to download your report.'
+        );
+      }
+    } catch {
+      setPdfMessage(
+        lang === 'bn'
+          ? 'এই ব্রাউজারে সরাসরি প্রিন্ট সীমিত হতে পারে; পাশে থাকা Save PDF বাটনে ক্লিক করে PDF ডাউনলোড করুন।'
+          : 'Direct print may be restricted in this embedded view; please use Save PDF to download the report.'
+      );
+    }
   };
 
   const handleDownloadJsonBackup = () => {
@@ -194,11 +299,24 @@ export const ReportsView: React.FC<Props> = ({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={handlePrintPdf}
-              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              disabled={exportingPdf}
+              onClick={handleSavePdf}
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>
+                {exportingPdf
+                  ? lang === 'bn' ? 'PDF তৈরি হচ্ছে...' : 'Generating PDF...'
+                  : lang === 'bn' ? 'PDF ডাউনলোড করুন' : 'Save PDF'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="min-h-[44px] px-4 py-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <Printer className="w-4 h-4" />
-              <span>{t('printReport', lang)}</span>
+              <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
             </button>
             <button
               type="button"
@@ -210,6 +328,11 @@ export const ReportsView: React.FC<Props> = ({
             </button>
           </div>
         </div>
+        {pdfMessage && (
+          <div className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink)]">
+            {pdfMessage}
+          </div>
+        )}
 
         {/* Period Mode Selector */}
         <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[var(--bg-subtle)] w-fit">
@@ -294,7 +417,10 @@ export const ReportsView: React.FC<Props> = ({
       </div>
 
       {/* Printable A4 Report Document */}
-      <div className="print-container rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 space-y-6">
+      <div
+        ref={reportRef}
+        className="print-container rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 space-y-6"
+      >
         {/* Report Header */}
         <div className="border-b-2 border-[var(--text-primary)] pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
           <div>

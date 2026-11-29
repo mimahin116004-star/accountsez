@@ -31,6 +31,7 @@ import type {
   UserAccount,
 } from './types/ledger';
 import { recomputeLedgerState } from './utils/accounting';
+import { safeFetchJson } from './utils/api';
 import { getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
 import { clearOfflineEnvelope, loadOfflineEnvelope, saveOfflineEnvelope } from './utils/offlineDb';
 
@@ -86,16 +87,20 @@ export default function App() {
         if (currentToken) {
           headers.Authorization = `Bearer ${currentToken}`;
         }
-        const res = await fetch('/api/ledger/sync', {
+        const res = await safeFetchJson<{
+          ledger?: LedgerData;
+          deletedIds?: Record<string, string>;
+          syncedAt?: string;
+        }>('/api/ledger/sync', {
           method: 'POST',
           headers,
           body: JSON.stringify({ ledger: targetLedger, deletedIds: targetDeleted }),
         });
-        if (!res.ok) {
+        if (!res.ok || !res.data?.ledger) {
           setHasPendingSync(true);
           return;
         }
-        const data = await res.json();
+        const data = res.data;
         if (data.ledger) {
           setLedger(data.ledger);
           setDeletedIds(data.deletedIds || targetDeleted);
@@ -135,9 +140,16 @@ export default function App() {
       if (navigator.onLine) {
         try {
           if (autostart) {
-            const demoRes = await fetch('/api/auth/demo', { method: 'POST' });
-            if (demoRes.ok) {
-              const data = await demoRes.json();
+            const demoRes = await safeFetchJson<{
+              token: string;
+              user: UserAccount;
+              ledger: LedgerData;
+            }>('/api/auth/demo', {
+              method: 'POST',
+              headers: { 'X-Requested-With': 'AccountsEZ' },
+            });
+            if (demoRes.ok && demoRes.data?.user) {
+              const data = demoRes.data;
               if (!cancelled) {
                 setToken(data.token);
                 setUser(data.user);
@@ -154,13 +166,19 @@ export default function App() {
               }
             }
           } else {
-            const meRes = await fetch('/api/auth/session');
-            if (meRes.ok) {
-              const data = await meRes.json();
-              if (!cancelled && data.authenticated && data.user) {
+            const meRes = await safeFetchJson<{
+              authenticated: boolean;
+              token?: string;
+              user: UserAccount | null;
+              ledger?: LedgerData;
+            }>('/api/auth/session');
+            if (meRes.ok && meRes.data) {
+              const data = meRes.data;
+              if (!cancelled && data.authenticated && data.user && data.ledger) {
+                if (data.token) setToken(data.token);
                 setUser(data.user);
                 if (offlineEnv && offlineEnv.hasPendingSync && offlineEnv.user.id === data.user.id) {
-                  await syncWithServer(offlineEnv.ledger, offlineEnv.deletedIds || {}, '', data.user);
+                  await syncWithServer(offlineEnv.ledger, offlineEnv.deletedIds || {}, data.token || '', data.user);
                 } else {
                   setLedger(data.ledger);
                   await saveOfflineEnvelope({
@@ -203,15 +221,22 @@ export default function App() {
 
   // Unified ledger mutation helper: updates state, saves immediately to IndexedDB, and syncs if online
   const mutateLedger = useCallback(
-    (updater: (prev: LedgerData) => LedgerData, newlyDeletedId?: string) => {
+    (updater: (prev: LedgerData) => LedgerData, newlyDeletedIds?: string | string[]) => {
       if (!ledger || !user) return;
       const updated: LedgerData = {
         ...updater(ledger),
         lastModifiedAt: new Date().toISOString(),
       };
-      const nextDeleted = newlyDeletedId
-        ? { ...deletedIds, [newlyDeletedId]: new Date().toISOString() }
-        : deletedIds;
+      const delArray = Array.isArray(newlyDeletedIds)
+        ? newlyDeletedIds
+        : newlyDeletedIds
+        ? [newlyDeletedIds]
+        : [];
+      const nowIso = new Date().toISOString();
+      const nextDeleted = delArray.length > 0 ? { ...deletedIds } : deletedIds;
+      for (const id of delArray) {
+        nextDeleted[id] = nowIso;
+      }
 
       setLedger(updated);
       setDeletedIds(nextDeleted);
@@ -424,9 +449,13 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
-          onSavePurchase={(purchase: PurchaseTransaction, isEdit: boolean) => {
+          onSavePurchase={(purchase: PurchaseTransaction, isEdit: boolean, newProduct?: Product) => {
             mutateLedger((prev) => ({
               ...prev,
+              products:
+                newProduct && !prev.products.some((pr) => pr.id === newProduct.id)
+                  ? [...prev.products, newProduct]
+                  : prev.products,
               purchases: isEdit
                 ? prev.purchases.map((p) => (p.id === purchase.id ? purchase : p))
                 : [...prev.purchases, purchase],
@@ -445,6 +474,9 @@ export default function App() {
           }}
           onDeletePurchase={(purchaseId: string) => {
             const target = ledger.purchases.find((p) => p.id === purchaseId);
+            const removedSettlementIds = ledger.settlements
+              .filter((st) => st.kind === 'ap' && st.referenceId === purchaseId)
+              .map((st) => st.id);
             mutateLedger(
               (prev) => ({
                 ...prev,
@@ -463,7 +495,7 @@ export default function App() {
                   },
                 ],
               }),
-              purchaseId
+              [purchaseId, ...removedSettlementIds]
             );
           }}
         />
@@ -491,6 +523,77 @@ export default function App() {
                 openingInventory: [...prev.openingInventory, opening],
               };
             });
+          }}
+          onEditProduct={(updatedProduct: Product, updatedOpening?: OpeningInventoryItem | null) => {
+            mutateLedger((prev) => {
+              let nextOpening = prev.openingInventory;
+              if (updatedOpening) {
+                const exists = prev.openingInventory.some((o) => o.id === updatedOpening.id);
+                nextOpening = exists
+                  ? prev.openingInventory.map((o) => (o.id === updatedOpening.id ? updatedOpening : o))
+                  : [...prev.openingInventory, updatedOpening];
+              }
+              return {
+                ...prev,
+                products: prev.products.map((p) => (p.id === updatedProduct.id ? updatedProduct : p)),
+                openingInventory: nextOpening,
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: 'edit',
+                    entityType: 'Product',
+                    summary: `Updated product ${updatedProduct.name} (${updatedProduct.unit})`,
+                  },
+                ],
+              };
+            });
+          }}
+          onDeleteProduct={(productId: string) => {
+            const target = ledger.products.find((p) => p.id === productId);
+            const removedOpenIds = ledger.openingInventory
+              .filter((o) => o.productId === productId)
+              .map((o) => o.id);
+            const removedPurchaseIds = ledger.purchases
+              .filter((p) => p.productId === productId)
+              .map((p) => p.id);
+            const removedSaleIds = ledger.sales
+              .filter((s) => s.productId === productId)
+              .map((s) => s.id);
+            const removedSettlementIds = ledger.settlements
+              .filter(
+                (st) =>
+                  (st.kind === 'ap' && removedPurchaseIds.includes(st.referenceId)) ||
+                  (st.kind === 'ar' && removedSaleIds.includes(st.referenceId))
+              )
+              .map((st) => st.id);
+
+            mutateLedger(
+              (prev) => ({
+                ...prev,
+                products: prev.products.filter((p) => p.id !== productId),
+                openingInventory: prev.openingInventory.filter((o) => o.productId !== productId),
+                purchases: prev.purchases.filter((p) => p.productId !== productId),
+                sales: prev.sales.filter((s) => s.productId !== productId),
+                settlements: prev.settlements.filter(
+                  (st) =>
+                    !(st.kind === 'ap' && removedPurchaseIds.includes(st.referenceId)) &&
+                    !(st.kind === 'ar' && removedSaleIds.includes(st.referenceId))
+                ),
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: 'delete',
+                    entityType: 'Product',
+                    summary: `Deleted product ${target?.name || productId}`,
+                  },
+                ],
+              }),
+              [productId, ...removedOpenIds, ...removedPurchaseIds, ...removedSaleIds, ...removedSettlementIds]
+            );
           }}
         />
       )}
@@ -648,6 +751,7 @@ export default function App() {
 
       {activeModule === 'settings' && (
         <SettingsView
+          token={token}
           user={user}
           ledger={ledger}
           lang={activeLang}

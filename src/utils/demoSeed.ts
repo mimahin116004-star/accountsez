@@ -1,5 +1,5 @@
-import { ExpenseCategory, LedgerData, MfsAccount } from '../types/ledger';
-import { addMonths, formatDateISO, getDhakaMonthKey, getDhakaToday } from './dateDhaka';
+import type { ExpenseCategory, LedgerData, MfsAccount } from '../types/ledger.ts';
+import { addMonths, formatDateISO, getDhakaMonthKey, getDhakaToday } from './dateDhaka.ts';
 
 export const DEFAULT_MFS_ACCOUNTS: MfsAccount[] = [
   { id: 'bkash', name: 'bKash', nameBn: 'বিকাশ', enabled: true, isDefault: true },

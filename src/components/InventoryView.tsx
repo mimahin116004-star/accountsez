@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { History, Plus, X } from 'lucide-react';
+import { Edit2, History, Plus, Trash2, X } from 'lucide-react';
 import type { Language, LedgerData, OpeningInventoryItem, Product, UnitType } from '../types/ledger';
 import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { round2 } from '../utils/accounting';
-import { formatMonthLabel, getDhakaToday } from '../utils/dateDhaka';
+import { formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { UnitSelector } from './UnitSelector';
 
 interface Props {
   ledger: LedgerData;
@@ -14,6 +15,8 @@ interface Props {
   lang: Language;
   onAddProduct: (product: Product) => void;
   onAddOpeningInventory: (product: Product, opening: OpeningInventoryItem) => void;
+  onEditProduct: (updatedProduct: Product, updatedOpening?: OpeningInventoryItem | null) => void;
+  onDeleteProduct: (productId: string) => void;
 }
 
 export const InventoryView: React.FC<Props> = ({
@@ -24,9 +27,14 @@ export const InventoryView: React.FC<Props> = ({
   lang,
   onAddProduct,
   onAddOpeningInventory,
+  onEditProduct,
+  onDeleteProduct,
 }) => {
   const [showOpeningModal, setShowOpeningModal] = useState(false);
   const [showNewProductModal, setShowNewProductModal] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [deletingProduct, setDeletingProduct] = useState<Product | null>(null);
+
   const [selectedProductId, setSelectedProductId] = useState<string | null>(
     ledger.products[0]?.id || null
   );
@@ -43,6 +51,14 @@ export const InventoryView: React.FC<Props> = ({
   const [newProdUnit, setNewProdUnit] = useState<UnitType>('Piece');
   const [newProdError, setNewProdError] = useState('');
 
+  // Edit product modal state
+  const [editName, setEditName] = useState('');
+  const [editUnit, setEditUnit] = useState<UnitType>('Piece');
+  const [editOpeningId, setEditOpeningId] = useState<string | null>(null);
+  const [editOpeningQty, setEditOpeningQty] = useState('');
+  const [editOpeningCost, setEditOpeningCost] = useState('');
+  const [editError, setEditError] = useState('');
+
   const isFirstMonth = selectedMonth === ledger.profile.initialMonthKey;
   const openQtyNum = Math.max(0, Number(openQty) || 0);
   const openCostNum = Math.max(0, Number(openTotalCost) || 0);
@@ -53,6 +69,10 @@ export const InventoryView: React.FC<Props> = ({
     setOpenError('');
     if (!openGoodName.trim()) {
       setOpenError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Name of Good is required.');
+      return;
+    }
+    if (!openUnit.trim()) {
+      setOpenError(lang === 'bn' ? 'একক নির্বাচন বা লিখুন।' : 'Unit is required.');
       return;
     }
     if (openQtyNum <= 0 || openCostNum <= 0) {
@@ -71,7 +91,7 @@ export const InventoryView: React.FC<Props> = ({
     const product: Product = existingProd || {
       id: `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: openGoodName.trim(),
-      unit: openUnit,
+      unit: openUnit.trim(),
       createdAt: now,
     };
     const opening: OpeningInventoryItem = {
@@ -86,6 +106,7 @@ export const InventoryView: React.FC<Props> = ({
     onAddOpeningInventory(product, opening);
     setSelectedProductId(product.id);
     setOpenGoodName('');
+    setOpenUnit('Piece');
     setOpenQty('');
     setOpenTotalCost('');
     setShowOpeningModal(false);
@@ -98,6 +119,10 @@ export const InventoryView: React.FC<Props> = ({
       setNewProdError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Product name is required.');
       return;
     }
+    if (!newProdUnit.trim()) {
+      setNewProdError(lang === 'bn' ? 'একক আবশ্যক।' : 'Unit is required.');
+      return;
+    }
     if (ledger.products.some((p) => p.name.trim().toLowerCase() === newProdName.trim().toLowerCase())) {
       setNewProdError(lang === 'bn' ? 'এই নামের পণ্য ইতিমধ্যেই আছে।' : 'A product with this name already exists.');
       return;
@@ -105,17 +130,101 @@ export const InventoryView: React.FC<Props> = ({
     const product: Product = {
       id: `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: newProdName.trim(),
-      unit: newProdUnit,
+      unit: newProdUnit.trim(),
       createdAt: new Date().toISOString(),
     };
     onAddProduct(product);
     setSelectedProductId(product.id);
     setNewProdName('');
+    setNewProdUnit('Piece');
     setShowNewProductModal(false);
+  };
+
+  const openEditModal = (product: Product) => {
+    const existingOpen = ledger.openingInventory.find((o) => o.productId === product.id);
+    setEditingProduct(product);
+    setEditName(product.name);
+    setEditUnit(product.unit);
+    setEditOpeningId(existingOpen?.id || null);
+    setEditOpeningQty(existingOpen ? String(existingOpen.quantity) : '');
+    setEditOpeningCost(existingOpen ? String(existingOpen.totalCost) : '');
+    setEditError('');
+  };
+
+  const handleSaveEditProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProduct) return;
+    setEditError('');
+
+    const trimmedName = editName.trim();
+    const trimmedUnit = editUnit.trim();
+    if (!trimmedName) {
+      setEditError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Product name is required.');
+      return;
+    }
+    if (!trimmedUnit) {
+      setEditError(lang === 'bn' ? 'পণ্যের একক আবশ্যক।' : 'Unit is required.');
+      return;
+    }
+    if (
+      ledger.products.some(
+        (p) => p.id !== editingProduct.id && p.name.trim().toLowerCase() === trimmedName.toLowerCase()
+      )
+    ) {
+      setEditError(lang === 'bn' ? 'এই নামের আরেকটি পণ্য ইতিমধ্যেই আছে।' : 'Another product with this name already exists.');
+      return;
+    }
+
+    let updatedOpening: OpeningInventoryItem | null = null;
+    if (editOpeningId || (isFirstMonth && (editOpeningQty.trim() !== '' || editOpeningCost.trim() !== ''))) {
+      const q = Math.max(0, Number(editOpeningQty) || 0);
+      const c = Math.max(0, Number(editOpeningCost) || 0);
+      if (q < 0 || c < 0) {
+        setEditError(lang === 'bn' ? 'পরিমাণ ও মূল্য ঋণাত্মক হতে পারবে না।' : 'Opening quantity and cost cannot be negative.');
+        return;
+      }
+      const origOpen = editOpeningId ? ledger.openingInventory.find((o) => o.id === editOpeningId) : undefined;
+      updatedOpening = {
+        id: origOpen?.id || `open_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        productId: editingProduct.id,
+        monthKey: origOpen?.monthKey || ledger.profile.initialMonthKey,
+        quantity: round2(q),
+        totalCost: round2(c),
+        date: origOpen?.date || `${ledger.profile.initialMonthKey}-01`,
+      };
+    }
+
+    onEditProduct(
+      {
+        ...editingProduct,
+        name: trimmedName,
+        unit: trimmedUnit,
+      },
+      updatedOpening
+    );
+    setEditingProduct(null);
+  };
+
+  const handleConfirmDelete = () => {
+    if (!deletingProduct) return;
+    const idToDelete = deletingProduct.id;
+    onDeleteProduct(idToDelete);
+    if (selectedProductId === idToDelete) {
+      const remaining = ledger.products.filter((p) => p.id !== idToDelete);
+      setSelectedProductId(remaining[0]?.id || null);
+    }
+    setDeletingProduct(null);
   };
 
   const selectedProduct = ledger.products.find((p) => p.id === selectedProductId) || null;
   const movements = selectedProductId ? ledgerState.productMovements[selectedProductId] || [] : [];
+
+  const deletingStats = deletingProduct
+    ? {
+        purchasesCount: ledger.purchases.filter((p) => p.productId === deletingProduct.id).length,
+        salesCount: ledger.sales.filter((s) => s.productId === deletingProduct.id).length,
+      }
+    : { purchasesCount: 0, salesCount: 0 };
 
   return (
     <div className="space-y-6">
@@ -176,12 +285,12 @@ export const InventoryView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Spreadsheet-style Inventory Table */}
+      {/* Spreadsheet-style Inventory Valuation Sheet */}
       <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
             {lang === 'bn'
-              ? 'পণ্য তালিকা (বিস্তারিত দেখতে যেকোনো সারিতে ক্লিক করুন)'
+              ? 'পণ্য তালিকা (বিস্তারিত দেখতে পণ্যের নামে ক্লিক করুন)'
               : 'Inventory Valuation Sheet (Click a product to view movement history)'}
           </h3>
         </div>
@@ -201,6 +310,7 @@ export const InventoryView: React.FC<Props> = ({
                   <th className="py-2.5 px-4 font-semibold text-right">{t('quantity', lang)}</th>
                   <th className="py-2.5 px-4 font-semibold text-right">{t('avgCostPerUnit', lang)}</th>
                   <th className="py-2.5 px-4 font-semibold text-right">{t('totalStockValue', lang)}</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">{lang === 'bn' ? 'কার্যক্রম' : 'Actions'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -236,6 +346,24 @@ export const InventoryView: React.FC<Props> = ({
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-num font-semibold">
                         {formatBDT(st.totalValue, lang)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(p)}
+                          aria-label={`Edit ${p.name}`}
+                          className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingProduct(p)}
+                          aria-label={`Delete ${p.name}`}
+                          className="p-2 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -319,7 +447,7 @@ export const InventoryView: React.FC<Props> = ({
                 type="button"
                 onClick={() => setShowOpeningModal(false)}
                 aria-label="Close"
-                className="p-2 rounded-lg hover:bg-[var(--bg-subtle)]"
+                className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -348,25 +476,15 @@ export const InventoryView: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                <label htmlFor="open-unit-select" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('unit', lang)} *
                 </label>
-                <div className="flex gap-2">
-                  {(['Piece', 'KG'] as const).map((u) => (
-                    <button
-                      key={u}
-                      type="button"
-                      onClick={() => setOpenUnit(u)}
-                      className={`flex-1 min-h-[44px] rounded-lg border text-sm font-medium cursor-pointer ${
-                        openUnit === u
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                          : 'border-[var(--border-hairline)]'
-                      }`}
-                    >
-                      {u}
-                    </button>
-                  ))}
-                </div>
+                <UnitSelector
+                  id="open-unit-select"
+                  value={openUnit}
+                  onChange={setOpenUnit}
+                  lang={lang}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -430,7 +548,7 @@ export const InventoryView: React.FC<Props> = ({
                 type="button"
                 onClick={() => setShowNewProductModal(false)}
                 aria-label="Close"
-                className="p-2 rounded-lg hover:bg-[var(--bg-subtle)]"
+                className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -455,25 +573,15 @@ export const InventoryView: React.FC<Props> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                <label htmlFor="new-prod-unit-select" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('unit', lang)} *
                 </label>
-                <div className="flex gap-2">
-                  {(['Piece', 'KG'] as const).map((u) => (
-                    <button
-                      key={u}
-                      type="button"
-                      onClick={() => setNewProdUnit(u)}
-                      className={`flex-1 min-h-[44px] rounded-lg border text-sm font-medium cursor-pointer ${
-                        newProdUnit === u
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                          : 'border-[var(--border-hairline)]'
-                      }`}
-                    >
-                      {u}
-                    </button>
-                  ))}
-                </div>
+                <UnitSelector
+                  id="new-prod-unit-select"
+                  value={newProdUnit}
+                  onChange={setNewProdUnit}
+                  lang={lang}
+                />
               </div>
               <button
                 type="submit"
@@ -482,6 +590,166 @@ export const InventoryView: React.FC<Props> = ({
                 {t('save', lang)}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Product Modal */}
+      {editingProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-bold text-[var(--text-primary)]">
+                {lang === 'bn' ? 'পণ্য সম্পাদনা করুন' : 'Edit Product'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                aria-label="Close"
+                className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {editError && (
+              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {editError}
+              </div>
+            )}
+            <form onSubmit={handleSaveEditProduct} className="space-y-4">
+              <div>
+                <label htmlFor="edit-prod-name" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {t('goodsName', lang)} *
+                </label>
+                <input
+                  id="edit-prod-name"
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-prod-unit-select" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {t('unit', lang)} *
+                </label>
+                <UnitSelector
+                  id="edit-prod-unit-select"
+                  value={editUnit}
+                  onChange={setEditUnit}
+                  lang={lang}
+                />
+              </div>
+
+              {(editOpeningId || isFirstMonth) && (
+                <div className="pt-3 border-t border-[var(--border-hairline)] space-y-3">
+                  <div className="text-xs font-semibold text-[var(--text-secondary)]">
+                    {lang === 'bn' ? 'প্রারম্ভিক মজুদ সমন্বয় (ঐচ্ছিক)' : 'Opening Stock Adjustment (Optional)'}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="edit-open-qty" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                        {lang === 'bn' ? 'প্রারম্ভিক পরিমাণ' : 'Opening Qty'}
+                      </label>
+                      <input
+                        id="edit-open-qty"
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={editOpeningQty}
+                        onChange={(e) => setEditOpeningQty(e.target.value)}
+                        className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-open-cost" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                        {lang === 'bn' ? 'প্রারম্ভিক মোট খরচ' : 'Opening Total Cost'}
+                      </label>
+                      <input
+                        id="edit-open-cost"
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={editOpeningCost}
+                        onChange={(e) => setEditOpeningCost(e.target.value)}
+                        className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingProduct(null)}
+                  className="flex-1 min-h-[44px] rounded-lg border border-[var(--border-hairline)] text-sm font-medium cursor-pointer"
+                >
+                  {t('cancel', lang)}
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                >
+                  {t('save', lang)}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Product Confirmation Modal */}
+      {deletingProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-product-title"
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 id="delete-product-title" className="text-base font-bold text-red-700">
+                {lang === 'bn' ? 'পণ্য মুছে ফেলুন' : 'Delete Product'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeletingProduct(null)}
+                aria-label="Close"
+                className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-[var(--text-primary)]">
+              {lang === 'bn'
+                ? `আপনি কি নিশ্চিতভাবে "${deletingProduct.name}" (${deletingProduct.unit}) মুছে ফেলতে চান?`
+                : `Are you sure you want to delete "${deletingProduct.name}" (${deletingProduct.unit})?`}
+            </p>
+            {(deletingStats.purchasesCount > 0 || deletingStats.salesCount > 0) && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                {lang === 'bn'
+                  ? `সতর্কতা: এই পণ্যের সাথে ${deletingStats.purchasesCount}টি ক্রয় ও ${deletingStats.salesCount}টি বিক্রয় রেকর্ড রয়েছে। মুছে ফেললে সেগুলোও মুছে যাবে।`
+                  : `Notice: This item has ${deletingStats.purchasesCount} purchase(s) and ${deletingStats.salesCount} sale(s). Deleting it will also remove those linked records.`}
+              </div>
+            )}
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeletingProduct(null)}
+                className="flex-1 min-h-[44px] rounded-lg border border-[var(--border-hairline)] text-sm font-medium cursor-pointer"
+              >
+                {t('cancel', lang)}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="flex-1 min-h-[44px] rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer"
+              >
+                {t('delete', lang)}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,6 +1,6 @@
 export type ThemeId = 'emerald' | 'indigo' | 'amber' | 'slate';
 export type Language = 'en' | 'bn';
-export type UnitType = 'Piece' | 'KG';
+export type UnitType = string;
 
 export type ModuleId =
   | 'dashboard'

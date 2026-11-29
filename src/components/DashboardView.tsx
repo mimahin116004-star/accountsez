@@ -346,17 +346,19 @@ export const DashboardView: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] grid grid-cols-2 gap-3 text-xs text-[var(--text-secondary)]">
-            <div>
-              <div className="text-[var(--text-muted)]">{t('monthlyBaseTarget', lang)}</div>
-              <strong className="font-mono-num text-[var(--text-primary)]">
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] grid grid-cols-2 gap-3 text-xs text-[var(--text-secondary)] items-center">
+            <div className="rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2">
+              <div className="text-[11px] font-semibold text-[var(--accent-ink)]">
+                {t('monthlyBaseTarget', lang)}
+              </div>
+              <strong className="text-sm font-extrabold font-mono-num text-[var(--accent)]">
                 {formatBDT(dt.baseDailyTarget, lang)}
               </strong>
             </div>
-            <div>
+            <div className="px-1">
               <div className="text-[var(--text-muted)]">{t('accumulatedDeficit', lang)}</div>
               <strong
-                className={`font-mono-num ${
+                className={`font-mono-num text-sm ${
                   dt.accumulatedDeficitBeforeToday > 0 ? 'text-amber-700' : 'text-emerald-700'
                 }`}
               >

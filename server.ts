@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import express, { NextFunction, Request, Response } from 'express';
-import { createServer as createViteServer } from 'vite';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import nodemailer from 'nodemailer';
 import { createDemoLedger, createEmptyLedger } from './src/utils/demoSeed.ts';
 import type { LedgerData } from './src/types/ledger.ts';
 
@@ -23,10 +24,19 @@ interface StoredUser {
   createdAt: string;
 }
 
+interface StoredResetToken {
+  email: string;
+  codeHash: string;
+  tokenHash: string;
+  expiresAt: number;
+  attempts: number;
+}
+
 interface StoreShape {
   users: Record<string, StoredUser>; // keyed by lowercase email
   ledgers: Record<string, LedgerData>; // keyed by userId
   deletedIds: Record<string, Record<string, string>>; // userId -> { itemId: deletedAt }
+  resetTokens: Record<string, StoredResetToken>; // keyed by lowercase email
 }
 
 let storeCache: StoreShape | null = null;
@@ -42,9 +52,10 @@ async function ensureStore(): Promise<StoreShape> {
       users: parsed.users || {},
       ledgers: parsed.ledgers || {},
       deletedIds: parsed.deletedIds || {},
+      resetTokens: parsed.resetTokens || {},
     };
   } catch {
-    storeCache = { users: {}, ledgers: {}, deletedIds: {} };
+    storeCache = { users: {}, ledgers: {}, deletedIds: {}, resetTokens: {} };
     await persistStore(storeCache);
   }
   return storeCache;
@@ -381,44 +392,260 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/reset-password', async (req, res) => {
-    const email = String(req.body?.email || '').trim().toLowerCase();
-    const verificationText = String(req.body?.verificationText || '').trim();
-    const newPassword = String(req.body?.newPassword || '');
+  function sha256Hex(input: string): string {
+    return crypto.createHash('sha256').update(input).digest('hex');
+  }
 
-    if (!email || !verificationText || newPassword.length < 8) {
-      res.status(400).json({
-        error: 'Valid email, verification info (full name or business phone), and password (min 8 chars) are required',
-      });
+  function safeHexEqual(a: string, b: string): boolean {
+    const ba = Buffer.from(a, 'utf8');
+    const bb = Buffer.from(b, 'utf8');
+    if (ba.length !== bb.length) return false;
+    return crypto.timingSafeEqual(ba, bb);
+  }
+
+  function resolveAppBaseUrl(req: Request): string {
+    const envUrl = (process.env.APP_URL || '').trim();
+    if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) {
+      return envUrl.replace(/\/$/, '');
+    }
+    const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim().toLowerCase();
+    const proto = rawProto === 'https' ? 'https' : 'http';
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
+    const safeHost = /^[a-zA-Z0-9.-]+(:\d+)?$/.test(rawHost) ? rawHost : `localhost:${PORT}`;
+    return `${proto}://${safeHost}`;
+  }
+
+  async function sendPasswordResetMail(params: {
+    to: string;
+    fullName: string;
+    code: string;
+    resetUrl: string;
+  }): Promise<{ sent: boolean; provider: 'resend' | 'smtp' | 'none'; error?: string }> {
+    const subject = 'Accounts EZ — Password Reset Instructions';
+    const textBody = [
+      `Hello ${params.fullName},`,
+      '',
+      'We received a request to reset your Accounts EZ password.',
+      `Your 6-digit reset code is: ${params.code}`,
+      '',
+      `Or click this link to reset your password directly:`,
+      params.resetUrl,
+      '',
+      'This code and link will expire in 15 minutes. If you did not request this, you can safely ignore this email.',
+    ].join('\n');
+
+    const htmlBody = `
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;color:#0f172a;">
+        <h2 style="margin:0 0 12px;color:#0f4c3a;">Accounts EZ Password Reset</h2>
+        <p style="margin:0 0 12px;font-size:14px;">Hello <strong>${params.fullName.replace(/[<>&]/g, '')}</strong>,</p>
+        <p style="margin:0 0 16px;font-size:14px;">Use the 6-digit verification code below or click the button to renew your password:</p>
+        <div style="background:#f1f5f9;border-radius:8px;padding:14px;text-align:center;font-size:24px;font-weight:700;letter-spacing:6px;font-family:monospace;margin-bottom:18px;">
+          ${params.code}
+        </div>
+        <p style="margin:0 0 18px;text-align:center;">
+          <a href="${params.resetUrl}" style="display:inline-block;background:#0f4c3a;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600;font-size:14px;">
+            Renew Password
+          </a>
+        </p>
+        <p style="margin:0;font-size:12px;color:#64748b;">This link and code expire in 15 minutes. If you did not request a reset, please ignore this email.</p>
+      </div>
+    `;
+
+    const resendKey = (process.env.RESEND_API_KEY || '').trim();
+    if (resendKey) {
+      try {
+        const fromAddress = (process.env.SMTP_FROM || 'Accounts EZ <onboarding@resend.dev>').trim();
+        const resp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: fromAddress,
+            to: [params.to],
+            subject,
+            text: textBody,
+            html: htmlBody,
+          }),
+        });
+        if (!resp.ok) {
+          const errTxt = await resp.text();
+          return { sent: false, provider: 'resend', error: errTxt || `Resend error (${resp.status})` };
+        }
+        return { sent: true, provider: 'resend' };
+      } catch (err) {
+        return {
+          sent: false,
+          provider: 'resend',
+          error: err instanceof Error ? err.message : 'Resend request failed',
+        };
+      }
+    }
+
+    const smtpHost = (process.env.SMTP_HOST || '').trim();
+    const smtpUser = (process.env.SMTP_USER || '').trim();
+    const smtpPass = (process.env.SMTP_PASS || '').trim();
+    if (smtpHost && smtpUser && smtpPass) {
+      try {
+        const smtpPort = Number(process.env.SMTP_PORT || 465);
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: { user: smtpUser, pass: smtpPass },
+        });
+        const fromAddress = (process.env.SMTP_FROM || `Accounts EZ <${smtpUser}>`).trim();
+        await transporter.sendMail({
+          from: fromAddress,
+          to: params.to,
+          subject,
+          text: textBody,
+          html: htmlBody,
+        });
+        return { sent: true, provider: 'smtp' };
+      } catch (err) {
+        return {
+          sent: false,
+          provider: 'smtp',
+          error: err instanceof Error ? err.message : 'SMTP delivery failed',
+        };
+      }
+    }
+
+    return { sent: false, provider: 'none' };
+  }
+
+  app.post('/api/auth/forgot-password', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid registered email address' });
       return;
     }
 
     const store = await ensureStore();
     const user = store.users[email];
     if (!user) {
-      res.status(404).json({ error: 'No account found with that email address' });
+      res.status(404).json({ error: 'No account found with this email address' });
       return;
     }
 
-    const ledger = store.ledgers[user.id];
-    const matchesName = user.fullName.toLowerCase() === verificationText.toLowerCase();
-    const normalizedInputPhone = verificationText.replace(/[\s-]/g, '');
-    const normalizedBizPhone = (ledger?.profile?.phone || '').replace(/[\s-]/g, '');
-    const matchesPhone = normalizedBizPhone.length > 0 && normalizedInputPhone === normalizedBizPhone;
+    const rawCode = String(crypto.randomInt(100000, 999999));
+    const rawToken = crypto.randomBytes(24).toString('hex');
+    store.resetTokens[email] = {
+      email,
+      codeHash: sha256Hex(rawCode),
+      tokenHash: sha256Hex(rawToken),
+      expiresAt: Date.now() + 1000 * 60 * 15, // 15 minutes
+      attempts: 0,
+    };
+    await persistStore(store);
 
-    if (!matchesName && !matchesPhone) {
-      res.status(403).json({
-        error: 'Verification did not match your registered Full Name or Business Phone Number',
+    const baseUrl = resolveAppBaseUrl(req);
+    const resetUrl = `${baseUrl}/?resetToken=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(email)}`;
+    const mailRes = await sendPasswordResetMail({
+      to: email,
+      fullName: user.fullName,
+      code: rawCode,
+      resetUrl,
+    });
+
+    if (mailRes.sent) {
+      res.json({
+        ok: true,
+        deliveryMode: 'email',
+        message: `Password renewal link and 6-digit code sent to ${email}. Please check your inbox (and spam folder).`,
       });
+      return;
+    }
+
+    if (mailRes.provider !== 'none') {
+      res.status(502).json({
+        error: `Could not deliver password reset email (${mailRes.error || 'mail provider error'}). Please check mail server configuration.`,
+      });
+      return;
+    }
+
+    const isProdRuntime =
+      process.env.NODE_ENV === 'production' ||
+      (fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html')) &&
+        process.env.npm_lifecycle_event === 'start');
+
+    if (isProdRuntime) {
+      res.status(503).json({
+        error:
+          'Email delivery is not configured on the server yet. Configure SMTP or Resend credentials in server secrets to send reset emails.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      deliveryMode: 'preview',
+      previewEmail: {
+        to: email,
+        code: rawCode,
+        resetUrl,
+      },
+      message: `Mail preview generated for ${email}. Configure SMTP or Resend in environment secrets for live inbox delivery.`,
+    });
+  });
+
+  app.post('/api/auth/reset-password', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    const resetToken = String(req.body?.resetToken || '').trim();
+    const newPassword = String(req.body?.newPassword || '');
+    const confirmPassword = req.body?.confirmPassword !== undefined ? String(req.body.confirmPassword) : undefined;
+
+    if (!email || (!code && !resetToken) || newPassword.length < 8) {
+      res.status(400).json({
+        error: 'Email, reset code (or reset link token), and a new password (min 8 chars) are required',
+      });
+      return;
+    }
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      res.status(400).json({ error: 'Passwords do not match' });
+      return;
+    }
+
+    const store = await ensureStore();
+    const user = store.users[email];
+    const tokenEntry = store.resetTokens[email];
+    if (!user || !tokenEntry) {
+      res.status(400).json({ error: 'No active password reset request found for this email. Please request a new reset email.' });
+      return;
+    }
+    if (Date.now() > tokenEntry.expiresAt) {
+      delete store.resetTokens[email];
+      await persistStore(store);
+      res.status(400).json({ error: 'Your password reset code/link has expired. Please request a new one.' });
+      return;
+    }
+    if (tokenEntry.attempts >= 5) {
+      delete store.resetTokens[email];
+      await persistStore(store);
+      res.status(429).json({ error: 'Too many invalid attempts. Please request a new reset email.' });
+      return;
+    }
+
+    const tokenMatched = resetToken ? safeHexEqual(sha256Hex(resetToken), tokenEntry.tokenHash) : false;
+    const codeMatched = code ? safeHexEqual(sha256Hex(code), tokenEntry.codeHash) : false;
+
+    if (!tokenMatched && !codeMatched) {
+      tokenEntry.attempts += 1;
+      await persistStore(store);
+      res.status(403).json({ error: 'Invalid reset code or expired reset link' });
       return;
     }
 
     const { hash, salt } = hashPassword(newPassword);
     user.passwordHash = hash;
     user.passwordSalt = salt;
+    delete store.resetTokens[email];
     await persistStore(store);
 
-    res.json({ ok: true, message: 'Password updated successfully. You can now log in.' });
+    res.json({ ok: true, message: 'Password renewed successfully. You can now log in with your new password.' });
   });
 
   app.post('/api/auth/change-password', requireAuth, async (req: AuthedRequest, res) => {
@@ -470,6 +697,7 @@ async function startServer() {
     const ledger = store.ledgers[user.id] || createEmptyLedger({ setupCompleted: false });
     res.json({
       authenticated: true,
+      token,
       user: { id: user.id, fullName: user.fullName, email: user.email },
       ledger,
     });
@@ -523,16 +751,35 @@ async function startServer() {
     });
   });
 
+  // Guarantee /api/* always responds with JSON (never HTML fallback)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      const msg = err instanceof Error ? err.message : 'Internal server error';
+      res.status(400).json({ error: msg });
+      return;
+    }
+    next(err);
+  });
+
   const httpServer = http.createServer(app);
 
   // Mount Vite dev middleware or static production build
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist'));
-  if (isProd) {
-    app.use(express.static(path.resolve(process.cwd(), 'dist')));
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const hasDist = fs.existsSync(path.join(distDir, 'index.html'));
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (hasDist && process.env.npm_lifecycle_event === 'start');
+  if (isProd && hasDist) {
+    app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      res.sendFile(path.resolve(process.cwd(), 'dist/index.html'));
+      res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {

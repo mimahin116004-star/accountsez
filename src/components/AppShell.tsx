@@ -79,7 +79,7 @@ export const AppShell: React.FC<Props> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex">
+    <div className="print-shell min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] z-30">
         <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center gap-3">
@@ -129,7 +129,7 @@ export const AppShell: React.FC<Props> = ({
       </aside>
 
       {/* Main Column */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0 pb-16 lg:pb-0">
+      <div className="print-main flex-1 lg:pl-64 flex flex-col min-w-0 pb-16 lg:pb-0">
         {/* Top Bar (compact <=52px on mobile) */}
         <header className="no-print sticky top-0 z-20 h-[52px] lg:h-16 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, KeyRound, Languages, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Eye, EyeOff, KeyRound, Languages, Mail, ShieldCheck } from 'lucide-react';
 import type { Language, LedgerData, UserAccount } from '../types/ledger';
+import { safeFetchJson } from '../utils/api';
 
 interface Props {
   lang: Language;
@@ -8,7 +9,29 @@ interface Props {
   onAuthenticated: (payload: { token: string; user: UserAccount; ledger: LedgerData }) => void;
 }
 
-type AuthMode = 'login' | 'register' | 'reset';
+type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
+
+interface AuthApiPayload {
+  token: string;
+  user: UserAccount;
+  ledger: LedgerData;
+}
+
+interface ForgotApiPayload {
+  ok: boolean;
+  deliveryMode?: 'email' | 'preview';
+  previewEmail?: {
+    to: string;
+    code: string;
+    resetUrl: string;
+  };
+  message?: string;
+}
+
+interface ResetApiPayload {
+  ok: boolean;
+  message?: string;
+}
 
 export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticated }) => {
   const [mode, setMode] = useState<AuthMode>('login');
@@ -16,24 +39,58 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [verificationText, setVerificationText] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [previewEmail, setPreviewEmail] = useState<ForgotApiPayload['previewEmail'] | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Support clicking a password renewal link (?resetToken=...&email=...) directly from email
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlToken = params.get('resetToken');
+    const urlEmail = params.get('email');
+    if (urlToken && urlEmail) {
+      setEmail(urlEmail);
+      setResetToken(urlToken);
+      setMode('reset');
+      setSuccessMsg(
+        lang === 'bn'
+          ? 'ইমেইল রিসেট লিংক যাচাই হয়েছে। এখন নতুন পাসওয়ার্ড দিন।'
+          : 'Reset link loaded. Please enter your new password below.'
+      );
+    }
+  }, [lang]);
+
+  const switchMode = (next: AuthMode) => {
+    setMode(next);
+    setError('');
+    setSuccessMsg('');
+    if (next !== 'reset') {
+      setResetToken('');
+    }
+    if (next === 'login' || next === 'register') {
+      setPreviewEmail(null);
+      setResetCode('');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
 
+    const cleanEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError(lang === 'bn' ? 'সঠিক ইমেইল দিন।' : 'Please enter a valid email address.');
+      return;
+    }
+
     if (mode === 'register') {
       if (!fullName.trim()) {
         setError(lang === 'bn' ? 'পূর্ণ নাম আবশ্যক।' : 'Full Name is required.');
-        return;
-      }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-        setError(lang === 'bn' ? 'সঠিক ইমেইল দিন।' : 'Please enter a valid email address.');
         return;
       }
       if (password.length < 8) {
@@ -46,54 +103,107 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
       }
     }
 
+    if (mode === 'reset') {
+      if (!resetToken && !resetCode.trim()) {
+        setError(lang === 'bn' ? 'ইমেইলে পাঠানো ৬ সংখ্যার কোড দিন।' : 'Please enter the 6-digit reset code from your email.');
+        return;
+      }
+      if (password.length < 8) {
+        setError(lang === 'bn' ? 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।' : 'New password must be at least 8 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError(lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       if (mode === 'login') {
-        const res = await fetch('/api/auth/login', {
+        const res = await safeFetchJson<AuthApiPayload>('/api/auth/login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email.trim(), password }),
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
+          body: JSON.stringify({ email: cleanEmail, password }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Login failed');
-        onAuthenticated(data);
+        if (!res.ok || !res.data?.user) {
+          setError(res.error || 'Login failed');
+          return;
+        }
+        onAuthenticated(res.data);
       } else if (mode === 'register') {
-        const res = await fetch('/api/auth/register', {
+        const res = await safeFetchJson<AuthApiPayload>('/api/auth/register', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
           body: JSON.stringify({
             fullName: fullName.trim(),
-            email: email.trim(),
+            email: cleanEmail,
             password,
             confirmPassword,
           }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Registration failed');
-        onAuthenticated(data);
-      } else {
-        const res = await fetch('/api/auth/reset-password', {
+        if (!res.ok || !res.data?.user) {
+          setError(res.error || 'Registration failed');
+          return;
+        }
+        onAuthenticated(res.data);
+      } else if (mode === 'forgot') {
+        const res = await safeFetchJson<ForgotApiPayload>('/api/auth/forgot-password', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+        if (!res.ok || !res.data?.ok) {
+          setError(res.error || 'Unable to send reset email');
+          return;
+        }
+        setPreviewEmail(res.data.previewEmail || null);
+        setPassword('');
+        setConfirmPassword('');
+        setResetCode('');
+        setResetToken('');
+        setMode('reset');
+        setSuccessMsg(
+          res.data.deliveryMode === 'email'
+            ? lang === 'bn'
+              ? `${cleanEmail} ঠিকানায় পাসওয়ার্ড রিসেট কোড ও লিংক পাঠানো হয়েছে। ইনবক্স দেখুন।`
+              : `Password reset code & link sent to ${cleanEmail}. Please check your email inbox.`
+            : lang === 'bn'
+            ? `${cleanEmail}-এর জন্য পাসওয়ার্ড রিসেট কোড তৈরি হয়েছে (নিচে প্রিভিউ দেখুন)।`
+            : `Password reset email prepared for ${cleanEmail}.`
+        );
+      } else {
+        const res = await safeFetchJson<ResetApiPayload>('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
           body: JSON.stringify({
-            email: email.trim(),
-            verificationText: verificationText.trim(),
+            email: cleanEmail,
+            code: resetCode.trim() || undefined,
+            resetToken: resetToken || undefined,
             newPassword: password,
+            confirmPassword,
           }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Password reset failed');
+        if (!res.ok || !res.data?.ok) {
+          setError(res.error || 'Password reset failed');
+          return;
+        }
+        // Clean URL query if user arrived via resetToken link
+        if (window.location.search.includes('resetToken')) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
         setSuccessMsg(
           lang === 'bn'
-            ? 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে। এখন লগইন করুন।'
-            : 'Password updated successfully. You can now log in.'
+            ? 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে। এখন নতুন পাসওয়ার্ড দিয়ে লগইন করুন।'
+            : 'Password renewed successfully. You can now log in with your new password.'
         );
         setPassword('');
         setConfirmPassword('');
+        setResetCode('');
+        setResetToken('');
+        setPreviewEmail(null);
         setMode('login');
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error');
     } finally {
       setLoading(false);
     }
@@ -101,14 +211,18 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
 
   const handleDemoStart = async () => {
     setError('');
+    setSuccessMsg('');
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/demo', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load demo workspace');
-      onAuthenticated(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to start demo');
+      const res = await safeFetchJson<AuthApiPayload>('/api/auth/demo', {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'AccountsEZ' },
+      });
+      if (!res.ok || !res.data?.user) {
+        setError(res.error || 'Failed to load demo workspace');
+        return;
+      }
+      onAuthenticated(res.data);
     } finally {
       setLoading(false);
     }
@@ -198,10 +312,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
             <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-subtle)] mb-6">
               <button
                 type="button"
-                onClick={() => {
-                  setMode('login');
-                  setError('');
-                }}
+                onClick={() => switchMode('login')}
                 className={`flex-1 min-h-[40px] rounded-md text-sm font-medium transition-colors cursor-pointer ${
                   mode === 'login'
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
@@ -212,10 +323,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setMode('register');
-                  setError('');
-                }}
+                onClick={() => switchMode('register')}
                 className={`flex-1 min-h-[40px] rounded-md text-sm font-medium transition-colors cursor-pointer ${
                   mode === 'register'
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
@@ -237,6 +345,30 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
             {successMsg && (
               <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
                 {successMsg}
+              </div>
+            )}
+
+            {mode === 'reset' && previewEmail && (
+              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 space-y-2 text-xs text-amber-950">
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-amber-700" />
+                    {lang === 'bn' ? 'ইমেইল প্রিভিউ (ডেভ মোড)' : 'Reset Mail Preview (Dev Mode)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setResetCode(previewEmail.code)}
+                    className="px-2 py-0.5 rounded bg-amber-200/70 hover:bg-amber-200 text-amber-950 font-semibold cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'কোড বসান' : 'Use Code'}
+                  </button>
+                </div>
+                <p className="text-[11px] text-amber-900">
+                  {lang === 'bn'
+                    ? `SMTP/Resend কনফিগার না থাকায় কোডটি এখানে দেখানো হচ্ছে। আপনার কোড: `
+                    : `No SMTP/Resend mail key configured yet. 6-digit code for ${previewEmail.to}: `}
+                  <strong className="font-mono-num tracking-wider text-sm">{previewEmail.code}</strong>
+                </p>
               </div>
             )}
 
@@ -273,57 +405,77 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                 />
               </div>
 
-              {mode === 'reset' && (
+              {mode === 'forgot' && (
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {lang === 'bn'
+                    ? 'আপনার নিবন্ধিত ইমেইলে ৬ সংখ্যার কোড ও পাসওয়ার্ড পরিবর্তনের লিংক পাঠানো হবে।'
+                    : 'Enter your registered email address and we will send a 6-digit renewal code and link to your inbox.'}
+                </p>
+              )}
+
+              {mode === 'reset' && !resetToken && (
                 <div>
-                  <label htmlFor="auth-verify" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    {lang === 'bn'
-                      ? 'নিবন্ধিত পূর্ণ নাম অথবা ব্যবসার ফোন নম্বর *'
-                      : 'Registered Full Name or Business Phone *'}
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="auth-reset-code" className="block text-xs font-medium text-[var(--text-secondary)]">
+                      {lang === 'bn' ? 'ইমেইলে প্রাপ্ত ৬ সংখ্যার কোড *' : '6-Digit Code from Email *'}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => switchMode('forgot')}
+                      className="text-[11px] font-medium text-[var(--accent-ink)] hover:underline cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'পুনরায় কোড পাঠান' : 'Resend email'}
+                    </button>
+                  </div>
                   <input
-                    id="auth-verify"
+                    id="auth-reset-code"
                     type="text"
+                    inputMode="numeric"
                     required
-                    value={verificationText}
-                    onChange={(e) => setVerificationText(e.target.value)}
-                    placeholder={lang === 'bn' ? 'যাচাইয়ের জন্য নাম বা ফোন দিন' : 'Verify your identity'}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value)}
+                    placeholder="123456"
+                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num tracking-widest text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
               )}
 
-              <div>
-                <label htmlFor="auth-password" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {mode === 'reset'
-                    ? lang === 'bn' ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর) *' : 'New Password (min 8 chars) *'
-                    : lang === 'bn' ? 'পাসওয়ার্ড *' : 'Password *'}
-                </label>
-                <div className="relative">
-                  <input
-                    id="auth-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    minLength={mode === 'login' ? 1 : 8}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full min-h-[44px] pl-3 pr-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((v) => !v)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+              {mode !== 'forgot' && (
+                <div>
+                  <label htmlFor="auth-password" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                    {mode === 'reset'
+                      ? lang === 'bn' ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর) *' : 'New Password (min 8 chars) *'
+                      : lang === 'bn' ? 'পাসওয়ার্ড *' : 'Password *'}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      minLength={mode === 'login' ? 1 : 8}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full min-h-[44px] pl-3 pr-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {mode === 'register' && (
+              {(mode === 'register' || mode === 'reset') && (
                 <div>
                   <label htmlFor="auth-confirm" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    {lang === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন *' : 'Confirm Password *'}
+                    {mode === 'reset'
+                      ? lang === 'bn' ? 'নতুন পাসওয়ার্ড নিশ্চিত করুন *' : 'Confirm New Password *'
+                      : lang === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন *' : 'Confirm Password *'}
                   </label>
                   <input
                     id="auth-confirm"
@@ -349,18 +501,17 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                   ? lang === 'bn' ? 'লগইন করুন' : 'Log In'
                   : mode === 'register'
                   ? lang === 'bn' ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create Account'
-                  : lang === 'bn' ? 'পাসওয়ার্ড রিসেট করুন' : 'Reset Password'}
+                  : mode === 'forgot'
+                  ? lang === 'bn' ? 'ইমেইলে রিসেট কোড পাঠান' : 'Send Password Reset Email'
+                  : lang === 'bn' ? 'নতুন পাসওয়ার্ড সংরক্ষণ করুন' : 'Renew Password'}
               </button>
             </form>
 
             <div className="mt-4 pt-4 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs">
-              {mode !== 'reset' ? (
+              {mode !== 'forgot' && mode !== 'reset' ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setMode('reset');
-                    setError('');
-                  }}
+                  onClick={() => switchMode('forgot')}
                   className="inline-flex items-center gap-1.5 text-[var(--accent-ink)] font-medium hover:underline cursor-pointer"
                 >
                   <KeyRound className="w-3.5 h-3.5" />
@@ -369,10 +520,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
               ) : (
                 <button
                   type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setError('');
-                  }}
+                  onClick={() => switchMode('login')}
                   className="text-[var(--accent-ink)] font-medium hover:underline cursor-pointer"
                 >
                   {lang === 'bn' ? 'লগইনে ফিরে যান' : 'Back to Log In'}

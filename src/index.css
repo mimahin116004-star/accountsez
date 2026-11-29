@@ -108,6 +108,19 @@
     display: block !important;
   }
 
+  .print-shell,
+  .print-main {
+    display: block !important;
+    padding-left: 0 !important;
+    padding-bottom: 0 !important;
+    width: 100% !important;
+    min-height: auto !important;
+  }
+
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
+
   .print-container {
     width: 100% !important;
     max-width: none !important;

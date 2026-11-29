@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { Check, Download, Plus, Trash2, Upload } from 'lucide-react';
 import type { BusinessProfile, Language, LedgerData, MfsAccount, ThemeId, UserAccount } from '../types/ledger';
+import { safeFetchJson } from '../utils/api';
 import { t } from '../utils/i18n';
 import { THEME_PALETTES } from './BusinessSetupWizard';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
+  token: string;
   user: UserAccount;
   ledger: LedgerData;
   lang: Language;
@@ -14,6 +16,7 @@ interface Props {
 }
 
 export const SettingsView: React.FC<Props> = ({
+  token,
   user,
   ledger,
   lang,
@@ -70,20 +73,25 @@ export const SettingsView: React.FC<Props> = ({
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPassMsg('');
-    try {
-      const res = await fetch('/api/auth/change-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentPassword: currPass, newPassword: newPass }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed');
-      setPassMsg(lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন হয়েছে।' : 'Password changed successfully.');
-      setCurrPass('');
-      setNewPass('');
-    } catch (err) {
-      setPassMsg(err instanceof Error ? err.message : 'Unable to change password offline.');
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'AccountsEZ',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
     }
+    const res = await safeFetchJson<{ ok?: boolean; error?: string }>('/api/auth/change-password', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ currentPassword: currPass, newPassword: newPass }),
+    });
+    if (!res.ok) {
+      setPassMsg(res.error || 'Unable to change password.');
+      return;
+    }
+    setPassMsg(lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন হয়েছে।' : 'Password changed successfully.');
+    setCurrPass('');
+    setNewPass('');
   };
 
   const handleExportJson = () => {

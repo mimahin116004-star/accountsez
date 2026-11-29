@@ -83,16 +83,25 @@ export const DailyTargetView: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-          <div className="text-xs text-[var(--text-muted)]">{t('monthlyBaseTarget', lang)}</div>
-          <div className="mt-1.5 text-2xl font-bold font-mono-num text-[var(--text-primary)]">
+        <div className="rounded-2xl bg-gradient-to-br from-[var(--accent)] to-[var(--accent-hover)] text-white p-5 shadow-md ring-2 ring-[var(--accent-border)]/70 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-white/90">
+              {t('monthlyBaseTarget', lang)}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-white/20 text-[10px] font-bold uppercase tracking-wide text-white">
+              {lang === 'bn' ? 'মূল লক্ষ্য' : 'Anchor'}
+            </span>
+          </div>
+          <div className="mt-2 text-3xl font-extrabold font-mono-num tracking-tight text-white">
             {formatBDT(dt.baseDailyTarget, lang)}
           </div>
-          <div className="mt-1 text-xs text-[var(--text-secondary)]">
-            {t('accumulatedDeficit', lang)}:{' '}
-            <strong className="font-mono-num text-amber-700">
-              {formatBDT(dt.accumulatedDeficitBeforeToday, lang)}
-            </strong>
+          <div className="mt-2 pt-2 border-t border-white/20 flex items-center justify-between gap-2 text-[11px] text-white/90">
+            <span>
+              {lang === 'bn' ? 'স্থায়ী খরচ ÷ কর্মদিবস' : `${formatBDT(dt.monthlyFixedOperatingCosts, lang)} ÷ ${dt.totalWorkingDays}d`}
+            </span>
+            <span className="font-mono-num font-semibold">
+              {t('accumulatedDeficit', lang)}: {formatBDT(dt.accumulatedDeficitBeforeToday, lang)}
+            </span>
           </div>
         </div>
       </div>
