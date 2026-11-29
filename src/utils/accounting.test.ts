@@ -1,0 +1,264 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  computeDailyTargetForMonth,
+  recomputeLedgerState,
+  round2,
+  sumPaymentAllocation,
+  validateSaleStock,
+} from './accounting';
+import { createDemoLedger, createEmptyLedger } from './demoSeed';
+
+test('Moving Weighted Average Cost & COGS calculate accurately across purchases and sales', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.openingBalances.monthKey = '2026-11';
+  ledger.openingBalances.cash = 100000;
+
+  ledger.products = [{ id: 'p1', name: 'Rice', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' }];
+  ledger.openingInventory = [
+    { id: 'o1', productId: 'p1', monthKey: '2026-11', quantity: 100, totalCost: 6000, date: '2026-11-01' }, // avg 60
+  ];
+  ledger.purchases = [
+    {
+      id: 'pur1',
+      supplierName: 'Supplier A',
+      date: '2026-11-02',
+      productId: 'p1',
+      quantity: 100,
+      totalPrice: 8000, // avg becomes (6000+8000)/200 = 70
+      payments: { cash: 8000, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-11-02T09:00:00Z',
+      updatedAt: '2026-11-02T09:00:00Z',
+    },
+  ];
+  ledger.sales = [
+    {
+      id: 'sal1',
+      customerName: 'Customer X',
+      date: '2026-11-03',
+      productId: 'p1',
+      quantity: 50,
+      totalPrice: 5000, // 100/KG selling price
+      payments: { cash: 3000, bank: 0, bkash: 1000, otherMfs: {}, credit: 1000 },
+      createdAt: '2026-11-03T10:00:00Z',
+      updatedAt: '2026-11-03T10:00:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-11-10');
+  const sale = state.computedSalesById['sal1'];
+  assert.equal(sale.avgCostBeforeSale, 70);
+  assert.equal(sale.cogs, 3500);
+  assert.equal(sale.grossProfit, 1500);
+  assert.equal(sale.grossProfitPerUnit, 30);
+  assert.equal(sale.grossMarginPct, 30);
+  assert.equal(sale.contribution, null); // no variable cost recorded
+
+  const st = state.currentStockByProduct['p1'];
+  assert.equal(st.quantity, 150);
+  assert.equal(st.totalValue, 10500);
+  assert.equal(st.avgCost, 70);
+
+  // Check cash & bkash & AR
+  const snap = state.months['2026-11'];
+  assert.equal(snap.closingBalances.cash, 100000 - 8000 + 3000); // 95,000
+  assert.equal(snap.closingBalances.bkash, 1000);
+  assert.equal(state.receivablesSummary.totalOutstanding, 1000);
+});
+
+test('Prevents overselling inventory via validateSaleStock', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.products = [{ id: 'p1', name: 'Oil', unit: 'Piece', createdAt: '2026-11-01T08:00:00Z' }];
+  ledger.openingInventory = [
+    { id: 'o1', productId: 'p1', monthKey: '2026-11', quantity: 20, totalCost: 16000, date: '2026-11-01' },
+  ];
+
+  const checkOk = validateSaleStock(ledger, 'p1', '2026-11-05', 20);
+  assert.equal(checkOk.valid, true);
+  assert.equal(checkOk.availableQty, 20);
+
+  const checkOver = validateSaleStock(ledger, 'p1', '2026-11-05', 21);
+  assert.equal(checkOver.valid, false);
+  assert.equal(checkOver.availableQty, 20);
+});
+
+test('Advance rent is paid immediately in cash but recognized across months, carrying forward balances', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-10';
+  ledger.openingBalances.monthKey = '2026-10';
+  ledger.openingBalances.bank = 100000;
+
+  ledger.expenses = [
+    {
+      id: 'exp-rent',
+      categoryId: 'rent',
+      categoryName: 'Rent',
+      monthKey: '2026-10',
+      date: '2026-10-02',
+      totalAmount: 30000,
+      isAdvanceRent: true,
+      advanceMonths: 3,
+      payments: { cash: 0, bank: 30000, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-10-02T09:00:00Z',
+      updatedAt: '2026-10-02T09:00:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-12-15');
+  const oct = state.months['2026-10'];
+  const nov = state.months['2026-11'];
+  const dec = state.months['2026-12'];
+
+  // Cash left bank immediately in October
+  assert.equal(oct.closingBalances.bank, 70000);
+  assert.equal(nov.openingBalances.bank, 70000);
+  assert.equal(nov.closingBalances.bank, 70000);
+
+  // Expense recognized 10,000 per month
+  assert.equal(oct.recognizedOperatingExpenses, 10000);
+  assert.equal(oct.prepaidRentCarriedForward, 20000);
+  assert.equal(nov.recognizedOperatingExpenses, 10000);
+  assert.equal(nov.prepaidRentCarriedForward, 10000);
+  assert.equal(dec.recognizedOperatingExpenses, 10000);
+  assert.equal(dec.prepaidRentCarriedForward, 0);
+});
+
+test('Transfers move balances between accounts without affecting Accrual Net Profit or Cash Operating Surplus', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.openingBalances = { monthKey: '2026-11', cash: 50000, bank: 10000, bkash: 0, otherMfs: {} };
+  ledger.transfers = [
+    {
+      id: 't1',
+      fromAccount: 'cash',
+      toAccount: 'bank',
+      amount: 20000,
+      date: '2026-11-05',
+      createdAt: '2026-11-05T12:00:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-11-10');
+  const snap = state.months['2026-11'];
+  assert.equal(snap.closingBalances.cash, 30000);
+  assert.equal(snap.closingBalances.bank, 30000);
+  assert.equal(snap.accrualNetProfit, 0);
+  assert.equal(snap.cashOperatingSurplus, 0);
+});
+
+test('AP and AR settlements reduce outstanding balances without duplicating revenue or purchases', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.openingBalances = { monthKey: '2026-11', cash: 20000, bank: 0, bkash: 0, otherMfs: {} };
+  ledger.products = [{ id: 'p1', name: 'Sugar', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' }];
+  ledger.openingInventory = [
+    { id: 'o1', productId: 'p1', monthKey: '2026-11', quantity: 100, totalCost: 10000, date: '2026-11-01' },
+  ];
+  ledger.sales = [
+    {
+      id: 's1',
+      customerName: 'Rahim',
+      date: '2026-11-05',
+      productId: 'p1',
+      quantity: 50,
+      totalPrice: 7000,
+      payments: { cash: 2000, bank: 0, bkash: 0, otherMfs: {}, credit: 5000 },
+      expectedCollectionDate: '2026-11-12',
+      createdAt: '2026-11-05T10:00:00Z',
+      updatedAt: '2026-11-05T10:00:00Z',
+    },
+  ];
+  ledger.settlements = [
+    {
+      id: 'set1',
+      kind: 'ar',
+      referenceId: 's1',
+      date: '2026-11-10',
+      amount: 3000,
+      accountId: 'cash',
+      createdAt: '2026-11-10T10:00:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-11-10');
+  const snap = state.months['2026-11'];
+  assert.equal(snap.totalSales, 7000); // Not 10,000!
+  assert.equal(snap.closingBalances.cash, 25000); // 20000 + 2000 + 3000
+  assert.equal(state.receivables[0].outstandingAmount, 2000);
+  assert.equal(state.receivables[0].status, 'Partial');
+  assert.equal(state.receivables[0].isDueIn3Days, true); // 2 days until 2026-11-12
+});
+
+test('Daily Profit Target conservative deficit rule: deficits increase target, surpluses never lower base target', () => {
+  // Month: 2026-11 (30 days, Fridays are 6, 13, 20, 27 => 4 Fridays => 26 working days)
+  // Suppose Monthly Fixed Costs = 26,000 => Base Daily Target = 1,000
+  const baseParams = {
+    monthKey: '2026-11',
+    monthlyFixedOperatingCosts: 26000,
+    manualAdjustments: [],
+    customHolidays: {},
+    removedDefaultHolidays: {},
+  };
+
+  // Scenario A: Day 1 (2026-11-01, Sunday) earns 0 GP (deficit 1000)
+  // On Day 2 (2026-11-02, Monday), remaining working days = 25 (incl Day 2)
+  // Target on Day 2 = 1000 + 1000/25 = 1040
+  const resDeficit = computeDailyTargetForMonth({
+    ...baseParams,
+    asOfDate: '2026-11-02',
+    monthSales: [],
+  });
+  assert.equal(resDeficit.totalWorkingDays, 26);
+  assert.equal(resDeficit.baseDailyTarget, 1000);
+  assert.equal(resDeficit.accumulatedDeficitBeforeToday, 1000);
+  assert.equal(resDeficit.remainingWorkingDaysIncludingToday, 25);
+  assert.equal(resDeficit.todaysTarget, 1040);
+
+  // Scenario B: Day 1 earns 5000 GP (huge 4000 surplus)
+  // Target on Day 2 MUST remain Base Daily Target = 1000 (never lowered!)
+  const resSurplus = computeDailyTargetForMonth({
+    ...baseParams,
+    asOfDate: '2026-11-02',
+    monthSales: [
+      {
+        id: 's1',
+        customerName: 'A',
+        date: '2026-11-01',
+        productId: 'p1',
+        quantity: 1,
+        totalPrice: 10000,
+        payments: { cash: 10000, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+        createdAt: '2026-11-01T10:00:00Z',
+        updatedAt: '2026-11-01T10:00:00Z',
+        unitPrice: 10000,
+        avgCostBeforeSale: 5000,
+        cogs: 5000,
+        grossProfit: 5000,
+        grossProfitPerUnit: 5000,
+        grossMarginPct: 50,
+        remainingQtyAfterSale: 0,
+        remainingValueAfterSale: 0,
+        contribution: null,
+      },
+    ],
+  });
+  assert.equal(resSurplus.accumulatedDeficitBeforeToday, 0);
+  assert.equal(resSurplus.todaysTarget, 1000);
+});
+
+test('Demo ledger computes cleanly with zero stock violations and valid AP/AR reminders', () => {
+  const demo = createDemoLedger(new Date('2026-11-29T10:00:00Z'));
+  const state = recomputeLedgerState(demo, '2026-11-29');
+  assert.equal(state.stockViolations.length, 0);
+  assert.ok(state.orderedMonthKeys.length >= 2);
+  assert.ok(state.payablesSummary.dueIn3DaysCount >= 1);
+  assert.ok(state.payablesSummary.overdueCount >= 1);
+  assert.ok(state.receivablesSummary.dueIn3DaysCount >= 1);
+  assert.ok(state.receivablesSummary.overdueCount >= 1);
+  assert.equal(
+    round2(sumPaymentAllocation(demo.sales[0].payments, ['nagad'])),
+    demo.sales[0].totalPrice
+  );
+});

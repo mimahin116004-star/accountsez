@@ -1,0 +1,329 @@
+import React, { useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  BarChart3,
+  Boxes,
+  FileText,
+  Languages,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  RefreshCw,
+  Settings,
+  ShoppingCart,
+  Target,
+  Wallet,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import type { Language, ModuleId } from '../types/ledger';
+import { formatMonthLabel } from '../utils/dateDhaka';
+import { t } from '../utils/i18n';
+import { PWAInstallButton } from './PWAInstallButton';
+
+interface Props {
+  businessName: string;
+  userFullName: string;
+  activeModule: ModuleId;
+  onNavigate: (mod: ModuleId) => void;
+  selectedMonth: string;
+  availableMonths: string[];
+  onSelectMonth: (monthKey: string) => void;
+  lang: Language;
+  onToggleLang: () => void;
+  isOnline: boolean;
+  hasPendingSync: boolean;
+  isSyncing: boolean;
+  onManualSync: () => void;
+  onLogout: () => void;
+  children: React.ReactNode;
+}
+
+export const AppShell: React.FC<Props> = ({
+  businessName,
+  userFullName,
+  activeModule,
+  onNavigate,
+  selectedMonth,
+  availableMonths,
+  onSelectMonth,
+  lang,
+  onToggleLang,
+  isOnline,
+  hasPendingSync,
+  isSyncing,
+  onManualSync,
+  onLogout,
+  children,
+}) => {
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const navItems: Array<{ id: ModuleId; label: string; icon: React.ReactNode }> = [
+    { id: 'dashboard', label: t('dashboard', lang), icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'sales', label: t('sales', lang), icon: <BarChart3 className="w-4 h-4" /> },
+    { id: 'purchases', label: t('purchases', lang), icon: <ShoppingCart className="w-4 h-4" /> },
+    { id: 'inventory', label: t('inventory', lang), icon: <Boxes className="w-4 h-4" /> },
+    { id: 'cash', label: t('cashBalance', lang), icon: <Wallet className="w-4 h-4" /> },
+    { id: 'daily-target', label: t('dailyTarget', lang), icon: <Target className="w-4 h-4" /> },
+    { id: 'payables', label: t('payables', lang), icon: <ArrowUpRight className="w-4 h-4" /> },
+    { id: 'receivables', label: t('receivables', lang), icon: <ArrowDownLeft className="w-4 h-4" /> },
+    { id: 'reports', label: t('reports', lang), icon: <FileText className="w-4 h-4" /> },
+    { id: 'settings', label: t('settings', lang), icon: <Settings className="w-4 h-4" /> },
+  ];
+
+  const handleMobileNav = (id: ModuleId) => {
+    onNavigate(id);
+    setMoreOpen(false);
+  };
+
+  return (
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] z-30">
+        <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center font-bold text-lg shrink-0">
+            ৳
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+              {businessName || t('appName', lang)}
+            </div>
+            <div className="text-xs text-[var(--text-muted)] truncate">{userFullName}</div>
+          </div>
+        </div>
+
+        <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+          {navItems.map((item) => {
+            const active = activeModule === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                className={`w-full min-h-[42px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {item.icon}
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-[var(--border-hairline)] space-y-2">
+          <PWAInstallButton lang={lang} />
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full min-h-[40px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>{t('logout', lang)}</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0 pb-16 lg:pb-0">
+        {/* Top Bar (compact <=52px on mobile) */}
+        <header className="no-print sticky top-0 z-20 h-[52px] lg:h-16 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => onNavigate('dashboard')}
+              className="lg:hidden w-8 h-8 rounded-md bg-[var(--accent)] text-white flex items-center justify-center font-bold text-sm shrink-0 cursor-pointer"
+              aria-label={t('dashboard', lang)}
+            >
+              ৳
+            </button>
+            <h1 className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate">
+              {navItems.find((n) => n.id === activeModule)?.label || t('appName', lang)}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Month Selector */}
+            <label htmlFor="global-month-select" className="sr-only">
+              {t('currentMonth', lang)}
+            </label>
+            <select
+              id="global-month-select"
+              value={selectedMonth}
+              onChange={(e) => onSelectMonth(e.target.value)}
+              className="min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs sm:text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            >
+              {availableMonths.map((mk) => (
+                <option key={mk} value={mk}>
+                  {formatMonthLabel(mk, lang)}
+                </option>
+              ))}
+            </select>
+
+            {/* Connectivity / Sync Indicator */}
+            <button
+              type="button"
+              onClick={onManualSync}
+              disabled={!isOnline || isSyncing}
+              title={isOnline ? t('online', lang) : t('offline', lang)}
+              className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-medium text-[var(--text-secondary)] cursor-pointer whitespace-nowrap"
+            >
+              {!isOnline ? (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 text-amber-600" />
+                  <span className="text-amber-700">{t('offline', lang)}</span>
+                </>
+              ) : isSyncing ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent-ink)]" />
+                  <span>{t('syncing', lang)}</span>
+                </>
+              ) : hasPendingSync ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                  <span>{t('pendingSync', lang)}</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{t('online', lang)}</span>
+                </>
+              )}
+            </button>
+
+            {/* Language Switcher */}
+            <button
+              type="button"
+              onClick={onToggleLang}
+              aria-label="Toggle Language"
+              className="inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Languages className="w-3.5 h-3.5" />
+              <span>{lang === 'en' ? 'বাংলা' : 'EN'}</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main Viewport */}
+        <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
+          {!isOnline && (
+            <div className="no-print sm:hidden mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 flex items-center justify-between text-xs font-medium text-amber-800">
+              <span className="inline-flex items-center gap-1.5">
+                <WifiOff className="w-3.5 h-3.5" />
+                {t('offline', lang)}
+              </span>
+            </div>
+          )}
+          {children}
+        </main>
+      </div>
+
+      {/* Mobile Fixed Bottom Navigation Bar (height 56px -> total sticky height 108px <= 13% of 844px) */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-5 items-center"
+      >
+        {[
+          { id: 'dashboard' as ModuleId, label: lang === 'bn' ? 'হোম' : 'Home', icon: <LayoutDashboard className="w-5 h-5" /> },
+          { id: 'sales' as ModuleId, label: lang === 'bn' ? 'বিক্রয়' : 'Sales', icon: <BarChart3 className="w-5 h-5" /> },
+          { id: 'purchases' as ModuleId, label: lang === 'bn' ? 'ক্রয়' : 'Buy', icon: <ShoppingCart className="w-5 h-5" /> },
+          { id: 'cash' as ModuleId, label: lang === 'bn' ? 'নগদ' : 'Cash', icon: <Wallet className="w-5 h-5" /> },
+        ].map((tab) => {
+          const active = activeModule === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => handleMobileNav(tab.id)}
+              className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
+                active ? 'text-[var(--accent)] font-semibold' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              {tab.icon}
+              <span className="truncate max-w-[64px]">{tab.label}</span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={() => setMoreOpen(true)}
+          className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
+            ['inventory', 'daily-target', 'payables', 'receivables', 'reports', 'settings'].includes(
+              activeModule
+            )
+              ? 'text-[var(--accent)] font-semibold'
+              : 'text-[var(--text-muted)]'
+          }`}
+        >
+          <Menu className="w-5 h-5" />
+          <span>{t('more', lang)}</span>
+        </button>
+      </nav>
+
+      {/* Mobile "More" Drawer */}
+      {moreOpen && (
+        <div className="no-print lg:hidden fixed inset-0 z-50 bg-black/50 flex items-end">
+          <div className="w-full rounded-t-3xl bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] p-5 max-h-[82vh] overflow-y-auto">
+            <div className="w-10 h-1.5 bg-[var(--border-hairline)] rounded-full mx-auto mb-4" />
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <div className="text-base font-bold text-[var(--text-primary)]">
+                  {businessName || t('appName', lang)}
+                </div>
+                <div className="text-xs text-[var(--text-muted)]">{userFullName}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close menu"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 mb-4">
+              {navItems
+                .filter((n) => !['dashboard', 'sales', 'purchases', 'cash'].includes(n.id))
+                .map((item) => {
+                  const active = activeModule === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleMobileNav(item.id)}
+                      className={`min-h-[48px] px-3 py-2.5 rounded-xl border flex items-center gap-2.5 text-left text-xs font-semibold cursor-pointer ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {item.icon}
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+            </div>
+
+            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+              <PWAInstallButton lang={lang} />
+              <button
+                type="button"
+                onClick={onLogout}
+                className="min-h-[44px] px-4 rounded-lg border border-red-200 text-red-700 text-xs font-semibold inline-flex items-center gap-2"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>{t('logout', lang)}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,726 @@
+import React, { useMemo, useState } from 'react';
+import { Archive, Download, Printer } from 'lucide-react';
+import type { Language, LedgerData } from '../types/ledger';
+import {
+  ComputedLedgerState,
+  getAccountBalance,
+  round2,
+  sumAllAccountBalances,
+} from '../utils/accounting';
+import { formatMonthLabel } from '../utils/dateDhaka';
+import { formatBDT, formatNumber, t } from '../utils/i18n';
+
+interface Props {
+  ledger: LedgerData;
+  ledgerState: ComputedLedgerState;
+  selectedMonth: string;
+  lang: Language;
+}
+
+type ReportMode = 'individual' | 'multi' | 'full12' | 'custom';
+
+export const ReportsView: React.FC<Props> = ({
+  ledger,
+  ledgerState,
+  selectedMonth,
+  lang,
+}) => {
+  const ordered = ledgerState.orderedMonthKeys;
+  const [mode, setMode] = useState<ReportMode>('individual');
+  const [startMonth, setStartMonth] = useState(ordered[0] || selectedMonth);
+  const [endMonth, setEndMonth] = useState(selectedMonth);
+  const [customStartDate, setCustomStartDate] = useState(`${selectedMonth}-01`);
+  const [customEndDate, setCustomEndDate] = useState(ledgerState.asOfDate);
+
+  const mfsAccounts = ledger.profile.mfsAccounts;
+  const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
+  const otherMfsIds = enabledOtherMfs.map((m) => m.id);
+  const archivedMonths = ordered.filter((mk) => ledgerState.months[mk]?.isArchived);
+
+  // Determine active months or date range covered by report
+  const reportData = useMemo(() => {
+    let targetMonths: string[] = [selectedMonth];
+    let filterDateFrom = `${selectedMonth}-01`;
+    let filterDateTo = `${selectedMonth}-31`;
+    let periodLabel = formatMonthLabel(selectedMonth, lang);
+
+    if (mode === 'multi') {
+      const s = startMonth <= endMonth ? startMonth : endMonth;
+      const e = startMonth <= endMonth ? endMonth : startMonth;
+      targetMonths = ordered.filter((mk) => mk >= s && mk <= e);
+      if (targetMonths.length === 0) targetMonths = [selectedMonth];
+      filterDateFrom = `${targetMonths[0]}-01`;
+      filterDateTo = `${targetMonths[targetMonths.length - 1]}-31`;
+      periodLabel = `${formatMonthLabel(targetMonths[0], lang)} – ${formatMonthLabel(
+        targetMonths[targetMonths.length - 1],
+        lang
+      )}`;
+    } else if (mode === 'full12') {
+      targetMonths = ordered.slice(-12);
+      if (targetMonths.length === 0) targetMonths = [selectedMonth];
+      filterDateFrom = `${targetMonths[0]}-01`;
+      filterDateTo = `${targetMonths[targetMonths.length - 1]}-31`;
+      periodLabel = `${lang === 'bn' ? '১২ মাসের রিপোর্ট' : '12-Month Report'} (${formatMonthLabel(
+        targetMonths[0],
+        lang
+      )} – ${formatMonthLabel(targetMonths[targetMonths.length - 1], lang)})`;
+    } else if (mode === 'custom') {
+      const f = customStartDate <= customEndDate ? customStartDate : customEndDate;
+      const tDate = customStartDate <= customEndDate ? customEndDate : customStartDate;
+      filterDateFrom = f;
+      filterDateTo = tDate;
+      const fm = f.slice(0, 7);
+      const tm = tDate.slice(0, 7);
+      targetMonths = ordered.filter((mk) => mk >= fm && mk <= tm);
+      if (targetMonths.length === 0) targetMonths = [selectedMonth];
+      periodLabel = `${f} – ${tDate}`;
+    }
+
+    const firstSnap = ledgerState.months[targetMonths[0]];
+    const lastSnap = ledgerState.months[targetMonths[targetMonths.length - 1]];
+
+    const sales = Object.values(ledgerState.computedSalesById)
+      .filter((s) => s.date >= filterDateFrom && s.date <= filterDateTo)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const purchases = Object.values(ledgerState.computedPurchasesById)
+      .filter((p) => p.date >= filterDateFrom && p.date <= filterDateTo)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const movements = ledger.products.flatMap((prod) =>
+      (ledgerState.productMovements[prod.id] || [])
+        .filter((m) => m.date >= filterDateFrom && m.date <= filterDateTo)
+        .map((m) => ({ ...m, productName: prod.name, unit: prod.unit }))
+    );
+
+    const totalSales = round2(sales.reduce((acc, s) => acc + s.totalPrice, 0));
+    const totalPurchases = round2(purchases.reduce((acc, p) => acc + p.totalPrice, 0));
+    const totalCOGS = round2(sales.reduce((acc, s) => acc + s.cogs, 0));
+    const grossProfit = round2(totalSales - totalCOGS);
+
+    const operatingExpenses =
+      mode === 'custom'
+        ? round2(
+            ledger.expenses
+              .filter((e) => e.date >= filterDateFrom && e.date <= filterDateTo)
+              .reduce((acc, e) => acc + e.totalAmount, 0)
+          )
+        : round2(
+            targetMonths.reduce(
+              (acc, mk) => acc + (ledgerState.months[mk]?.recognizedOperatingExpenses || 0),
+              0
+            )
+          );
+
+    const netProfit = round2(grossProfit - operatingExpenses);
+    const cashReceipts = round2(
+      targetMonths.reduce((acc, mk) => acc + (ledgerState.months[mk]?.operatingCashReceipts || 0), 0)
+    );
+    const cashPayments = round2(
+      targetMonths.reduce((acc, mk) => acc + (ledgerState.months[mk]?.operatingCashPayments || 0), 0)
+    );
+    const cashSurplus = round2(cashReceipts - cashPayments);
+
+    const expenseRows = targetMonths.flatMap(
+      (mk) =>
+        ledgerState.months[mk]?.recognizedExpensesBreakdown.map((e) => ({
+          ...e,
+          monthKey: mk,
+        })) || []
+    );
+
+    const dailyTargetSummaries = targetMonths.map((mk) => {
+      const dt = ledgerState.months[mk]?.dailyTarget;
+      const targetDays = dt?.dayRows.filter((r) => r.isWorkingDay) || [];
+      const totalAchievedGP = round2(targetDays.reduce((a, r) => a + r.actualGrossProfit, 0));
+      return {
+        monthKey: mk,
+        workingDays: dt?.totalWorkingDays || 0,
+        baseDailyTarget: dt?.baseDailyTarget || 0,
+        fixedCosts: dt?.monthlyFixedOperatingCosts || 0,
+        achievedGP: totalAchievedGP,
+        variance: round2(totalAchievedGP - (dt?.monthlyFixedOperatingCosts || 0)),
+      };
+    });
+
+    return {
+      periodLabel,
+      firstSnap,
+      lastSnap,
+      sales,
+      purchases,
+      movements,
+      totalSales,
+      totalPurchases,
+      totalCOGS,
+      grossProfit,
+      operatingExpenses,
+      netProfit,
+      cashReceipts,
+      cashPayments,
+      cashSurplus,
+      expenseRows,
+      dailyTargetSummaries,
+    };
+  }, [mode, selectedMonth, startMonth, endMonth, customStartDate, customEndDate, ordered, ledgerState, ledger]);
+
+  const handlePrintPdf = () => {
+    window.print();
+  };
+
+  const handleDownloadJsonBackup = () => {
+    const blob = new Blob([JSON.stringify(ledger, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `accounts-ez-backup-${ledgerState.asOfDate}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Controls (Hidden when printing) */}
+      <div className="no-print rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('reports', lang)}</h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              {lang === 'bn'
+                ? 'A4 প্রিন্ট ও PDF ডাউনলোডের জন্য উপযুক্ত সম্পূর্ণ ১৪-অংশের ব্যবসার রিপোর্ট'
+                : 'Complete 14-section A4 printable financial report & PDF export'}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>{t('printReport', lang)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadJsonBackup}
+              className="min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>{lang === 'bn' ? 'ব্যাকআপ (JSON)' : 'Backup JSON'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Period Mode Selector */}
+        <div className="flex flex-wrap gap-1.5 p-1 rounded-xl bg-[var(--bg-subtle)] w-fit">
+          {(
+            [
+              { id: 'individual', label: t('individualMonth', lang) },
+              { id: 'multi', label: t('multipleMonths', lang) },
+              { id: 'full12', label: t('full12Months', lang) },
+              { id: 'custom', label: t('customRange', lang) },
+            ] as const
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setMode(m.id)}
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap ${
+                mode === m.id
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                  : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        {mode === 'multi' && (
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <select
+              value={startMonth}
+              onChange={(e) => setStartMonth(e.target.value)}
+              className="min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)]"
+            >
+              {ordered.map((mk) => (
+                <option key={mk} value={mk}>
+                  {formatMonthLabel(mk, lang)}
+                </option>
+              ))}
+            </select>
+            <span>→</span>
+            <select
+              value={endMonth}
+              onChange={(e) => setEndMonth(e.target.value)}
+              className="min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)]"
+            >
+              {ordered.map((mk) => (
+                <option key={mk} value={mk}>
+                  {formatMonthLabel(mk, lang)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {mode === 'custom' && (
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <input
+              type="date"
+              value={customStartDate}
+              onChange={(e) => setCustomStartDate(e.target.value)}
+              className="min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num"
+            />
+            <span>→</span>
+            <input
+              type="date"
+              value={customEndDate}
+              onChange={(e) => setCustomEndDate(e.target.value)}
+              className="min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num"
+            />
+          </div>
+        )}
+
+        {archivedMonths.length > 0 && (
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] pt-1">
+            <Archive className="w-4 h-4" />
+            <span>
+              {t('archivedRecords', lang)}: {archivedMonths.length}{' '}
+              {lang === 'bn' ? 'টি পুরোনো মাস সংরক্ষিত আছে (কখনো মুছে ফেলা হয় না)।' : 'older months archived safely (never deleted).'}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Printable A4 Report Document */}
+      <div className="print-container rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 space-y-6">
+        {/* Report Header */}
+        <div className="border-b-2 border-[var(--text-primary)] pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-bold text-[var(--text-primary)]">
+              {ledger.profile.businessName || t('appName', lang)}
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {ledger.profile.phone} · {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
+            </p>
+          </div>
+          <div className="text-left sm:text-right text-xs">
+            <div className="font-semibold text-[var(--text-primary)]">{reportData.periodLabel}</div>
+            <div className="text-[var(--text-muted)]">
+              {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {ledgerState.asOfDate}
+            </div>
+          </div>
+        </div>
+
+        {/* Sections 11, 12, 13: Executive Profit & Cash Summary */}
+        <div className="print-section grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl bg-[var(--bg-subtle)]/60 border border-[var(--border-hairline)]">
+          <div>
+            <div className="text-[11px] text-[var(--text-muted)]">11. {t('totalGrossProfit', lang)}</div>
+            <div className="text-base font-bold font-mono-num">{formatBDT(reportData.grossProfit, lang)}</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--text-muted)]">10. {lang === 'bn' ? 'পরিচালন ব্যয়' : 'Operating Expenses'}</div>
+            <div className="text-base font-bold font-mono-num">{formatBDT(reportData.operatingExpenses, lang)}</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--text-muted)]">12. {t('accrualNetProfit', lang)}</div>
+            <div
+              className={`text-base font-bold font-mono-num ${
+                reportData.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'
+              }`}
+            >
+              {formatBDT(reportData.netProfit, lang)}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-[var(--text-muted)]">13. {t('cashOperatingSurplus', lang)}</div>
+            <div
+              className={`text-base font-bold font-mono-num ${
+                reportData.cashSurplus >= 0 ? 'text-emerald-700' : 'text-red-700'
+              }`}
+            >
+              {formatBDT(reportData.cashSurplus, lang)}
+            </div>
+          </div>
+        </div>
+
+        {/* 1. Monthly Sales Report */}
+        <section className="print-section space-y-2">
+          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            01. {lang === 'bn' ? 'বিক্রয় প্রতিবেদন (Sales Report)' : 'Sales Report'}
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                  <th className="py-1.5 px-2">{t('date', lang)}</th>
+                  <th className="py-1.5 px-2">{t('customerName', lang)}</th>
+                  <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('quantity', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('totalSellingPrice', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('cogs', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('totalGrossProfit', lang)}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {reportData.sales.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-3 px-2 text-center text-[var(--text-muted)]">
+                      {lang === 'bn' ? 'কোনো বিক্রয় নেই' : 'No sales in this period'}
+                    </td>
+                  </tr>
+                ) : (
+                  reportData.sales.map((s) => {
+                    const p = ledger.products.find((pr) => pr.id === s.productId);
+                    return (
+                      <tr key={s.id}>
+                        <td className="py-1.5 px-2 font-mono-num">{s.date}</td>
+                        <td className="py-1.5 px-2">{s.customerName}</td>
+                        <td className="py-1.5 px-2">{p?.name || '—'}</td>
+                        <td className="py-1.5 px-2 text-right font-mono-num">
+                          {formatNumber(s.quantity, lang)} {p?.unit}
+                        </td>
+                        <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(s.totalPrice, lang)}</td>
+                        <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(s.cogs, lang)}</td>
+                        <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(s.grossProfit, lang)}</td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              <tfoot>
+                <tr className="font-bold border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40">
+                  <td colSpan={4} className="py-1.5 px-2">{lang === 'bn' ? 'মোট বিক্রয়' : 'Total Sales'}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(reportData.totalSales, lang)}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(reportData.totalCOGS, lang)}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(reportData.grossProfit, lang)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+
+        {/* 2. Monthly Purchase Report */}
+        <section className="print-section space-y-2">
+          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            02. {lang === 'bn' ? 'ক্রয় প্রতিবেদন (Purchase Report)' : 'Purchase Report'}
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                  <th className="py-1.5 px-2">{t('date', lang)}</th>
+                  <th className="py-1.5 px-2">{t('supplierName', lang)}</th>
+                  <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('quantity', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('purchasePricePerUnit', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('totalPurchasePrice', lang)}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {reportData.purchases.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-3 px-2 text-center text-[var(--text-muted)]">
+                      {lang === 'bn' ? 'কোনো ক্রয় নেই' : 'No purchases in this period'}
+                    </td>
+                  </tr>
+                ) : (
+                  reportData.purchases.map((p) => {
+                    const pr = ledger.products.find((x) => x.id === p.productId);
+                    return (
+                      <tr key={p.id}>
+                        <td className="py-1.5 px-2 font-mono-num">{p.date}</td>
+                        <td className="py-1.5 px-2">{p.supplierName}</td>
+                        <td className="py-1.5 px-2">{pr?.name || '—'}</td>
+                        <td className="py-1.5 px-2 text-right font-mono-num">
+                          {formatNumber(p.quantity, lang)} {pr?.unit}
+                        </td>
+                        <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(p.unitCost, lang)}</td>
+                        <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(p.totalPrice, lang)}</td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              <tfoot>
+                <tr className="font-bold border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40">
+                  <td colSpan={5} className="py-1.5 px-2">{lang === 'bn' ? 'মোট ক্রয়' : 'Total Purchases'}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(reportData.totalPurchases, lang)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+
+        {/* 3. Inventory Opening and Closing Report */}
+        <section className="print-section space-y-2">
+          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            03. {lang === 'bn' ? 'মজুদ পণ্যের প্রারম্ভিক ও সমাপনী প্রতিবেদন' : 'Inventory Opening and Closing Report'}
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                  <th className="py-1.5 px-2">{lang === 'bn' ? 'পণ্য' : 'Product'}</th>
+                  <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'প্রারম্ভিক পরিমাণ' : 'Opening Qty'}</th>
+                  <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'প্রারম্ভিক মূল্য' : 'Opening Value'}</th>
+                  <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'সমাপনী পরিমাণ' : 'Closing Qty'}</th>
+                  <th className="py-1.5 px-2 text-right">{t('avgCostPerUnit', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'সমাপনী মূল্য' : 'Closing Value'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {ledger.products.map((prod) => {
+                  const openSt = reportData.firstSnap?.openingInventoryByProduct[prod.id] || {
+                    quantity: 0,
+                    totalValue: 0,
+                  };
+                  const closeSt = reportData.lastSnap?.closingInventoryByProduct[prod.id] || {
+                    quantity: 0,
+                    avgCost: 0,
+                    totalValue: 0,
+                  };
+                  return (
+                    <tr key={prod.id}>
+                      <td className="py-1.5 px-2 font-medium">{prod.name} ({prod.unit})</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(openSt.quantity, lang)}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(openSt.totalValue, lang)}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(closeSt.quantity, lang)}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(closeSt.avgCost, lang)}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num font-semibold">{formatBDT(closeSt.totalValue, lang)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* 4. Inventory Movement Report */}
+        <section className="print-section space-y-2">
+          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            04. {lang === 'bn' ? 'মজুদ পণ্য চলাচল প্রতিবেদন' : 'Inventory Movement Report'}
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                  <th className="py-1.5 px-2">{t('date', lang)}</th>
+                  <th className="py-1.5 px-2">{lang === 'bn' ? 'পণ্য' : 'Product'}</th>
+                  <th className="py-1.5 px-2">{lang === 'bn' ? 'ধরন' : 'Type'}</th>
+                  <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'যোগ' : 'In'}</th>
+                  <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'বাদ' : 'Out'}</th>
+                  <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'সমাপনী' : 'Closing Qty'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {reportData.movements.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-3 px-2 text-center text-[var(--text-muted)]">
+                      {lang === 'bn' ? 'কোনো চলাচল নেই' : 'No inventory movements'}
+                    </td>
+                  </tr>
+                ) : (
+                  reportData.movements.map((m) => (
+                    <tr key={m.id}>
+                      <td className="py-1.5 px-2 font-mono-num">{m.date}</td>
+                      <td className="py-1.5 px-2">{m.productName}</td>
+                      <td className="py-1.5 px-2 capitalize">{m.type} · {m.partyName}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">{m.qtyAdded > 0 ? formatNumber(m.qtyAdded, lang) : '—'}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">{m.qtyDeducted > 0 ? formatNumber(m.qtyDeducted, lang) : '—'}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(m.closingQty, lang)} {m.unit}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* 5, 6, 7. Cash, Bank, bKash and Other MFS Balance Reports */}
+        <section className="print-section space-y-2">
+          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            05–07. {lang === 'bn' ? 'নগদ, ব্যাংক, বিকাশ ও অন্যান্য এমএফএস ব্যালেন্স প্রতিবেদন' : 'Cash, Bank, bKash & Other MFS Balance Reports'}
+          </h3>
+          {reportData.firstSnap && reportData.lastSnap && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                    <th className="py-1.5 px-2">{lang === 'bn' ? 'অ্যাকাউন্ট' : 'Account'}</th>
+                    <th className="py-1.5 px-2 text-right">{t('openingBalances', lang)}</th>
+                    <th className="py-1.5 px-2 text-right">{t('closingBalances', lang)}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-hairline)]">
+                  {[
+                    { id: 'cash', label: `05. ${t('cash', lang)}` },
+                    { id: 'bank', label: `06. ${t('bank', lang)}` },
+                    { id: 'bkash', label: `07. ${t('bkash', lang)}` },
+                    ...enabledOtherMfs.map((m) => ({
+                      id: m.id,
+                      label: `07. ${lang === 'bn' && m.nameBn ? m.nameBn : m.name}`,
+                    })),
+                  ].map((acc) => (
+                    <tr key={acc.id}>
+                      <td className="py-1.5 px-2 font-medium">{acc.label}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">
+                        {formatBDT(getAccountBalance(reportData.firstSnap!.openingBalances, acc.id), lang)}
+                      </td>
+                      <td className="py-1.5 px-2 text-right font-mono-num font-bold">
+                        {formatBDT(getAccountBalance(reportData.lastSnap!.closingBalances, acc.id), lang)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="font-bold bg-[var(--bg-subtle)]/40 border-t border-[var(--border-hairline)]">
+                    <td className="py-1.5 px-2">{lang === 'bn' ? 'সর্বমোট ব্যালেন্স' : 'Total Liquid Balance'}</td>
+                    <td className="py-1.5 px-2 text-right font-mono-num">
+                      {formatBDT(sumAllAccountBalances(reportData.firstSnap.openingBalances, otherMfsIds), lang)}
+                    </td>
+                    <td className="py-1.5 px-2 text-right font-mono-num">
+                      {formatBDT(sumAllAccountBalances(reportData.lastSnap.closingBalances, otherMfsIds), lang)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* 8 & 9. Accounts Payable & Accounts Receivable Reports */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <section className="print-section space-y-2">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              08. {t('payablesCard', lang)}
+            </h3>
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                  <th className="py-1.5 px-2">{t('supplierName', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('outstanding', lang)}</th>
+                  <th className="py-1.5 px-2">{lang === 'bn' ? 'অবস্থা' : 'Status'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {ledgerState.payables.map((p) => (
+                  <tr key={p.purchaseId}>
+                    <td className="py-1.5 px-2">{p.supplierName}</td>
+                    <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(p.outstandingAmount, lang)}</td>
+                    <td className="py-1.5 px-2">{p.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="font-bold border-t border-[var(--border-hairline)]">
+                  <td className="py-1.5 px-2">{lang === 'bn' ? 'মোট দেনা' : 'Total Outstanding'}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">
+                    {formatBDT(ledgerState.payablesSummary.totalOutstanding, lang)}
+                  </td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </section>
+
+          <section className="print-section space-y-2">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              09. {t('receivablesCard', lang)}
+            </h3>
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                  <th className="py-1.5 px-2">{t('customerName', lang)}</th>
+                  <th className="py-1.5 px-2 text-right">{t('outstanding', lang)}</th>
+                  <th className="py-1.5 px-2">{lang === 'bn' ? 'অবস্থা' : 'Status'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-hairline)]">
+                {ledgerState.receivables.map((r) => (
+                  <tr key={r.saleId}>
+                    <td className="py-1.5 px-2">{r.customerName}</td>
+                    <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(r.outstandingAmount, lang)}</td>
+                    <td className="py-1.5 px-2">{r.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="font-bold border-t border-[var(--border-hairline)]">
+                  <td className="py-1.5 px-2">{lang === 'bn' ? 'মোট পাওনা' : 'Total Outstanding'}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">
+                    {formatBDT(ledgerState.receivablesSummary.totalOutstanding, lang)}
+                  </td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </section>
+        </div>
+
+        {/* 10 & 14. Operating Expenses + Daily Profit Target Summary */}
+        <section className="print-section space-y-2">
+          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            10. {lang === 'bn' ? 'মাসিক পরিচালন ব্যয়' : 'Monthly Operating Expenses'}
+          </h3>
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                <th className="py-1.5 px-2">{lang === 'bn' ? 'মাস' : 'Month'}</th>
+                <th className="py-1.5 px-2">{lang === 'bn' ? 'খাত' : 'Category'}</th>
+                <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'স্বীকৃত পরিমাণ' : 'Recognized Amount'}</th>
+                <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'অপরিশোধিত' : 'Unpaid'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-hairline)]">
+              {reportData.expenseRows.map((e) => (
+                <tr key={`${e.expenseId}-${e.monthKey}`}>
+                  <td className="py-1.5 px-2 font-mono-num">{e.monthKey}</td>
+                  <td className="py-1.5 px-2">{e.categoryName}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(e.recognizedAmount, lang)}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(e.unpaidAmount, lang)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        <section className="print-section space-y-2">
+          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            14. {lang === 'bn' ? 'দৈনিক মুনাফার লক্ষ্য ও অর্জন সারসংক্ষেপ' : 'Daily Profit Target and Achievement Summary'}
+          </h3>
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                <th className="py-1.5 px-2">{lang === 'bn' ? 'মাস' : 'Month'}</th>
+                <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'কর্মদিবস' : 'Working Days'}</th>
+                <th className="py-1.5 px-2 text-right">{t('monthlyBaseTarget', lang)}</th>
+                <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'মাসিক স্থায়ী ব্যয়' : 'Fixed Costs'}</th>
+                <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'অর্জিত মোট মুনাফা' : 'Achieved GP'}</th>
+                <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'পার্থক্য' : 'Variance'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border-hairline)]">
+              {reportData.dailyTargetSummaries.map((d) => (
+                <tr key={d.monthKey}>
+                  <td className="py-1.5 px-2 font-mono-num">{d.monthKey}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{d.workingDays}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(d.baseDailyTarget, lang)}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(d.fixedCosts, lang)}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(d.achievedGP, lang)}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(d.variance, lang)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        <footer className="pt-4 border-t border-[var(--border-hairline)] flex justify-between text-[11px] text-[var(--text-muted)]">
+          <span>{ledger.profile.businessName || 'Accounts EZ'}</span>
+          <span>{lang === 'bn' ? 'পৃষ্ঠা ১' : 'Page 1 · Accounts EZ Financial Record'}</span>
+        </footer>
+      </div>
+    </div>
+  );
+};

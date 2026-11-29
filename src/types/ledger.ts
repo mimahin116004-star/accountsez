@@ -1,0 +1,199 @@
+export type ThemeId = 'emerald' | 'indigo' | 'amber' | 'slate';
+export type Language = 'en' | 'bn';
+export type UnitType = 'Piece' | 'KG';
+
+export type ModuleId =
+  | 'dashboard'
+  | 'sales'
+  | 'purchases'
+  | 'inventory'
+  | 'cash'
+  | 'daily-target'
+  | 'payables'
+  | 'receivables'
+  | 'reports'
+  | 'settings';
+
+export interface MfsAccount {
+  id: string;
+  name: string;
+  nameBn?: string;
+  enabled: boolean;
+  isDefault?: boolean;
+}
+
+export interface PaymentAllocation {
+  cash: number;
+  bank: number;
+  bkash: number;
+  otherMfs: Record<string, number>;
+  credit: number; // Accounts Receivable (Sales), Accounts Payable (Purchases), Pay Later (Expenses)
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  unit: UnitType;
+  createdAt: string;
+}
+
+export interface OpeningBalanceEntry {
+  monthKey: string; // YYYY-MM (first recorded month)
+  cash: number;
+  cashNote?: string;
+  bank: number;
+  bankNote?: string;
+  bkash: number;
+  bkashNote?: string;
+  otherMfs: Record<string, { amount: number; note?: string }>;
+}
+
+export interface OpeningInventoryItem {
+  id: string;
+  productId: string;
+  monthKey: string;
+  quantity: number;
+  totalCost: number;
+  date: string;
+}
+
+export interface SaleTransaction {
+  id: string;
+  customerName: string;
+  customerEntity?: string;
+  phone?: string;
+  date: string; // YYYY-MM-DD (Asia/Dhaka)
+  productId: string;
+  quantity: number;
+  totalPrice: number;
+  payments: PaymentAllocation;
+  expectedCollectionDate?: string;
+  variableCost?: number;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PurchaseTransaction {
+  id: string;
+  supplierName: string;
+  supplierEntity?: string;
+  phone?: string;
+  date: string; // YYYY-MM-DD
+  productId: string;
+  quantity: number;
+  totalPrice: number;
+  payments: PaymentAllocation;
+  expectedPaymentDate?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SettlementRecord {
+  id: string;
+  kind: 'ap' | 'ar' | 'expense';
+  referenceId: string; // Purchase ID, Sale ID, or Expense ID
+  date: string;
+  amount: number;
+  accountId: string; // 'cash' | 'bank' | 'bkash' | mfsId
+  note?: string;
+  createdAt: string;
+}
+
+export interface ExpenseCategory {
+  id: string;
+  name: string;
+  nameBn: string;
+  isDefault?: boolean;
+  isRecurring?: boolean;
+}
+
+export interface ExpenseRecord {
+  id: string;
+  categoryId: string;
+  categoryName: string;
+  monthKey: string; // Month to which expense relates
+  date: string; // Payment/incurred date YYYY-MM-DD
+  totalAmount: number;
+  isAdvanceRent?: boolean;
+  advanceMonths?: number;
+  payments: PaymentAllocation;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TransferRecord {
+  id: string;
+  fromAccount: string; // 'cash' | 'bank' | 'bkash' | mfsId
+  toAccount: string;
+  amount: number;
+  date: string;
+  note?: string;
+  createdAt: string;
+}
+
+export interface BalanceAdjustment {
+  id: string;
+  account: string; // 'cash' | 'bank' | 'bkash' | mfsId
+  date: string;
+  amount: number; // positive or negative correction
+  reason: string;
+  createdAt: string;
+}
+
+export interface DailyTargetManualAdjustment {
+  date: string; // YYYY-MM-DD
+  amount: number;
+  reason?: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  action: 'create' | 'edit' | 'delete';
+  entityType: string;
+  summary: string;
+}
+
+export interface BusinessProfile {
+  businessName: string;
+  phone: string;
+  mfsAccounts: MfsAccount[];
+  language: Language;
+  theme: ThemeId;
+  setupCompleted: boolean;
+  initialMonthKey: string;
+  customHolidays: Record<string, string[]>; // monthKey -> YYYY-MM-DD[]
+  removedDefaultHolidays: Record<string, string[]>; // monthKey -> YYYY-MM-DD[]
+  expenseCategories: ExpenseCategory[];
+}
+
+export interface LedgerData {
+  profile: BusinessProfile;
+  products: Product[];
+  openingBalances: OpeningBalanceEntry;
+  openingInventory: OpeningInventoryItem[];
+  sales: SaleTransaction[];
+  purchases: PurchaseTransaction[];
+  settlements: SettlementRecord[];
+  expenses: ExpenseRecord[];
+  transfers: TransferRecord[];
+  balanceAdjustments: BalanceAdjustment[];
+  dailyTargetAdjustments: DailyTargetManualAdjustment[];
+  auditLog: AuditLogEntry[];
+  lastModifiedAt: string;
+}
+
+export interface UserAccount {
+  id: string;
+  fullName: string;
+  email: string;
+}
+
+export interface SyncQueueItem {
+  id: string;
+  queuedAt: string;
+  reason: string;
+}

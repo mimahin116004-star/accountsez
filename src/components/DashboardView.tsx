@@ -1,0 +1,483 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  BarChart3,
+  Boxes,
+  ChevronRight,
+  Clock,
+  FileText,
+  ShoppingCart,
+  Target,
+  Wallet,
+} from 'lucide-react';
+import type { Language, MfsAccount, ModuleId } from '../types/ledger';
+import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
+import { formatMonthLabel } from '../utils/dateDhaka';
+import { formatBDT, formatNumber, t } from '../utils/i18n';
+
+interface Props {
+  businessName: string;
+  monthSnapshot: MonthSnapshot;
+  ledgerState: ComputedLedgerState;
+  mfsAccounts: MfsAccount[];
+  lang: Language;
+  onNavigate: (mod: ModuleId) => void;
+}
+
+export const DashboardView: React.FC<Props> = ({
+  businessName,
+  monthSnapshot,
+  ledgerState,
+  mfsAccounts,
+  lang,
+  onNavigate,
+}) => {
+  const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
+  const { payablesSummary, receivablesSummary, payables, receivables } = ledgerState;
+  const dt = monthSnapshot.dailyTarget;
+
+  const upcomingPayables = payables.filter((p) => p.isDueIn3Days);
+  const overduePayables = payables.filter((p) => p.isOverdue);
+  const upcomingReceivables = receivables.filter((r) => r.isDueIn3Days);
+  const overdueReceivables = receivables.filter((r) => r.isOverdue);
+
+  return (
+    <div className="space-y-6">
+      {/* Context Header + Quick Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium text-[var(--text-muted)]">
+            {businessName} · {formatMonthLabel(monthSnapshot.monthKey, lang)}
+            {monthSnapshot.isArchived ? ` · ${lang === 'bn' ? 'আর্কাইভ' : 'Archived'}` : ''}
+          </p>
+          <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight">
+            {lang === 'bn' ? 'ব্যবসার বর্তমান অবস্থা' : 'Monthly Business Overview'}
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('sales')}
+            className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          >
+            <BarChart3 className="w-4 h-4" />
+            <span>{lang === 'bn' ? '+ বিক্রয় লিখুন' : '+ Record Sale'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('purchases')}
+            className="min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          >
+            <ShoppingCart className="w-4 h-4" />
+            <span>{lang === 'bn' ? '+ ক্রয় লিখুন' : '+ Record Purchase'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 6 Main Clickable Dashboard Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+        {/* 1. Sales So Far */}
+        <button
+          type="button"
+          onClick={() => onNavigate('sales')}
+          className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-medium text-[var(--text-muted)]">
+                {t('salesSoFar', lang)}
+              </div>
+              <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono-num text-[var(--text-primary)]">
+                {formatBDT(monthSnapshot.totalSales, lang)}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)] flex items-center justify-center shrink-0">
+              <BarChart3 className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <span>
+              {monthSnapshot.sales.length} {lang === 'bn' ? 'টি বিক্রয়' : 'sales'} ·{' '}
+              {lang === 'bn' ? 'মোট লাভ' : 'GP'}:{' '}
+              <strong className="font-mono-num text-[var(--text-primary)]">
+                {formatBDT(monthSnapshot.grossProfit, lang)}
+              </strong>
+            </span>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </button>
+
+        {/* 2. Purchases So Far */}
+        <button
+          type="button"
+          onClick={() => onNavigate('purchases')}
+          className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-medium text-[var(--text-muted)]">
+                {t('purchasesSoFar', lang)}
+              </div>
+              <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono-num text-[var(--text-primary)]">
+                {formatBDT(monthSnapshot.totalPurchases, lang)}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
+              <ShoppingCart className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <span>
+              {monthSnapshot.purchases.length} {lang === 'bn' ? 'টি ক্রয়' : 'purchases recorded'}
+            </span>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </button>
+
+        {/* 3. Inventory */}
+        <button
+          type="button"
+          onClick={() => onNavigate('inventory')}
+          className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-medium text-[var(--text-muted)]">
+                {t('inventoryCard', lang)}
+              </div>
+              <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono-num text-[var(--text-primary)]">
+                {formatBDT(monthSnapshot.totalClosingInventoryValue, lang)}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-[var(--bg-subtle)] text-[var(--text-primary)] flex items-center justify-center shrink-0">
+              <Boxes className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
+            <span>
+              {t('stockQty', lang)}:{' '}
+              <strong className="font-mono-num text-[var(--text-primary)]">
+                {formatNumber(monthSnapshot.totalClosingInventoryQty, lang)}
+              </strong>{' '}
+              {lang === 'bn' ? 'ইউনিট' : 'units'}
+            </span>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:translate-x-0.5 transition-transform" />
+          </div>
+        </button>
+
+        {/* 4. Cash Balance */}
+        <button
+          type="button"
+          onClick={() => onNavigate('cash')}
+          className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-medium text-[var(--text-muted)]">
+                {t('cashBalanceCard', lang)}
+              </div>
+              <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono-num text-[var(--text-primary)]">
+                {formatBDT(monthSnapshot.closingBalances.cash, lang)}
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {lang === 'bn' ? 'বর্তমান নগদ ক্যাশ' : 'Available Cash in Hand'}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)] flex items-center justify-center shrink-0">
+              <Wallet className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-3 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              <span>
+                {t('bank', lang)}:{' '}
+                <strong className="font-mono-num text-[var(--text-primary)]">
+                  {formatBDT(monthSnapshot.closingBalances.bank, lang)}
+                </strong>
+              </span>
+              <span>
+                {t('bkash', lang)}:{' '}
+                <strong className="font-mono-num text-[var(--text-primary)]">
+                  {formatBDT(monthSnapshot.closingBalances.bkash, lang)}
+                </strong>
+              </span>
+              {enabledOtherMfs.map((m) => (
+                <span key={m.id}>
+                  {lang === 'bn' && m.nameBn ? m.nameBn : m.name}:{' '}
+                  <strong className="font-mono-num text-[var(--text-primary)]">
+                    {formatBDT(monthSnapshot.closingBalances.otherMfs[m.id] || 0, lang)}
+                  </strong>
+                </span>
+              ))}
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          </div>
+        </button>
+
+        {/* 5. Accounts Payable (দেনা) */}
+        <button
+          type="button"
+          onClick={() => onNavigate('payables')}
+          className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-medium text-[var(--text-muted)]">
+                {t('payablesCard', lang)}
+              </div>
+              <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono-num text-[var(--text-primary)]">
+                {formatBDT(payablesSummary.totalOutstanding, lang)}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+              <ArrowUpRight className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[var(--text-secondary)]">
+              <span>
+                {t('dueWithin3Days', lang)}:{' '}
+                <strong className="font-mono-num text-amber-700">
+                  {formatBDT(payablesSummary.dueIn3DaysAmount, lang)}
+                </strong>
+              </span>
+              <span>
+                {t('overdue', lang)}:{' '}
+                <strong className="font-mono-num text-red-700">
+                  {formatBDT(payablesSummary.overdueAmount, lang)}
+                </strong>
+              </span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          </div>
+        </button>
+
+        {/* 6. Accounts Receivable (পাওনা) */}
+        <button
+          type="button"
+          onClick={() => onNavigate('receivables')}
+          className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-medium text-[var(--text-muted)]">
+                {t('receivablesCard', lang)}
+              </div>
+              <div className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono-num text-[var(--text-primary)]">
+                {formatBDT(receivablesSummary.totalOutstanding, lang)}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+              <ArrowDownLeft className="w-5 h-5" />
+            </div>
+          </div>
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-[var(--text-secondary)]">
+              <span>
+                {t('dueWithin3Days', lang)}:{' '}
+                <strong className="font-mono-num text-amber-700">
+                  {formatBDT(receivablesSummary.dueIn3DaysAmount, lang)}
+                </strong>
+              </span>
+              <span>
+                {t('overdue', lang)}:{' '}
+                <strong className="font-mono-num text-red-700">
+                  {formatBDT(receivablesSummary.overdueAmount, lang)}
+                </strong>
+              </span>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+          </div>
+        </button>
+      </div>
+
+      {/* Daily Profit Target + Reminders & Reports Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Daily Profit Target Card */}
+        <button
+          type="button"
+          onClick={() => onNavigate('daily-target')}
+          className="lg:col-span-5 text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer flex flex-col justify-between"
+        >
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div className="flex items-center gap-2">
+                <Target className="w-5 h-5 text-[var(--accent-ink)]" />
+                <h3 className="text-base font-bold text-[var(--text-primary)]">
+                  {t('dailyTarget', lang)}
+                </h3>
+              </div>
+              <span className="text-xs font-medium text-[var(--accent-ink)]">
+                {lang === 'bn' ? 'বিস্তারিত দেখুন →' : 'Open Calendar →'}
+              </span>
+            </div>
+
+            {dt.isHolidayToday ? (
+              <div className="rounded-xl bg-[var(--bg-subtle)] p-4 mb-3">
+                <div className="text-sm font-semibold text-[var(--text-primary)]">
+                  {lang === 'bn'
+                    ? `আজ ছুটির দিন: ${dt.todayHolidayInfo?.nameBn}`
+                    : `Holiday Today: ${dt.todayHolidayInfo?.nameEn}`}
+                </div>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  {lang === 'bn'
+                    ? `পরবর্তী কর্মদিবসের লক্ষ্য: ${formatBDT(dt.nextWorkingDayTarget, lang)}`
+                    : `Next working day target: ${formatBDT(dt.nextWorkingDayTarget, lang)}`}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="text-xs text-[var(--text-muted)]">{t('todaysTarget', lang)}</div>
+                  <div className="mt-1 text-xl font-bold font-mono-num text-[var(--text-primary)]">
+                    {formatBDT(dt.todaysTarget, lang)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-[var(--text-muted)]">{t('todaysActual', lang)}</div>
+                  <div className="mt-1 text-xl font-bold font-mono-num text-[var(--accent-ink)]">
+                    {formatBDT(dt.todaysActualGrossProfit, lang)}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] grid grid-cols-2 gap-3 text-xs text-[var(--text-secondary)]">
+            <div>
+              <div className="text-[var(--text-muted)]">{t('monthlyBaseTarget', lang)}</div>
+              <strong className="font-mono-num text-[var(--text-primary)]">
+                {formatBDT(dt.baseDailyTarget, lang)}
+              </strong>
+            </div>
+            <div>
+              <div className="text-[var(--text-muted)]">{t('accumulatedDeficit', lang)}</div>
+              <strong
+                className={`font-mono-num ${
+                  dt.accumulatedDeficitBeforeToday > 0 ? 'text-amber-700' : 'text-emerald-700'
+                }`}
+              >
+                {formatBDT(dt.accumulatedDeficitBeforeToday, lang)}
+              </strong>
+            </div>
+          </div>
+        </button>
+
+        {/* Payment & Collection Reminders */}
+        <div className="lg:col-span-7 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-base font-bold text-[var(--text-primary)]">
+                {t('remindersTitle', lang)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('reports')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{t('reports', lang)}</span>
+              </button>
+            </div>
+
+            {upcomingPayables.length === 0 &&
+            overduePayables.length === 0 &&
+            upcomingReceivables.length === 0 &&
+            overdueReceivables.length === 0 ? (
+              <p className="text-sm text-[var(--text-muted)] py-4">{t('noReminders', lang)}</p>
+            ) : (
+              <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                {upcomingPayables.map((p) => (
+                  <button
+                    key={`ap-due-${p.purchaseId}`}
+                    type="button"
+                    onClick={() => onNavigate('payables')}
+                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-amber-900 font-medium">
+                      <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>
+                        {lang === 'bn'
+                          ? `৩ দিনের মধ্যে দেয়: ${p.supplierName}-কে ${formatBDT(p.outstandingAmount, lang)} পরিশোধ করুন।`
+                          : `3 Days to Go: Pay Tk ${formatNumber(p.outstandingAmount, 'en')} to ${p.supplierName}.`}
+                      </span>
+                    </span>
+                    <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
+                      {p.expectedPaymentDate}
+                    </span>
+                  </button>
+                ))}
+
+                {upcomingReceivables.map((r) => (
+                  <button
+                    key={`ar-due-${r.saleId}`}
+                    type="button"
+                    onClick={() => onNavigate('receivables')}
+                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-amber-900 font-medium">
+                      <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                      <span>
+                        {lang === 'bn'
+                          ? `৩ দিনের মধ্যে প্রাপ্য: ${r.customerName}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
+                          : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${r.customerName}.`}
+                      </span>
+                    </span>
+                    <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
+                      {r.expectedCollectionDate}
+                    </span>
+                  </button>
+                ))}
+
+                {overduePayables.map((p) => (
+                  <button
+                    key={`ap-over-${p.purchaseId}`}
+                    type="button"
+                    onClick={() => onNavigate('payables')}
+                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-red-900 font-medium">
+                      <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                      <span>
+                        {lang === 'bn'
+                          ? `মেয়াদোত্তীর্ণ দেনা: ${p.supplierName} · ${formatBDT(p.outstandingAmount, lang)}`
+                          : `Overdue Payable: ${p.supplierName} · Tk ${formatNumber(p.outstandingAmount, 'en')}`}
+                      </span>
+                    </span>
+                    <span className="font-mono-num text-[11px] text-red-800 shrink-0">
+                      {p.expectedPaymentDate}
+                    </span>
+                  </button>
+                ))}
+
+                {overdueReceivables.map((r) => (
+                  <button
+                    key={`ar-over-${r.saleId}`}
+                    type="button"
+                    onClick={() => onNavigate('receivables')}
+                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2 text-red-900 font-medium">
+                      <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                      <span>
+                        {lang === 'bn'
+                          ? `মেয়াদোত্তীর্ণ পাওনা: ${r.customerName} · ${formatBDT(r.outstandingAmount, lang)}`
+                          : `Overdue Receivable: ${r.customerName} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
+                      </span>
+                    </span>
+                    <span className="font-mono-num text-[11px] text-red-800 shrink-0">
+                      {r.expectedCollectionDate}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

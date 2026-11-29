@@ -1,0 +1,1089 @@
+import {
+  BalanceAdjustment,
+  ExpenseRecord,
+  LedgerData,
+  MfsAccount,
+  PaymentAllocation,
+  PurchaseTransaction,
+  SaleTransaction,
+  SettlementRecord,
+  TransferRecord,
+} from '../types/ledger';
+import {
+  addMonths,
+  daysBetween,
+  formatDateISO,
+  getDaysInMonth,
+  getDhakaMonthKey,
+  getDhakaToday,
+  getEffectiveMonthHolidays,
+  HolidayInfo,
+  monthsBetween,
+} from './dateDhaka';
+
+export function round2(n: number): number {
+  return Math.round((Number.isFinite(n) ? n : 0) * 100) / 100;
+}
+
+export function sumPaymentCashMethods(p: PaymentAllocation, mfsIds: string[]): number {
+  let total = (p.cash || 0) + (p.bank || 0) + (p.bkash || 0);
+  for (const id of mfsIds) {
+    total += p.otherMfs?.[id] || 0;
+  }
+  return round2(total);
+}
+
+export function sumPaymentAllocation(p: PaymentAllocation, mfsIds: string[]): number {
+  return round2(sumPaymentCashMethods(p, mfsIds) + (p.credit || 0));
+}
+
+export function emptyPaymentAllocation(mfsAccounts: MfsAccount[]): PaymentAllocation {
+  const otherMfs: Record<string, number> = {};
+  for (const m of mfsAccounts) {
+    if (m.enabled && m.id !== 'bkash') {
+      otherMfs[m.id] = 0;
+    }
+  }
+  return { cash: 0, bank: 0, bkash: 0, otherMfs, credit: 0 };
+}
+
+export interface AccountBalances {
+  cash: number;
+  bank: number;
+  bkash: number;
+  otherMfs: Record<string, number>;
+}
+
+export function cloneAccountBalances(b: AccountBalances): AccountBalances {
+  return {
+    cash: round2(b.cash),
+    bank: round2(b.bank),
+    bkash: round2(b.bkash),
+    otherMfs: { ...b.otherMfs },
+  };
+}
+
+export function addToAccount(b: AccountBalances, accountId: string, delta: number): void {
+  if (accountId === 'cash') b.cash = round2(b.cash + delta);
+  else if (accountId === 'bank') b.bank = round2(b.bank + delta);
+  else if (accountId === 'bkash') b.bkash = round2(b.bkash + delta);
+  else {
+    b.otherMfs[accountId] = round2((b.otherMfs[accountId] || 0) + delta);
+  }
+}
+
+export function getAccountBalance(b: AccountBalances, accountId: string): number {
+  if (accountId === 'cash') return b.cash;
+  if (accountId === 'bank') return b.bank;
+  if (accountId === 'bkash') return b.bkash;
+  return b.otherMfs[accountId] || 0;
+}
+
+export function sumAllAccountBalances(b: AccountBalances, mfsIds: string[]): number {
+  let s = b.cash + b.bank + b.bkash;
+  for (const id of mfsIds) s += b.otherMfs[id] || 0;
+  return round2(s);
+}
+
+export interface ProductStockState {
+  productId: string;
+  quantity: number;
+  totalValue: number;
+  avgCost: number;
+}
+
+export interface ProductMovementRow {
+  id: string;
+  date: string;
+  monthKey: string;
+  type: 'opening' | 'purchase' | 'sale';
+  referenceId: string;
+  partyName: string;
+  qtyAdded: number;
+  qtyDeducted: number;
+  unitPrice: number;
+  totalAmount: number;
+  cogs: number;
+  grossProfit: number;
+  avgCostBefore: number;
+  avgCostAfter: number;
+  closingQty: number;
+  closingValue: number;
+}
+
+export interface ComputedSale extends SaleTransaction {
+  unitPrice: number;
+  avgCostBeforeSale: number;
+  cogs: number;
+  grossProfit: number;
+  grossProfitPerUnit: number;
+  grossMarginPct: number;
+  remainingQtyAfterSale: number;
+  remainingValueAfterSale: number;
+  contribution: number | null;
+}
+
+export interface ComputedPurchase extends PurchaseTransaction {
+  unitCost: number;
+  newQtyAfterPurchase: number;
+  newAvgCostAfterPurchase: number;
+  newValueAfterPurchase: number;
+}
+
+export interface PayableRecord {
+  purchaseId: string;
+  supplierName: string;
+  supplierEntity?: string;
+  phone?: string;
+  date: string;
+  productName: string;
+  totalPurchaseAmount: number;
+  creditInitial: number;
+  amountAlreadyPaid: number;
+  outstandingAmount: number;
+  expectedPaymentDate?: string;
+  status: 'Paid' | 'Partial' | 'Unpaid';
+  daysUntilDue: number | null;
+  isDueIn3Days: boolean;
+  isOverdue: boolean;
+  settlements: SettlementRecord[];
+}
+
+export interface ReceivableRecord {
+  saleId: string;
+  customerName: string;
+  customerEntity?: string;
+  phone?: string;
+  date: string;
+  productName: string;
+  totalSalesAmount: number;
+  creditInitial: number;
+  amountAlreadyReceived: number;
+  outstandingAmount: number;
+  expectedCollectionDate?: string;
+  status: 'Received' | 'Partial' | 'Unpaid';
+  daysUntilDue: number | null;
+  isDueIn3Days: boolean;
+  isOverdue: boolean;
+  settlements: SettlementRecord[];
+}
+
+export interface DailyTargetDayRow {
+  date: string;
+  isWorkingDay: boolean;
+  holidayNameEn?: string;
+  holidayNameBn?: string;
+  baseTarget: number;
+  adjustedTarget: number;
+  actualGrossProfit: number;
+  manualAdjustment: number;
+  deficitOrSurplus: number;
+  accumulatedDeficitAfter: number;
+}
+
+export interface DailyTargetSummary {
+  monthKey: string;
+  asOfDate: string;
+  isHolidayToday: boolean;
+  todayHolidayInfo?: HolidayInfo;
+  monthlyFixedOperatingCosts: number;
+  totalWorkingDays: number;
+  remainingWorkingDaysIncludingToday: number;
+  baseDailyTarget: number;
+  todaysTarget: number;
+  todaysActualGrossProfit: number;
+  todaysManualAdjustment: number;
+  todaysDiff: number; // positive = surplus, negative = deficit
+  accumulatedDeficitBeforeToday: number;
+  nextWorkingDayTarget: number;
+  holidays: HolidayInfo[];
+  dayRows: DailyTargetDayRow[];
+}
+
+export interface MonthSnapshot {
+  monthKey: string;
+  isArchived: boolean;
+  openingBalances: AccountBalances;
+  salesReceiptsByAccount: AccountBalances;
+  arCollectionsByAccount: AccountBalances;
+  purchasePaymentsByAccount: AccountBalances;
+  apPaymentsByAccount: AccountBalances;
+  expensePaymentsByAccount: AccountBalances;
+  transfersNetByAccount: AccountBalances;
+  adjustmentsByAccount: AccountBalances;
+  closingBalances: AccountBalances;
+  openingInventoryByProduct: Record<string, ProductStockState>;
+  closingInventoryByProduct: Record<string, ProductStockState>;
+  totalOpeningInventoryValue: number;
+  totalClosingInventoryValue: number;
+  totalClosingInventoryQty: number;
+  sales: ComputedSale[];
+  purchases: ComputedPurchase[];
+  transfers: TransferRecord[];
+  adjustments: BalanceAdjustment[];
+  expensesInMonth: ExpenseRecord[]; // Expenses dated/paid or incurred in this month
+  recognizedOperatingExpenses: number;
+  recognizedExpensesBreakdown: Array<{
+    expenseId: string;
+    categoryId: string;
+    categoryName: string;
+    recognizedAmount: number;
+    paidSoFar: number;
+    unpaidAmount: number;
+    isAdvancePortion: boolean;
+    date: string;
+  }>;
+  prepaidRentCarriedForward: number;
+  unpaidExpensesTotal: number;
+  totalSales: number;
+  totalPurchases: number;
+  totalCOGS: number;
+  grossProfit: number;
+  accrualNetProfit: number;
+  operatingCashReceipts: number;
+  operatingCashPayments: number;
+  cashOperatingSurplus: number;
+  dailyTarget: DailyTargetSummary;
+}
+
+export interface ComputedLedgerState {
+  months: Record<string, MonthSnapshot>;
+  orderedMonthKeys: string[];
+  currentMonthKey: string;
+  asOfDate: string;
+  currentStockByProduct: Record<string, ProductStockState>;
+  productMovements: Record<string, ProductMovementRow[]>;
+  computedSalesById: Record<string, ComputedSale>;
+  computedPurchasesById: Record<string, ComputedPurchase>;
+  payables: PayableRecord[];
+  receivables: ReceivableRecord[];
+  payablesSummary: {
+    totalOutstanding: number;
+    dueIn3DaysCount: number;
+    dueIn3DaysAmount: number;
+    overdueCount: number;
+    overdueAmount: number;
+  };
+  receivablesSummary: {
+    totalOutstanding: number;
+    dueIn3DaysCount: number;
+    dueIn3DaysAmount: number;
+    overdueCount: number;
+    overdueAmount: number;
+  };
+  stockViolations: Array<{ saleId: string; productName: string; requested: number; available: number }>;
+}
+
+export function recomputeLedgerState(
+  ledger: LedgerData,
+  asOfDateOverride?: string
+): ComputedLedgerState {
+  const asOfDate = asOfDateOverride || getDhakaToday();
+  const currentMonthKey = asOfDate.slice(0, 7);
+  const enabledOtherMfsIds = ledger.profile.mfsAccounts
+    .filter((m) => m.id !== 'bkash')
+    .map((m) => m.id);
+
+  // Determine earliest and latest month keys
+  let startMonth = ledger.profile.initialMonthKey || ledger.openingBalances.monthKey || currentMonthKey;
+  let endMonth = currentMonthKey;
+
+  for (const s of ledger.sales) {
+    const m = s.date.slice(0, 7);
+    if (m < startMonth) startMonth = m;
+    if (m > endMonth) endMonth = m;
+  }
+  for (const p of ledger.purchases) {
+    const m = p.date.slice(0, 7);
+    if (m < startMonth) startMonth = m;
+    if (m > endMonth) endMonth = m;
+  }
+  for (const e of ledger.expenses) {
+    const m = e.monthKey || e.date.slice(0, 7);
+    if (m < startMonth) startMonth = m;
+    if (m > endMonth) endMonth = m;
+  }
+
+  const orderedMonthKeys = monthsBetween(startMonth, endMonth);
+  const productMap = new Map(ledger.products.map((p) => [p.id, p]));
+
+  // Running inventory state
+  const stock: Record<string, ProductStockState> = {};
+  const productMovements: Record<string, ProductMovementRow[]> = {};
+  for (const p of ledger.products) {
+    stock[p.id] = { productId: p.id, quantity: 0, totalValue: 0, avgCost: 0 };
+    productMovements[p.id] = [];
+  }
+
+  // Running cash/bank/MFS state initialized from openingBalances
+  const zeroBalances = (): AccountBalances => {
+    const otherMfs: Record<string, number> = {};
+    for (const id of enabledOtherMfsIds) otherMfs[id] = 0;
+    return { cash: 0, bank: 0, bkash: 0, otherMfs };
+  };
+
+  let runningBalances: AccountBalances = {
+    cash: round2(ledger.openingBalances.cash || 0),
+    bank: round2(ledger.openingBalances.bank || 0),
+    bkash: round2(ledger.openingBalances.bkash || 0),
+    otherMfs: Object.fromEntries(
+      enabledOtherMfsIds.map((id) => [id, round2(ledger.openingBalances.otherMfs?.[id]?.amount || 0)])
+    ),
+  };
+
+  const computedSalesById: Record<string, ComputedSale> = {};
+  const computedPurchasesById: Record<string, ComputedPurchase> = {};
+  const stockViolations: ComputedLedgerState['stockViolations'] = [];
+  const months: Record<string, MonthSnapshot> = {};
+
+  // Helper to determine expense recognition per month (supports Advance Rent spread across months)
+  function getExpenseRecognizedInMonth(exp: ExpenseRecord, targetMonth: string): { amount: number; isAdvancePortion: boolean } {
+    const baseMonth = exp.monthKey || exp.date.slice(0, 7);
+    const monthsCovered = exp.isAdvanceRent && (exp.advanceMonths || 1) > 1 ? Math.floor(exp.advanceMonths || 1) : 1;
+    if (monthsCovered === 1) {
+      return { amount: baseMonth === targetMonth ? round2(exp.totalAmount) : 0, isAdvancePortion: false };
+    }
+    const coveredList = Array.from({ length: monthsCovered }, (_, idx) => addMonths(baseMonth, idx));
+    const idx = coveredList.indexOf(targetMonth);
+    if (idx === -1) return { amount: 0, isAdvancePortion: false };
+    const perMonth = round2(exp.totalAmount / monthsCovered);
+    if (idx === monthsCovered - 1) {
+      const remainder = round2(exp.totalAmount - perMonth * (monthsCovered - 1));
+      return { amount: remainder, isAdvancePortion: true };
+    }
+    return { amount: perMonth, isAdvancePortion: true };
+  }
+
+  function getPrepaidRentCarriedAfterMonth(targetMonth: string): number {
+    let prepaid = 0;
+    for (const exp of ledger.expenses) {
+      if (!exp.isAdvanceRent || (exp.advanceMonths || 1) <= 1) continue;
+      const incurredMonth = exp.date.slice(0, 7);
+      if (incurredMonth > targetMonth) continue;
+      const monthsCovered = Math.floor(exp.advanceMonths || 1);
+      const baseMonth = exp.monthKey || incurredMonth;
+      for (let idx = 0; idx < monthsCovered; idx++) {
+        const m = addMonths(baseMonth, idx);
+        if (m > targetMonth) {
+          const perMonth = round2(exp.totalAmount / monthsCovered);
+          const amt = idx === monthsCovered - 1 ? round2(exp.totalAmount - perMonth * (monthsCovered - 1)) : perMonth;
+          prepaid = round2(prepaid + amt);
+        }
+      }
+    }
+    return round2(prepaid);
+  }
+
+  for (const monthKey of orderedMonthKeys) {
+    // 1. Opening inventory for monthKey
+    const monthOpeningItems = ledger.openingInventory.filter((item) => item.monthKey === monthKey);
+    for (const item of monthOpeningItems) {
+      if (!stock[item.productId]) {
+        stock[item.productId] = { productId: item.productId, quantity: 0, totalValue: 0, avgCost: 0 };
+        productMovements[item.productId] = [];
+      }
+      const st = stock[item.productId];
+      const newQty = round2(st.quantity + item.quantity);
+      const newVal = round2(st.totalValue + item.totalCost);
+      const avgBefore = st.avgCost;
+      const newAvg = newQty > 0 ? newVal / newQty : 0;
+      st.quantity = newQty;
+      st.totalValue = newVal;
+      st.avgCost = newAvg;
+
+      productMovements[item.productId].push({
+        id: `open-${item.id}`,
+        date: item.date,
+        monthKey,
+        type: 'opening',
+        referenceId: item.id,
+        partyName: 'Opening Balance',
+        qtyAdded: item.quantity,
+        qtyDeducted: 0,
+        unitPrice: item.quantity > 0 ? item.totalCost / item.quantity : 0,
+        totalAmount: item.totalCost,
+        cogs: 0,
+        grossProfit: 0,
+        avgCostBefore: avgBefore,
+        avgCostAfter: newAvg,
+        closingQty: newQty,
+        closingValue: newVal,
+      });
+    }
+
+    const openingInventoryByProduct: Record<string, ProductStockState> = {};
+    let totalOpeningInventoryValue = 0;
+    for (const [pid, st] of Object.entries(stock)) {
+      openingInventoryByProduct[pid] = { ...st };
+      totalOpeningInventoryValue = round2(totalOpeningInventoryValue + st.totalValue);
+    }
+
+    // 2. Chronological inventory & transaction replay for monthKey
+    type InvEvent =
+      | { kind: 'purchase'; date: string; createdAt: string; tx: PurchaseTransaction }
+      | { kind: 'sale'; date: string; createdAt: string; tx: SaleTransaction };
+
+    const monthPurchasesRaw = ledger.purchases.filter((p) => p.date.slice(0, 7) === monthKey);
+    const monthSalesRaw = ledger.sales.filter((s) => s.date.slice(0, 7) === monthKey);
+
+    const events: InvEvent[] = [
+      ...monthPurchasesRaw.map((tx) => ({ kind: 'purchase' as const, date: tx.date, createdAt: tx.createdAt, tx })),
+      ...monthSalesRaw.map((tx) => ({ kind: 'sale' as const, date: tx.date, createdAt: tx.createdAt, tx })),
+    ].sort((a, b) => {
+      const dCmp = a.date.localeCompare(b.date);
+      if (dCmp !== 0) return dCmp;
+      const cCmp = a.createdAt.localeCompare(b.createdAt);
+      if (cCmp !== 0) return cCmp;
+      if (a.kind !== b.kind) return a.kind === 'purchase' ? -1 : 1;
+      return 0;
+    });
+
+    const monthSalesComputed: ComputedSale[] = [];
+    const monthPurchasesComputed: ComputedPurchase[] = [];
+    let totalSales = 0;
+    let totalPurchases = 0;
+    let totalCOGS = 0;
+
+    for (const ev of events) {
+      if (ev.kind === 'purchase') {
+        const p = ev.tx;
+        if (!stock[p.productId]) {
+          stock[p.productId] = { productId: p.productId, quantity: 0, totalValue: 0, avgCost: 0 };
+          productMovements[p.productId] = [];
+        }
+        const st = stock[p.productId];
+        const avgBefore = st.avgCost;
+        const newQty = round2(st.quantity + p.quantity);
+        const newVal = round2(st.totalValue + p.totalPrice);
+        const newAvg = newQty > 0 ? newVal / newQty : 0;
+
+        st.quantity = newQty;
+        st.totalValue = newVal;
+        st.avgCost = newAvg;
+
+        const unitCost = p.quantity > 0 ? p.totalPrice / p.quantity : 0;
+        const comp: ComputedPurchase = {
+          ...p,
+          unitCost,
+          newQtyAfterPurchase: newQty,
+          newAvgCostAfterPurchase: newAvg,
+          newValueAfterPurchase: newVal,
+        };
+        computedPurchasesById[p.id] = comp;
+        monthPurchasesComputed.push(comp);
+        totalPurchases = round2(totalPurchases + p.totalPrice);
+
+        productMovements[p.productId].push({
+          id: `pur-${p.id}`,
+          date: p.date,
+          monthKey,
+          type: 'purchase',
+          referenceId: p.id,
+          partyName: p.supplierName,
+          qtyAdded: p.quantity,
+          qtyDeducted: 0,
+          unitPrice: unitCost,
+          totalAmount: p.totalPrice,
+          cogs: 0,
+          grossProfit: 0,
+          avgCostBefore: avgBefore,
+          avgCostAfter: newAvg,
+          closingQty: newQty,
+          closingValue: newVal,
+        });
+      } else {
+        const s = ev.tx;
+        if (!stock[s.productId]) {
+          stock[s.productId] = { productId: s.productId, quantity: 0, totalValue: 0, avgCost: 0 };
+          productMovements[s.productId] = [];
+        }
+        const st = stock[s.productId];
+        if (s.quantity > st.quantity + 0.0001) {
+          stockViolations.push({
+            saleId: s.id,
+            productName: productMap.get(s.productId)?.name || s.productId,
+            requested: s.quantity,
+            available: st.quantity,
+          });
+        }
+
+        const avgBefore = st.avgCost;
+        const cogs = round2(s.quantity * avgBefore);
+        const newQty = round2(Math.max(0, st.quantity - s.quantity));
+        const newVal = newQty === 0 ? 0 : round2(Math.max(0, st.totalValue - cogs));
+        const newAvg = newQty > 0 ? newVal / newQty : 0;
+
+        st.quantity = newQty;
+        st.totalValue = newVal;
+        st.avgCost = newAvg;
+
+        const unitPrice = s.quantity > 0 ? s.totalPrice / s.quantity : 0;
+        const grossProfit = round2(s.totalPrice - cogs);
+        const grossProfitPerUnit = s.quantity > 0 ? grossProfit / s.quantity : 0;
+        const grossMarginPct = s.totalPrice > 0 ? (grossProfit / s.totalPrice) * 100 : 0;
+        const contribution =
+          typeof s.variableCost === 'number' && s.variableCost > 0
+            ? round2(grossProfit - s.variableCost)
+            : null;
+
+        const comp: ComputedSale = {
+          ...s,
+          unitPrice,
+          avgCostBeforeSale: avgBefore,
+          cogs,
+          grossProfit,
+          grossProfitPerUnit,
+          grossMarginPct,
+          remainingQtyAfterSale: newQty,
+          remainingValueAfterSale: newVal,
+          contribution,
+        };
+        computedSalesById[s.id] = comp;
+        monthSalesComputed.push(comp);
+        totalSales = round2(totalSales + s.totalPrice);
+        totalCOGS = round2(totalCOGS + cogs);
+
+        productMovements[s.productId].push({
+          id: `sal-${s.id}`,
+          date: s.date,
+          monthKey,
+          type: 'sale',
+          referenceId: s.id,
+          partyName: s.customerName,
+          qtyAdded: 0,
+          qtyDeducted: s.quantity,
+          unitPrice,
+          totalAmount: s.totalPrice,
+          cogs,
+          grossProfit,
+          avgCostBefore: avgBefore,
+          avgCostAfter: newAvg,
+          closingQty: newQty,
+          closingValue: newVal,
+        });
+      }
+    }
+
+    const closingInventoryByProduct: Record<string, ProductStockState> = {};
+    let totalClosingInventoryValue = 0;
+    let totalClosingInventoryQty = 0;
+    for (const [pid, st] of Object.entries(stock)) {
+      closingInventoryByProduct[pid] = { ...st };
+      totalClosingInventoryValue = round2(totalClosingInventoryValue + st.totalValue);
+      totalClosingInventoryQty = round2(totalClosingInventoryQty + st.quantity);
+    }
+
+    // 3. Cash, Bank & MFS Movements for monthKey
+    const monthOpeningBalances = cloneAccountBalances(runningBalances);
+    const salesReceiptsByAccount = zeroBalances();
+    const arCollectionsByAccount = zeroBalances();
+    const purchasePaymentsByAccount = zeroBalances();
+    const apPaymentsByAccount = zeroBalances();
+    const expensePaymentsByAccount = zeroBalances();
+    const transfersNetByAccount = zeroBalances();
+    const adjustmentsByAccount = zeroBalances();
+
+    const applyPayment = (target: AccountBalances, p: PaymentAllocation, sign: 1 | -1) => {
+      if (p.cash) addToAccount(target, 'cash', sign * p.cash);
+      if (p.bank) addToAccount(target, 'bank', sign * p.bank);
+      if (p.bkash) addToAccount(target, 'bkash', sign * p.bkash);
+      for (const id of enabledOtherMfsIds) {
+        const amt = p.otherMfs?.[id] || 0;
+        if (amt) addToAccount(target, id, sign * amt);
+      }
+    };
+
+    for (const s of monthSalesRaw) {
+      applyPayment(salesReceiptsByAccount, s.payments, 1);
+    }
+    for (const p of monthPurchasesRaw) {
+      applyPayment(purchasePaymentsByAccount, p.payments, 1);
+    }
+
+    const monthSettlements = ledger.settlements.filter((st) => st.date.slice(0, 7) === monthKey);
+    for (const st of monthSettlements) {
+      if (st.kind === 'ar') {
+        addToAccount(arCollectionsByAccount, st.accountId, st.amount);
+      } else if (st.kind === 'ap') {
+        addToAccount(apPaymentsByAccount, st.accountId, st.amount);
+      } else if (st.kind === 'expense') {
+        addToAccount(expensePaymentsByAccount, st.accountId, st.amount);
+      }
+    }
+
+    const expensesPaidInMonth = ledger.expenses.filter((e) => e.date.slice(0, 7) === monthKey);
+    for (const exp of expensesPaidInMonth) {
+      applyPayment(expensePaymentsByAccount, exp.payments, 1);
+    }
+
+    const monthTransfers = ledger.transfers.filter((tr) => tr.date.slice(0, 7) === monthKey);
+    for (const tr of monthTransfers) {
+      addToAccount(transfersNetByAccount, tr.fromAccount, -tr.amount);
+      addToAccount(transfersNetByAccount, tr.toAccount, tr.amount);
+    }
+
+    const monthAdjustments = ledger.balanceAdjustments.filter((adj) => adj.date.slice(0, 7) === monthKey);
+    for (const adj of monthAdjustments) {
+      addToAccount(adjustmentsByAccount, adj.account, adj.amount);
+    }
+
+    // Compute closing balances for monthKey
+    const monthClosingBalances = cloneAccountBalances(monthOpeningBalances);
+    const allAccountKeys = ['cash', 'bank', 'bkash', ...enabledOtherMfsIds];
+    for (const acc of allAccountKeys) {
+      const delta =
+        getAccountBalance(salesReceiptsByAccount, acc) +
+        getAccountBalance(arCollectionsByAccount, acc) -
+        getAccountBalance(purchasePaymentsByAccount, acc) -
+        getAccountBalance(apPaymentsByAccount, acc) -
+        getAccountBalance(expensePaymentsByAccount, acc) +
+        getAccountBalance(transfersNetByAccount, acc) +
+        getAccountBalance(adjustmentsByAccount, acc);
+      addToAccount(monthClosingBalances, acc, delta);
+    }
+    runningBalances = cloneAccountBalances(monthClosingBalances);
+
+    // 4. Operating Expenses & Profit Info
+    let recognizedOperatingExpenses = 0;
+    const recognizedExpensesBreakdown: MonthSnapshot['recognizedExpensesBreakdown'] = [];
+    for (const exp of ledger.expenses) {
+      const rec = getExpenseRecognizedInMonth(exp, monthKey);
+      if (rec.amount > 0) {
+        recognizedOperatingExpenses = round2(recognizedOperatingExpenses + rec.amount);
+        const directPaid = sumPaymentCashMethods(exp.payments, enabledOtherMfsIds);
+        const settledLater = ledger.settlements
+          .filter((st) => st.kind === 'expense' && st.referenceId === exp.id)
+          .reduce((acc, st) => acc + st.amount, 0);
+        const paidSoFar = round2(directPaid + settledLater);
+        const unpaidAmount = round2(Math.max(0, exp.totalAmount - paidSoFar));
+        recognizedExpensesBreakdown.push({
+          expenseId: exp.id,
+          categoryId: exp.categoryId,
+          categoryName: exp.categoryName,
+          recognizedAmount: rec.amount,
+          paidSoFar,
+          unpaidAmount,
+          isAdvancePortion: rec.isAdvancePortion,
+          date: exp.date,
+        });
+      }
+    }
+
+    const expensesInMonth = ledger.expenses.filter(
+      (e) => (e.monthKey || e.date.slice(0, 7)) === monthKey
+    );
+    const unpaidExpensesTotal = round2(
+      expensesInMonth.reduce((sum, exp) => {
+        const directPaid = sumPaymentCashMethods(exp.payments, enabledOtherMfsIds);
+        const settledLater = ledger.settlements
+          .filter((st) => st.kind === 'expense' && st.referenceId === exp.id)
+          .reduce((acc, st) => acc + st.amount, 0);
+        return sum + Math.max(0, exp.totalAmount - directPaid - settledLater);
+      }, 0)
+    );
+
+    const grossProfit = round2(totalSales - totalCOGS);
+    const accrualNetProfit = round2(grossProfit - recognizedOperatingExpenses);
+
+    const operatingCashReceipts = round2(
+      sumAllAccountBalances(salesReceiptsByAccount, enabledOtherMfsIds) +
+        sumAllAccountBalances(arCollectionsByAccount, enabledOtherMfsIds)
+    );
+    const operatingCashPayments = round2(
+      sumAllAccountBalances(purchasePaymentsByAccount, enabledOtherMfsIds) +
+        sumAllAccountBalances(apPaymentsByAccount, enabledOtherMfsIds) +
+        sumAllAccountBalances(expensePaymentsByAccount, enabledOtherMfsIds)
+    );
+    const cashOperatingSurplus = round2(operatingCashReceipts - operatingCashPayments);
+
+    // 5. Daily Profit Target calculation for monthKey
+    const dailyTarget = computeDailyTargetForMonth({
+      monthKey,
+      asOfDate,
+      monthlyFixedOperatingCosts: recognizedOperatingExpenses,
+      monthSales: monthSalesComputed,
+      manualAdjustments: ledger.dailyTargetAdjustments,
+      customHolidays: ledger.profile.customHolidays,
+      removedDefaultHolidays: ledger.profile.removedDefaultHolidays,
+    });
+
+    // Check archive status (>12 months old relative to currentMonthKey)
+    const [cy, cm] = currentMonthKey.split('-').map(Number);
+    const [my, mm] = monthKey.split('-').map(Number);
+    const monthsOld = (cy * 12 + cm) - (my * 12 + mm);
+
+    months[monthKey] = {
+      monthKey,
+      isArchived: monthsOld >= 12,
+      openingBalances: monthOpeningBalances,
+      salesReceiptsByAccount,
+      arCollectionsByAccount,
+      purchasePaymentsByAccount,
+      apPaymentsByAccount,
+      expensePaymentsByAccount,
+      transfersNetByAccount,
+      adjustmentsByAccount,
+      closingBalances: monthClosingBalances,
+      openingInventoryByProduct,
+      closingInventoryByProduct,
+      totalOpeningInventoryValue,
+      totalClosingInventoryValue,
+      totalClosingInventoryQty,
+      sales: monthSalesComputed,
+      purchases: monthPurchasesComputed,
+      transfers: monthTransfers,
+      adjustments: monthAdjustments,
+      expensesInMonth,
+      recognizedOperatingExpenses,
+      recognizedExpensesBreakdown,
+      prepaidRentCarriedForward: getPrepaidRentCarriedAfterMonth(monthKey),
+      unpaidExpensesTotal,
+      totalSales,
+      totalPurchases,
+      totalCOGS,
+      grossProfit,
+      accrualNetProfit,
+      operatingCashReceipts,
+      operatingCashPayments,
+      cashOperatingSurplus,
+      dailyTarget,
+    };
+  }
+
+  // 6. Compute Accounts Payable & Accounts Receivable
+  const payables: PayableRecord[] = [];
+  let apTotalOutstanding = 0;
+  let apDue3Count = 0;
+  let apDue3Amt = 0;
+  let apOverdueCount = 0;
+  let apOverdueAmt = 0;
+
+  for (const p of ledger.purchases) {
+    if ((p.payments.credit || 0) <= 0) continue;
+    const settlements = ledger.settlements
+      .filter((st) => st.kind === 'ap' && st.referenceId === p.id)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const settledAmt = settlements.reduce((acc, st) => acc + st.amount, 0);
+    const paidAtPurchase = round2(p.totalPrice - p.payments.credit);
+    const amountAlreadyPaid = round2(paidAtPurchase + settledAmt);
+    const outstandingAmount = round2(Math.max(0, p.totalPrice - amountAlreadyPaid));
+    const status: PayableRecord['status'] =
+      outstandingAmount <= 0.005 ? 'Paid' : settledAmt > 0 ? 'Partial' : 'Unpaid';
+
+    let daysUntilDue: number | null = null;
+    let isDueIn3Days = false;
+    let isOverdue = false;
+    if (p.expectedPaymentDate && outstandingAmount > 0.005) {
+      daysUntilDue = daysBetween(asOfDate, p.expectedPaymentDate);
+      isDueIn3Days = daysUntilDue >= 0 && daysUntilDue <= 3;
+      isOverdue = daysUntilDue < 0;
+    }
+
+    if (outstandingAmount > 0.005) {
+      apTotalOutstanding = round2(apTotalOutstanding + outstandingAmount);
+      if (isDueIn3Days) {
+        apDue3Count++;
+        apDue3Amt = round2(apDue3Amt + outstandingAmount);
+      }
+      if (isOverdue) {
+        apOverdueCount++;
+        apOverdueAmt = round2(apOverdueAmt + outstandingAmount);
+      }
+    }
+
+    payables.push({
+      purchaseId: p.id,
+      supplierName: p.supplierName,
+      supplierEntity: p.supplierEntity,
+      phone: p.phone,
+      date: p.date,
+      productName: productMap.get(p.productId)?.name || 'Item',
+      totalPurchaseAmount: p.totalPrice,
+      creditInitial: p.payments.credit,
+      amountAlreadyPaid,
+      outstandingAmount,
+      expectedPaymentDate: p.expectedPaymentDate,
+      status,
+      daysUntilDue,
+      isDueIn3Days,
+      isOverdue,
+      settlements,
+    });
+  }
+
+  const receivables: ReceivableRecord[] = [];
+  let arTotalOutstanding = 0;
+  let arDue3Count = 0;
+  let arDue3Amt = 0;
+  let arOverdueCount = 0;
+  let arOverdueAmt = 0;
+
+  for (const s of ledger.sales) {
+    if ((s.payments.credit || 0) <= 0) continue;
+    const settlements = ledger.settlements
+      .filter((st) => st.kind === 'ar' && st.referenceId === s.id)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const settledAmt = settlements.reduce((acc, st) => acc + st.amount, 0);
+    const receivedAtSale = round2(s.totalPrice - s.payments.credit);
+    const amountAlreadyReceived = round2(receivedAtSale + settledAmt);
+    const outstandingAmount = round2(Math.max(0, s.totalPrice - amountAlreadyReceived));
+    const status: ReceivableRecord['status'] =
+      outstandingAmount <= 0.005 ? 'Received' : settledAmt > 0 ? 'Partial' : 'Unpaid';
+
+    let daysUntilDue: number | null = null;
+    let isDueIn3Days = false;
+    let isOverdue = false;
+    if (s.expectedCollectionDate && outstandingAmount > 0.005) {
+      daysUntilDue = daysBetween(asOfDate, s.expectedCollectionDate);
+      isDueIn3Days = daysUntilDue >= 0 && daysUntilDue <= 3;
+      isOverdue = daysUntilDue < 0;
+    }
+
+    if (outstandingAmount > 0.005) {
+      arTotalOutstanding = round2(arTotalOutstanding + outstandingAmount);
+      if (isDueIn3Days) {
+        arDue3Count++;
+        arDue3Amt = round2(arDue3Amt + outstandingAmount);
+      }
+      if (isOverdue) {
+        arOverdueCount++;
+        arOverdueAmt = round2(arOverdueAmt + outstandingAmount);
+      }
+    }
+
+    receivables.push({
+      saleId: s.id,
+      customerName: s.customerName,
+      customerEntity: s.customerEntity,
+      phone: s.phone,
+      date: s.date,
+      productName: productMap.get(s.productId)?.name || 'Item',
+      totalSalesAmount: s.totalPrice,
+      creditInitial: s.payments.credit,
+      amountAlreadyReceived,
+      outstandingAmount,
+      expectedCollectionDate: s.expectedCollectionDate,
+      status,
+      daysUntilDue,
+      isDueIn3Days,
+      isOverdue,
+      settlements,
+    });
+  }
+
+  return {
+    months,
+    orderedMonthKeys,
+    currentMonthKey,
+    asOfDate,
+    currentStockByProduct: stock,
+    productMovements,
+    computedSalesById,
+    computedPurchasesById,
+    payables: payables.sort((a, b) => b.date.localeCompare(a.date)),
+    receivables: receivables.sort((a, b) => b.date.localeCompare(a.date)),
+    payablesSummary: {
+      totalOutstanding: apTotalOutstanding,
+      dueIn3DaysCount: apDue3Count,
+      dueIn3DaysAmount: apDue3Amt,
+      overdueCount: apOverdueCount,
+      overdueAmount: apOverdueAmt,
+    },
+    receivablesSummary: {
+      totalOutstanding: arTotalOutstanding,
+      dueIn3DaysCount: arDue3Count,
+      dueIn3DaysAmount: arDue3Amt,
+      overdueCount: arOverdueCount,
+      overdueAmount: arOverdueAmt,
+    },
+    stockViolations,
+  };
+}
+
+export function computeDailyTargetForMonth(params: {
+  monthKey: string;
+  asOfDate: string;
+  monthlyFixedOperatingCosts: number;
+  monthSales: ComputedSale[];
+  manualAdjustments: Array<{ date: string; amount: number }>;
+  customHolidays: Record<string, string[]>;
+  removedDefaultHolidays: Record<string, string[]>;
+}): DailyTargetSummary {
+  const {
+    monthKey,
+    asOfDate,
+    monthlyFixedOperatingCosts,
+    monthSales,
+    manualAdjustments,
+    customHolidays,
+    removedDefaultHolidays,
+  } = params;
+
+  const daysCount = getDaysInMonth(monthKey);
+  const [y, m] = monthKey.split('-').map(Number);
+  const holidaysMap = getEffectiveMonthHolidays(monthKey, customHolidays, removedDefaultHolidays);
+
+  const allDates: string[] = [];
+  const workingDates: string[] = [];
+  for (let d = 1; d <= daysCount; d++) {
+    const iso = formatDateISO(y, m, d);
+    allDates.push(iso);
+    if (!holidaysMap.has(iso)) {
+      workingDates.push(iso);
+    }
+  }
+
+  const totalWorkingDays = workingDates.length;
+  const baseDailyTarget = totalWorkingDays > 0 ? round2(monthlyFixedOperatingCosts / totalWorkingDays) : 0;
+
+  // Map daily gross profit & manual adjustments
+  const gpByDate = new Map<string, number>();
+  for (const s of monthSales) {
+    gpByDate.set(s.date, round2((gpByDate.get(s.date) || 0) + s.grossProfit));
+  }
+  const adjByDate = new Map<string, number>();
+  for (const adj of manualAdjustments) {
+    if (adj.date.startsWith(monthKey)) {
+      adjByDate.set(adj.date, round2((adjByDate.get(adj.date) || 0) + adj.amount));
+    }
+  }
+
+  // Determine target evaluation date within this month
+  const asOfMonth = asOfDate.slice(0, 7);
+  const evalDate =
+    asOfMonth === monthKey
+      ? asOfDate
+      : asOfMonth > monthKey
+      ? allDates[allDates.length - 1]
+      : allDates[0];
+
+  let accumulatedDeficit = 0;
+  let todaysTarget = 0;
+  let todaysActualGrossProfit = round2((gpByDate.get(evalDate) || 0) + (adjByDate.get(evalDate) || 0));
+  let todaysManualAdjustment = adjByDate.get(evalDate) || 0;
+  let todaysDiff = 0;
+  let accumulatedDeficitBeforeToday = 0;
+  let remainingWorkingDaysIncludingToday = workingDates.filter((d) => d >= evalDate).length;
+  const dayRows: DailyTargetDayRow[] = [];
+
+  for (const iso of allDates) {
+    const holiday = holidaysMap.get(iso);
+    const isWorkingDay = !holiday;
+    const salesGp = gpByDate.get(iso) || 0;
+    const manAdj = adjByDate.get(iso) || 0;
+    const actualGp = round2(salesGp + manAdj);
+
+    if (!isWorkingDay) {
+      dayRows.push({
+        date: iso,
+        isWorkingDay: false,
+        holidayNameEn: holiday?.nameEn,
+        holidayNameBn: holiday?.nameBn,
+        baseTarget: 0,
+        adjustedTarget: 0,
+        actualGrossProfit: actualGp,
+        manualAdjustment: manAdj,
+        deficitOrSurplus: actualGp,
+        accumulatedDeficitAfter: accumulatedDeficit,
+      });
+      continue;
+    }
+
+    const remWorking = workingDates.filter((d) => d >= iso).length;
+    const adjustedTarget =
+      remWorking > 0 ? round2(baseDailyTarget + accumulatedDeficit / remWorking) : baseDailyTarget;
+
+    if (iso === evalDate) {
+      accumulatedDeficitBeforeToday = accumulatedDeficit;
+      todaysTarget = adjustedTarget;
+      todaysActualGrossProfit = actualGp;
+      todaysManualAdjustment = manAdj;
+      todaysDiff = round2(actualGp - adjustedTarget);
+    }
+
+    // Conservative update: deficit carries forward, surplus above base pays down prior deficit,
+    // never lowers accumulatedDeficit below 0 (never reduces base target for future days).
+    const nextDeficit = round2(Math.max(0, accumulatedDeficit - (actualGp - baseDailyTarget)));
+
+    dayRows.push({
+      date: iso,
+      isWorkingDay: true,
+      baseTarget: baseDailyTarget,
+      adjustedTarget,
+      actualGrossProfit: actualGp,
+      manualAdjustment: manAdj,
+      deficitOrSurplus: round2(actualGp - adjustedTarget),
+      accumulatedDeficitAfter: nextDeficit,
+    });
+
+    if (iso < evalDate) {
+      accumulatedDeficit = nextDeficit;
+    }
+  }
+
+  // If evalDate is a working day, compute next working day's projected target using today's current actual
+  const evalRow = dayRows.find((r) => r.date === evalDate);
+  const deficitAfterEval = evalRow ? evalRow.accumulatedDeficitAfter : accumulatedDeficit;
+  const remAfterEval = workingDates.filter((d) => d > evalDate).length;
+  const nextWorkingDayTarget =
+    remAfterEval > 0 ? round2(baseDailyTarget + deficitAfterEval / remAfterEval) : baseDailyTarget;
+
+  const todayHolidayInfo = holidaysMap.get(evalDate);
+
+  return {
+    monthKey,
+    asOfDate: evalDate,
+    isHolidayToday: !!todayHolidayInfo,
+    todayHolidayInfo,
+    monthlyFixedOperatingCosts: round2(monthlyFixedOperatingCosts),
+    totalWorkingDays,
+    remainingWorkingDaysIncludingToday,
+    baseDailyTarget,
+    todaysTarget,
+    todaysActualGrossProfit,
+    todaysManualAdjustment,
+    todaysDiff,
+    accumulatedDeficitBeforeToday,
+    nextWorkingDayTarget,
+    holidays: Array.from(holidaysMap.values()),
+    dayRows,
+  };
+}
+
+/**
+ * Helper to validate whether a sale quantity can be fulfilled given current ledger state.
+ * Pass excludeSaleId when editing an existing sale.
+ */
+export function validateSaleStock(
+  ledger: LedgerData,
+  productId: string,
+  saleDate: string,
+  requestedQty: number,
+  excludeSaleId?: string
+): { valid: boolean; availableQty: number; currentAvgCost: number } {
+  const filtered: LedgerData = excludeSaleId
+    ? { ...ledger, sales: ledger.sales.filter((s) => s.id !== excludeSaleId) }
+    : ledger;
+
+  // Replay up to saleDate (inclusive of opening & purchases on/before saleDate, minus sales on/before saleDate)
+  const tempLedger: LedgerData = {
+    ...filtered,
+    sales: filtered.sales.filter((s) => s.date <= saleDate),
+    purchases: filtered.purchases.filter((p) => p.date <= saleDate),
+    openingInventory: filtered.openingInventory.filter((o) => o.date <= saleDate || o.monthKey <= saleDate.slice(0, 7)),
+  };
+
+  const state = recomputeLedgerState(tempLedger, saleDate);
+  const st = state.currentStockByProduct[productId] || {
+    productId,
+    quantity: 0,
+    totalValue: 0,
+    avgCost: 0,
+  };
+
+  return {
+    valid: requestedQty <= st.quantity + 0.0001,
+    availableQty: round2(st.quantity),
+    currentAvgCost: st.avgCost,
+  };
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Accounts EZ",
+  "description": "Simple, offline-ready business ledger for small traders and shop owners: daily sales, purchases, moving-average inventory, cash/bank/MFS balances, receivables, payables, and printable reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
