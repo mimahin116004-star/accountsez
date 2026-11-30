@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { AccountsEZLoader } from './components/AccountsEZLoader';
 import { AppShell } from './components/AppShell';
 import { AuthCompletedPayload, AuthScreen } from './components/AuthScreen';
 import { BusinessSetupWizard } from './components/BusinessSetupWizard';
@@ -171,6 +172,8 @@ export default function App() {
   const [ledgersByBusiness, setLedgersByBusiness] = useState<Record<string, LedgerData>>({});
   const [deletedIdsByBusiness, setDeletedIdsByBusiness] = useState<Record<string, Record<string, string>>>({});
   const [addingBusiness, setAddingBusiness] = useState(false);
+  const [creatingBusiness, setCreatingBusiness] = useState(false);
+  const [switchingBusiness, setSwitchingBusiness] = useState(false);
   const [migrationBanner, setMigrationBanner] = useState(false);
 
   const [hasPendingSync, setHasPendingSync] = useState(false);
@@ -684,71 +687,76 @@ export default function App() {
     const currentMap = { ...ledgersByBusiness, [activeBusinessId]: ledger };
     const currentDelMap = { ...deletedIdsByBusiness, [activeBusinessId]: deletedIds };
 
-    if (isDemo || token === LOCAL_OFFLINE_TOKEN) {
-      const res = await localSwitchBusiness(user.id, targetBizId);
-      if (res.ok) {
-        const nextMap = { ...currentMap, [res.activeBusinessId]: res.ledger };
-        setActiveBusinessId(res.activeBusinessId);
-        setBusinesses(res.businesses);
-        setLedger(res.ledger);
-        setDeletedIds(currentDelMap[res.activeBusinessId] || {});
-        setLedgersByBusiness(nextMap);
-        setDeletedIdsByBusiness(currentDelMap);
-        setActiveModule('dashboard');
-        setSelectedMonth(getDhakaMonthKey());
-        await saveOfflineEnvelope({
-          user,
-          ledger: res.ledger,
-          deletedIds: currentDelMap[res.activeBusinessId] || {},
-          activeBusinessId: res.activeBusinessId,
-          businesses: res.businesses,
-          ledgersByBusiness: nextMap,
-          deletedIdsByBusiness: currentDelMap,
-          hasPendingSync: false,
-          lastSyncedAt: new Date().toISOString(),
-        });
+    setSwitchingBusiness(true);
+    try {
+      if (isDemo || token === LOCAL_OFFLINE_TOKEN) {
+        const res = await localSwitchBusiness(user.id, targetBizId);
+        if (res.ok) {
+          const nextMap = { ...currentMap, [res.activeBusinessId]: res.ledger };
+          setActiveBusinessId(res.activeBusinessId);
+          setBusinesses(res.businesses);
+          setLedger(res.ledger);
+          setDeletedIds(currentDelMap[res.activeBusinessId] || {});
+          setLedgersByBusiness(nextMap);
+          setDeletedIdsByBusiness(currentDelMap);
+          setActiveModule('dashboard');
+          setSelectedMonth(getDhakaMonthKey());
+          await saveOfflineEnvelope({
+            user,
+            ledger: res.ledger,
+            deletedIds: currentDelMap[res.activeBusinessId] || {},
+            activeBusinessId: res.activeBusinessId,
+            businesses: res.businesses,
+            ledgersByBusiness: nextMap,
+            deletedIdsByBusiness: currentDelMap,
+            hasPendingSync: false,
+            lastSyncedAt: new Date().toISOString(),
+          });
+        }
+        return;
       }
-      return;
-    }
 
-    const cachedTarget = currentMap[targetBizId];
-    if (!cachedTarget) return;
+      const cachedTarget = currentMap[targetBizId];
+      if (!cachedTarget) return;
 
-    if (hasPendingSync && navigator.onLine) {
-      await syncWithCloud(
-        ledger,
-        deletedIds,
-        false,
+      if (hasPendingSync && navigator.onLine) {
+        await syncWithCloud(
+          ledger,
+          deletedIds,
+          false,
+          user,
+          activeBusinessId,
+          businesses,
+          currentMap,
+          currentDelMap,
+          true
+        );
+      }
+
+      if (navigator.onLine) {
+        await switchCloudActiveBusiness(user.id, targetBizId).catch(() => {});
+      }
+
+      const cachedDel = currentDelMap[targetBizId] || {};
+      setActiveBusinessId(targetBizId);
+      setLedger(cachedTarget);
+      setDeletedIds(cachedDel);
+      setActiveModule('dashboard');
+      setSelectedMonth(getDhakaMonthKey());
+      await saveOfflineEnvelope({
         user,
-        activeBusinessId,
+        ledger: cachedTarget,
+        deletedIds: cachedDel,
+        activeBusinessId: targetBizId,
         businesses,
-        currentMap,
-        currentDelMap,
-        true
-      );
+        ledgersByBusiness: currentMap,
+        deletedIdsByBusiness: currentDelMap,
+        hasPendingSync: false,
+        lastSyncedAt: new Date().toISOString(),
+      });
+    } finally {
+      setSwitchingBusiness(false);
     }
-
-    if (navigator.onLine) {
-      await switchCloudActiveBusiness(user.id, targetBizId).catch(() => {});
-    }
-
-    const cachedDel = currentDelMap[targetBizId] || {};
-    setActiveBusinessId(targetBizId);
-    setLedger(cachedTarget);
-    setDeletedIds(cachedDel);
-    setActiveModule('dashboard');
-    setSelectedMonth(getDhakaMonthKey());
-    await saveOfflineEnvelope({
-      user,
-      ledger: cachedTarget,
-      deletedIds: cachedDel,
-      activeBusinessId: targetBizId,
-      businesses,
-      ledgersByBusiness: currentMap,
-      deletedIdsByBusiness: currentDelMap,
-      hasPendingSync: false,
-      lastSyncedAt: new Date().toISOString(),
-    });
   };
 
   const handleCreateBusiness = async (profile: BusinessProfile) => {
@@ -786,15 +794,20 @@ export default function App() {
       });
     };
 
-    if (isDemo || token === LOCAL_OFFLINE_TOKEN) {
-      const created = await localCreateBusiness(user.id, profile);
-      await applyCreated(created.activeBusinessId, created.businesses, created.ledger);
-      return;
-    }
+    setCreatingBusiness(true);
+    try {
+      if (isDemo || token === LOCAL_OFFLINE_TOKEN) {
+        const created = await localCreateBusiness(user.id, profile);
+        await applyCreated(created.activeBusinessId, created.businesses, created.ledger);
+        return;
+      }
 
-    const created = await createCloudBusiness(user.id, profile);
-    const nextBusinesses = upsertBusinessSummaryList(businesses, created.activeBusinessId, created.ledger);
-    await applyCreated(created.activeBusinessId, nextBusinesses, created.ledger);
+      const created = await createCloudBusiness(user.id, profile);
+      const nextBusinesses = upsertBusinessSummaryList(businesses, created.activeBusinessId, created.ledger);
+      await applyCreated(created.activeBusinessId, nextBusinesses, created.ledger);
+    } finally {
+      setCreatingBusiness(false);
+    }
   };
 
   const handleLogout = async () => {
@@ -830,9 +843,19 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center text-sm text-[var(--text-secondary)]">
-        Loading Accounts EZ...
-      </div>
+      <AccountsEZLoader
+        variant="fullscreen"
+        label={
+          activeLang === 'bn'
+            ? 'আপনার হিসাবের কর্মক্ষেত্র চালু হচ্ছে...'
+            : 'Loading your workspace...'
+        }
+        sublabel={
+          activeLang === 'bn'
+            ? 'বিক্রয়, মজুদ ও ব্যালেন্স প্রস্তুত করা হচ্ছে'
+            : 'Preparing sales, inventory & ledger balances'
+        }
+      />
     );
   }
 
@@ -850,6 +873,7 @@ export default function App() {
     return (
       <BusinessSetupWizard
         isAdditionalBusiness
+        submitting={creatingBusiness}
         onCancel={() => setAddingBusiness(false)}
         initialProfile={{
           businessName: '',
@@ -1002,7 +1026,7 @@ export default function App() {
       }}
       isOnline={isOnline}
       hasPendingSync={hasPendingSync}
-      isSyncing={isSyncing}
+      isSyncing={isSyncing || switchingBusiness}
       onManualSync={() => {
         if (ledger && user) {
           void syncWithCloud(
@@ -1048,6 +1072,7 @@ export default function App() {
           ledgerState={ledgerState}
           mfsAccounts={ledger.profile.mfsAccounts}
           lang={activeLang}
+          isRefreshing={isSyncing || switchingBusiness}
           onNavigate={setActiveModule}
         />
       )}

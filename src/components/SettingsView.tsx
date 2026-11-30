@@ -41,6 +41,7 @@ import {
   normalizeFontStyle,
 } from '../utils/typography';
 import { THEME_PALETTES } from './BusinessSetupWizard';
+import { AccountsEZLoader } from './AccountsEZLoader';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
@@ -85,6 +86,7 @@ export const SettingsView: React.FC<Props> = ({
   const [showNewPass, setShowNewPass] = useState(false);
   const [credSubmitting, setCredSubmitting] = useState(false);
   const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [importingBackup, setImportingBackup] = useState(false);
   const [providerTick, setProviderTick] = useState(0);
   const [credNotice, setCredNotice] = useState<{
     ok: boolean;
@@ -310,6 +312,7 @@ export const SettingsView: React.FC<Props> = ({
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setImportingBackup(true);
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -317,10 +320,18 @@ export const SettingsView: React.FC<Props> = ({
         if (parsed && parsed.profile && Array.isArray(parsed.sales)) {
           onImportBackup(parsed);
           setSavedNotice(lang === 'bn' ? 'ব্যাকআপ পুনরুদ্ধার হয়েছে।' : 'Backup restored successfully.');
+        } else {
+          setSavedNotice(lang === 'bn' ? 'অবৈধ ব্যাকআপ ফাইল।' : 'Invalid backup file.');
         }
       } catch {
         setSavedNotice(lang === 'bn' ? 'অবৈধ ব্যাকআপ ফাইল।' : 'Invalid backup file.');
+      } finally {
+        setImportingBackup(false);
       }
+    };
+    reader.onerror = () => {
+      setSavedNotice(lang === 'bn' ? 'ফাইল পড়তে সমস্যা হয়েছে।' : 'Failed to read backup file.');
+      setImportingBackup(false);
     };
     reader.readAsText(file);
   };
@@ -897,15 +908,19 @@ export const SettingsView: React.FC<Props> = ({
             <button
               type="submit"
               disabled={credSubmitting}
-              className="min-h-[42px] px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-95 disabled:opacity-60 cursor-pointer"
+              className="min-h-[42px] px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center justify-center hover:opacity-95 disabled:opacity-60 cursor-pointer"
             >
-              {credSubmitting
-                ? lang === 'bn'
-                  ? 'সংরক্ষণ হচ্ছে...'
-                  : 'Saving...'
-                : lang === 'bn'
-                ? 'ইমেইল ও পাসওয়ার্ড সংরক্ষণ করুন'
-                : 'Save Email & Password'}
+              {credSubmitting ? (
+                <AccountsEZLoader
+                  variant="button"
+                  tone="on-accent"
+                  label={lang === 'bn' ? 'সংরক্ষণ হচ্ছে...' : 'Saving...'}
+                />
+              ) : lang === 'bn' ? (
+                'ইমেইল ও পাসওয়ার্ড সংরক্ষণ করুন'
+              ) : (
+                'Save Email & Password'
+              )}
             </button>
 
             {!isLocalMode && !hasGoogleProvider && (
@@ -913,15 +928,19 @@ export const SettingsView: React.FC<Props> = ({
                 type="button"
                 disabled={linkingGoogle}
                 onClick={handleLinkGoogle}
-                className="min-h-[42px] px-3.5 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
+                className="min-h-[42px] px-3.5 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
               >
-                {linkingGoogle
-                  ? lang === 'bn'
-                    ? 'যুক্ত হচ্ছে...'
-                    : 'Linking...'
-                  : lang === 'bn'
-                  ? 'Google অ্যাকাউন্ট যুক্ত করুন'
-                  : 'Link Google Sign-In'}
+                {linkingGoogle ? (
+                  <AccountsEZLoader
+                    variant="button"
+                    tone="brand"
+                    label={lang === 'bn' ? 'যুক্ত হচ্ছে...' : 'Linking...'}
+                  />
+                ) : lang === 'bn' ? (
+                  'Google অ্যাকাউন্ট যুক্ত করুন'
+                ) : (
+                  'Link Google Sign-In'
+                )}
               </button>
             )}
           </div>
@@ -946,11 +965,22 @@ export const SettingsView: React.FC<Props> = ({
               <span>{lang === 'bn' ? 'ব্যাকআপ ডাউনলোড' : 'Export Backup'}</span>
             </button>
             <label className="min-h-[42px] px-3.5 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-              <Upload className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'ব্যাকআপ পুনরুদ্ধার' : 'Import Backup'}</span>
+              {importingBackup ? (
+                <AccountsEZLoader
+                  variant="button"
+                  tone="brand"
+                  label={lang === 'bn' ? 'পুনরুদ্ধার হচ্ছে...' : 'Importing...'}
+                />
+              ) : (
+                <>
+                  <Upload className="w-4 h-4" />
+                  <span>{lang === 'bn' ? 'ব্যাকআপ পুনরুদ্ধার' : 'Import Backup'}</span>
+                </>
+              )}
               <input
                 type="file"
                 accept="application/json"
+                disabled={importingBackup}
                 onChange={handleImportFile}
                 className="sr-only"
               />

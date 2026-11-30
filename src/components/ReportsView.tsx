@@ -9,6 +9,8 @@ import {
 } from '../utils/accounting';
 import { formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
+import { AccountsEZLoader } from './AccountsEZLoader';
 
 interface Props {
   ledger: LedgerData;
@@ -301,14 +303,20 @@ export const ReportsView: React.FC<Props> = ({
               type="button"
               disabled={exportingPdf}
               onClick={handleSavePdf}
-              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-75"
             >
-              <FileDown className="w-4 h-4" />
-              <span>
-                {exportingPdf
-                  ? lang === 'bn' ? 'PDF তৈরি হচ্ছে...' : 'Generating PDF...'
-                  : lang === 'bn' ? 'PDF ডাউনলোড করুন' : 'Save PDF'}
-              </span>
+              {exportingPdf ? (
+                <AccountsEZLoader
+                  variant="button"
+                  tone="on-accent"
+                  label={lang === 'bn' ? 'PDF তৈরি হচ্ছে...' : 'Generating PDF...'}
+                />
+              ) : (
+                <>
+                  <FileDown className="w-4 h-4" />
+                  <span>{lang === 'bn' ? 'PDF ডাউনলোড করুন' : 'Save PDF'}</span>
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -328,6 +336,21 @@ export const ReportsView: React.FC<Props> = ({
             </button>
           </div>
         </div>
+        {exportingPdf && (
+          <AccountsEZLoader
+            variant="report"
+            label={
+              lang === 'bn'
+                ? 'আর্থিক প্রতিবেদন ও PDF তৈরি হচ্ছে...'
+                : 'Generating financial report & PDF...'
+            }
+            sublabel={
+              lang === 'bn'
+                ? 'সমস্ত ১৪টি অংশ A4 পৃষ্ঠায় সাজানো হচ্ছে'
+                : 'Rendering complete multi-section A4 statement'
+            }
+          />
+        )}
         {pdfMessage && (
           <div className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink)]">
             {pdfMessage}
@@ -422,14 +445,17 @@ export const ReportsView: React.FC<Props> = ({
         className="print-container rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 space-y-6"
       >
         {/* Report Header */}
-        <div className="border-b-2 border-[var(--text-primary)] pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
-          <div>
-            <h1 className="text-2xl font-bold text-[var(--text-primary)]">
-              {ledger.profile.businessName || t('appName', lang)}
-            </h1>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {ledger.profile.phone} · {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
-            </p>
+        <div className="border-b-2 border-[var(--text-primary)] pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <AccountsEZWordmarkLogo height={42} alt="Accounts EZ" />
+            <div>
+              <h1 className="text-2xl font-bold text-[var(--text-primary)]">
+                {ledger.profile.businessName || t('appName', lang)}
+              </h1>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {ledger.profile.phone} · {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
+              </p>
+            </div>
           </div>
           <div className="text-left sm:text-right text-xs">
             <div className="font-semibold text-[var(--text-primary)]">{reportData.periodLabel}</div>

@@ -17,6 +17,7 @@ import type { Language, MfsAccount, ModuleId } from '../types/ledger';
 import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { AccountsEZDashboardSkeleton } from './AccountsEZLoader';
 
 interface Props {
   businessName: string;
@@ -24,6 +25,7 @@ interface Props {
   ledgerState: ComputedLedgerState;
   mfsAccounts: MfsAccount[];
   lang: Language;
+  isRefreshing?: boolean;
   onNavigate: (mod: ModuleId) => void;
 }
 
@@ -33,6 +35,7 @@ export const DashboardView: React.FC<Props> = ({
   ledgerState,
   mfsAccounts,
   lang,
+  isRefreshing = false,
   onNavigate,
 }) => {
   const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
@@ -172,6 +175,16 @@ export const DashboardView: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {isRefreshing && (
+        <AccountsEZDashboardSkeleton
+          label={
+            lang === 'bn'
+              ? 'ড্যাশবোর্ডের হিসাব ও ব্যালেন্স হালনাগাদ হচ্ছে...'
+              : 'Syncing dashboard balances & metrics...'
+          }
+        />
+      )}
 
       {/* 6 Main Clickable Dashboard Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">

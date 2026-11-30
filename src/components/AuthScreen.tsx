@@ -16,6 +16,8 @@ import {
   registerPendingDisplayName,
 } from '../utils/cloudLedger';
 import { localDemoAuth } from '../utils/localAuthFallback';
+import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
+import { AccountsEZLoader } from './AccountsEZLoader';
 
 export interface AuthCompletedPayload {
   token: string;
@@ -47,7 +49,8 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
   const [error, setError] = useState('');
   const [needsEmailEnableHelp, setNeedsEmailEnableHelp] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loadingAction, setLoadingAction] = useState<'submit' | 'google' | 'demo' | null>(null);
+  const loading = loadingAction !== null;
 
   const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 
@@ -62,7 +65,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
     setError('');
     setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
-    setLoading(true);
+    setLoadingAction('google');
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       const boot = await ensureUserCloudBootstrap(cred.user);
@@ -83,7 +86,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
       setError(formatted.message);
       setNeedsEmailEnableHelp(!!formatted.needsEmailProviderEnable);
     } finally {
-      setLoading(false);
+      setLoadingAction(null);
     }
   };
 
@@ -114,7 +117,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
       }
     }
 
-    setLoading(true);
+    setLoadingAction('submit');
     try {
       if (mode === 'login') {
         const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
@@ -169,7 +172,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
       setError(formatted.message);
       setNeedsEmailEnableHelp(!!formatted.needsEmailProviderEnable);
     } finally {
-      setLoading(false);
+      setLoadingAction(null);
     }
   };
 
@@ -177,7 +180,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
     setError('');
     setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
-    setLoading(true);
+    setLoadingAction('demo');
     try {
       const localDemo = await localDemoAuth();
       onAuthenticated({
@@ -185,20 +188,23 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
         isDemo: true,
       });
     } finally {
-      setLoading(false);
+      setLoadingAction(null);
     }
   };
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col">
       <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center font-bold text-lg">
-            ৳
+        <div className="flex items-center gap-3">
+          <AccountsEZWordmarkLogo height={44} alt="Accounts EZ" />
+          <div>
+            <span className="block text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap leading-tight">
+              {lang === 'bn' ? 'একাউন্টস ইজি' : 'Accounts EZ'}
+            </span>
+            <span className="block text-[11px] font-medium text-[var(--text-muted)] whitespace-nowrap">
+              {lang === 'bn' ? 'স্মার্ট ব্যবসার খাতা' : 'Business Ledger'}
+            </span>
           </div>
-          <span className="text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap">
-            {lang === 'bn' ? 'একাউন্টস ইজি' : 'Accounts EZ'}
-          </span>
         </div>
         <button
           type="button"
@@ -256,14 +262,24 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
               type="button"
               disabled={loading}
               onClick={handleDemoStart}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-sm font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-60 cursor-pointer"
             >
-              <ShieldCheck className="w-4 h-4" />
-              <span>
-                {lang === 'bn'
-                  ? 'ডেমো দোকান দেখুন (বিসমিল্লাহ ট্রেডার্স)'
-                  : 'Explore Demo Shop (Bismillah Traders)'}
-              </span>
+              {loadingAction === 'demo' ? (
+                <AccountsEZLoader
+                  variant="button"
+                  tone="brand"
+                  label={lang === 'bn' ? 'ডেমো দোকান খুলছে...' : 'Opening demo shop...'}
+                />
+              ) : (
+                <>
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'ডেমো দোকান দেখুন (বিসমিল্লাহ ট্রেডার্স)'
+                      : 'Explore Demo Shop (Bismillah Traders)'}
+                  </span>
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -417,15 +433,43 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+                className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
               >
-                {loading
-                  ? lang === 'bn' ? 'অপেক্ষা করুন...' : 'Please wait...'
-                  : mode === 'login'
-                  ? lang === 'bn' ? 'লগইন করুন' : 'Log In'
-                  : mode === 'register'
-                  ? lang === 'bn' ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create Account'
-                  : lang === 'bn' ? 'রিসেট লিংক পাঠান' : 'Send Password Reset Email'}
+                {loadingAction === 'submit' ? (
+                  <AccountsEZLoader
+                    variant="button"
+                    tone="on-accent"
+                    label={
+                      mode === 'login'
+                        ? lang === 'bn'
+                          ? 'লগইন হচ্ছে...'
+                          : 'Signing in...'
+                        : mode === 'register'
+                        ? lang === 'bn'
+                          ? 'অ্যাকাউন্ট তৈরি হচ্ছে...'
+                          : 'Creating account...'
+                        : lang === 'bn'
+                        ? 'লিংক পাঠানো হচ্ছে...'
+                        : 'Sending link...'
+                    }
+                  />
+                ) : mode === 'login' ? (
+                  lang === 'bn' ? (
+                    'লগইন করুন'
+                  ) : (
+                    'Log In'
+                  )
+                ) : mode === 'register' ? (
+                  lang === 'bn' ? (
+                    'অ্যাকাউন্ট তৈরি করুন'
+                  ) : (
+                    'Create Account'
+                  )
+                ) : lang === 'bn' ? (
+                  'রিসেট লিংক পাঠান'
+                ) : (
+                  'Send Password Reset Email'
+                )}
               </button>
             </form>
 
@@ -442,25 +486,35 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                   onClick={handleGoogleSignIn}
                   className="w-full min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
                 >
-                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      fill="#4285F4"
-                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  {loadingAction === 'google' ? (
+                    <AccountsEZLoader
+                      variant="button"
+                      tone="brand"
+                      label={lang === 'bn' ? 'Google সংযোগ হচ্ছে...' : 'Connecting Google...'}
                     />
-                    <path
-                      fill="#34A853"
-                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                    />
-                    <path
-                      fill="#EA4335"
-                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                    />
-                  </svg>
-                  <span>{lang === 'bn' ? 'Google দিয়ে প্রবেশ করুন' : 'Continue with Google'}</span>
+                  ) : (
+                    <>
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                        />
+                      </svg>
+                      <span>{lang === 'bn' ? 'Google দিয়ে প্রবেশ করুন' : 'Continue with Google'}</span>
+                    </>
+                  )}
                 </button>
               </>
             )}

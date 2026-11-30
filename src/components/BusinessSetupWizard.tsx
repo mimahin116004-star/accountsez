@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
 import type { BusinessProfile, Language, MfsAccount, ThemeId } from '../types/ledger';
 import { DEFAULT_MFS_ACCOUNTS } from '../utils/demoSeed';
+import { AccountsEZSquareIcon } from './AccountsEZBrand';
+import { AccountsEZLoader } from './AccountsEZLoader';
 
 export const THEME_PALETTES: Array<{
   id: ThemeId;
@@ -9,7 +11,7 @@ export const THEME_PALETTES: Array<{
   nameBn: string;
   swatch: string;
 }> = [
-  { id: 'emerald', nameEn: 'Emerald Ledger', nameBn: 'পান্না সবুজ', swatch: '#0F4C3A' },
+  { id: 'emerald', nameEn: 'Emerald Ledger', nameBn: 'পান্না সবুজ', swatch: '#01602E' },
   { id: 'indigo', nameEn: 'Royal Indigo', nameBn: 'রয়্যাল নীল', swatch: '#1E3A8A' },
   { id: 'amber', nameEn: 'Teak & Amber', nameBn: 'সোনালি অ্যাম্বার', swatch: '#9A3412' },
   { id: 'slate', nameEn: 'Ocean Slate', nameBn: 'স্লেট ব্লু', swatch: '#0369A1' },
@@ -18,6 +20,7 @@ export const THEME_PALETTES: Array<{
 interface Props {
   initialProfile: BusinessProfile;
   isAdditionalBusiness?: boolean;
+  submitting?: boolean;
   onCancel?: () => void;
   onComplete: (profile: BusinessProfile) => void;
   onPreviewTheme: (theme: ThemeId) => void;
@@ -27,6 +30,7 @@ interface Props {
 export const BusinessSetupWizard: React.FC<Props> = ({
   initialProfile,
   isAdditionalBusiness = false,
+  submitting = false,
   onCancel,
   onComplete,
   onPreviewTheme,
@@ -109,22 +113,29 @@ export const BusinessSetupWizard: React.FC<Props> = ({
     <div className="min-h-screen bg-[var(--bg-canvas)] py-8 px-4 sm:px-6 flex items-center justify-center">
       <div className="w-full max-w-xl rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-sm">
         <div className="mb-6 flex items-start justify-between gap-3">
-          <div>
-            <p className="text-xs font-medium text-[var(--accent-ink)]">
-              {isAdditionalBusiness
-                ? language === 'bn' ? 'নতুন ব্যবসা যোগ' : 'Add Another Business Workspace'
-                : language === 'bn' ? 'ধাপ ১ · প্রাথমিক ব্যবসা সেটআপ' : 'Step 1 · Initial Business Setup'}
-            </p>
-            <h1 className="mt-1 text-2xl font-bold text-[var(--text-primary)]">
-              {isAdditionalBusiness
-                ? language === 'bn' ? 'নতুন ব্যবসার তথ্য দিন' : 'Create a new business ledger'
-                : language === 'bn' ? 'আপনার ব্যবসার তথ্য দিন' : 'Set up your business profile'}
-            </h1>
-            <p className="mt-1 text-sm text-[var(--text-secondary)]">
-              {language === 'bn'
-                ? 'এই তথ্যগুলো পরবর্তীতে যেকোনো সময় সেটিংস থেকে পরিবর্তন করা যাবে।'
-                : 'All details can be updated anytime from User & Settings.'}
-            </p>
+          <div className="flex items-start gap-3">
+            <AccountsEZSquareIcon
+              size={42}
+              alt="Accounts EZ"
+              className="mt-0.5 border border-[var(--border-hairline)] shadow-xs"
+            />
+            <div>
+              <p className="text-xs font-medium text-[var(--accent-ink)]">
+                {isAdditionalBusiness
+                  ? language === 'bn' ? 'নতুন ব্যবসা যোগ' : 'Add Another Business Workspace'
+                  : language === 'bn' ? 'ধাপ ১ · প্রাথমিক ব্যবসা সেটআপ' : 'Step 1 · Initial Business Setup'}
+              </p>
+              <h1 className="mt-1 text-2xl font-bold text-[var(--text-primary)]">
+                {isAdditionalBusiness
+                  ? language === 'bn' ? 'নতুন ব্যবসার তথ্য দিন' : 'Create a new business ledger'
+                  : language === 'bn' ? 'আপনার ব্যবসার তথ্য দিন' : 'Set up your business profile'}
+              </h1>
+              <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                {language === 'bn'
+                  ? 'এই তথ্যগুলো পরবর্তীতে যেকোনো সময় সেটিংস থেকে পরিবর্তন করা যাবে।'
+                  : 'All details can be updated anytime from User & Settings.'}
+              </p>
+            </div>
           </div>
           {isAdditionalBusiness && onCancel && (
             <button
@@ -291,9 +302,24 @@ export const BusinessSetupWizard: React.FC<Props> = ({
 
           <button
             type="submit"
-            className="w-full min-h-[48px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold transition-colors cursor-pointer"
+            disabled={submitting}
+            className="w-full min-h-[48px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
           >
-            {language === 'bn' ? 'ব্যবসা শুরু করুন' : 'Complete Setup & Open Ledger'}
+            {submitting ? (
+              <AccountsEZLoader
+                variant="button"
+                tone="on-accent"
+                label={
+                  language === 'bn'
+                    ? 'ব্যবসার খাতা তৈরি হচ্ছে...'
+                    : 'Creating business workspace...'
+                }
+              />
+            ) : language === 'bn' ? (
+              'ব্যবসা শুরু করুন'
+            ) : (
+              'Complete Setup & Open Ledger'
+            )}
           </button>
         </form>
       </div>

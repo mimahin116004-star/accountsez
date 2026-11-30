@@ -23,6 +23,8 @@ import {
 import type { BusinessWorkspaceSummary, Language, ModuleId } from '../types/ledger';
 import { formatMonthLabel } from '../utils/dateDhaka';
 import { t } from '../utils/i18n';
+import { AccountsEZSquareIcon, AccountsEZWordmarkLogo } from './AccountsEZBrand';
+import { AccountsEZLoader } from './AccountsEZLoader';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
@@ -94,9 +96,11 @@ export const AppShell: React.FC<Props> = ({
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] z-30">
         <div className="px-4 py-4 border-b border-[var(--border-hairline)] space-y-3">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center font-bold text-lg shrink-0">
-              ৳
-            </div>
+            <AccountsEZSquareIcon
+              size={38}
+              alt="Accounts EZ"
+              className="border border-[var(--border-hairline)] shadow-xs"
+            />
             <div className="min-w-0">
               <div className="text-sm font-bold text-[var(--text-primary)] truncate">
                 {businessName || t('appName', lang)}
@@ -180,81 +184,88 @@ export const AppShell: React.FC<Props> = ({
 
       {/* Main Column */}
       <div className="print-main flex-1 lg:pl-64 flex flex-col min-w-0 pb-[72px] lg:pb-0">
-        {/* Top Bar (compact <=52px on mobile) */}
-        <header className="no-print sticky top-0 z-20 h-[52px] lg:h-16 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 flex items-center justify-between gap-3">
+        {/* Upper Ribbon */}
+        <header className="no-print sticky top-0 z-20 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 py-2 lg:py-0 lg:h-16 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-4">
+          {/* Line 1: Logo + Active Page Title (e.g. Dashboard) */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => onNavigate('dashboard')}
-              className="lg:hidden w-8 h-8 rounded-md bg-[var(--accent)] text-white flex items-center justify-center font-bold text-sm shrink-0 cursor-pointer"
-              aria-label={t('dashboard', lang)}
+              className="rounded-xl flex items-center justify-center shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              aria-label={`Accounts EZ — ${t('dashboard', lang)}`}
             >
-              ৳
+              <AccountsEZWordmarkLogo height={38} alt="Accounts EZ" />
             </button>
-            <h1 className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate">
+            <h1 className="text-base sm:text-lg font-bold text-[var(--text-primary)] tracking-tight truncate">
               {navItems.find((n) => n.id === activeModule)?.label || t('appName', lang)}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Line 2 (mobile/tablet) / Right group (desktop): Month, Sync Status, Language */}
+          <div className="flex items-center justify-between lg:justify-end gap-2 sm:gap-3 pt-1.5 lg:pt-0 border-t lg:border-t-0 border-[var(--border-hairline)]/70 shrink-0">
             {/* Month Selector */}
-            <label htmlFor="global-month-select" className="sr-only">
-              {t('currentMonth', lang)}
-            </label>
-            <select
-              id="global-month-select"
-              value={selectedMonth}
-              onChange={(e) => onSelectMonth(e.target.value)}
-              className="min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs sm:text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-            >
-              {availableMonths.map((mk) => (
-                <option key={mk} value={mk}>
-                  {formatMonthLabel(mk, lang)}
-                </option>
-              ))}
-            </select>
+            <div className="flex-1 sm:flex-initial min-w-0">
+              <label htmlFor="global-month-select" className="sr-only">
+                {t('currentMonth', lang)}
+              </label>
+              <select
+                id="global-month-select"
+                value={selectedMonth}
+                onChange={(e) => onSelectMonth(e.target.value)}
+                className="w-full sm:w-auto min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs sm:text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              >
+                {availableMonths.map((mk) => (
+                  <option key={mk} value={mk}>
+                    {formatMonthLabel(mk, lang)}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-            {/* Connectivity / Sync Indicator */}
-            <button
-              type="button"
-              onClick={onManualSync}
-              disabled={!isOnline || isSyncing}
-              title={isOnline ? t('online', lang) : t('offline', lang)}
-              className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-medium text-[var(--text-secondary)] cursor-pointer whitespace-nowrap"
-            >
-              {!isOnline ? (
-                <>
-                  <WifiOff className="w-3.5 h-3.5 text-amber-600" />
-                  <span className="text-amber-700">{t('offline', lang)}</span>
-                </>
-              ) : isSyncing ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-[var(--accent-ink)]" />
-                  <span>{t('syncing', lang)}</span>
-                </>
-              ) : hasPendingSync ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
-                  <span>{t('pendingSync', lang)}</span>
-                </>
-              ) : (
-                <>
-                  <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{t('online', lang)}</span>
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              {/* Connectivity / Sync Indicator */}
+              <button
+                type="button"
+                onClick={onManualSync}
+                disabled={!isOnline || isSyncing}
+                title={isOnline ? t('online', lang) : t('offline', lang)}
+                className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-medium text-[var(--text-secondary)] cursor-pointer whitespace-nowrap"
+              >
+                {!isOnline ? (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5 text-amber-600" />
+                    <span className="text-amber-700">{t('offline', lang)}</span>
+                  </>
+                ) : isSyncing ? (
+                  <AccountsEZLoader
+                    variant="inline"
+                    size={16}
+                    label={t('syncing', lang)}
+                  />
+                ) : hasPendingSync ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                    <span>{t('pendingSync', lang)}</span>
+                  </>
+                ) : (
+                  <>
+                    <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>{t('online', lang)}</span>
+                  </>
+                )}
+              </button>
 
-            {/* Language Switcher */}
-            <button
-              type="button"
-              onClick={onToggleLang}
-              aria-label="Toggle Language"
-              className="inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Languages className="w-3.5 h-3.5" />
-              <span>{lang === 'en' ? 'বাংলা' : 'EN'}</span>
-            </button>
+              {/* Language Switcher */}
+              <button
+                type="button"
+                onClick={onToggleLang}
+                aria-label="Toggle Language"
+                className="inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Languages className="w-3.5 h-3.5" />
+                <span>{lang === 'en' ? 'বাংলা' : 'EN'}</span>
+              </button>
+            </div>
           </div>
         </header>
 
