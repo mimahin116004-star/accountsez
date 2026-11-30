@@ -12,6 +12,8 @@ import {
 import { safeFetchJson } from './api';
 import { createDemoLedger, createEmptyLedger } from './demoSeed';
 import { mergeLedgers, sanitizeLedgerForCloud } from './ledgerMerge';
+import { formatFirebaseAuthError } from './cloudLedger';
+import { localDemoAuth, localLogin, localRegister, localUpdateCredentials } from './localAuthFallback';
 import {
   FONT_SIZE_OPTIONS,
   FONT_STYLE_OPTIONS,
@@ -606,4 +608,88 @@ test('sanitizeLedgerForCloud preserves valid custom fontSize and fontStyle acros
   const clean = sanitizeLedgerForCloud(ledger);
   assert.equal(clean.profile.fontSize, 'large');
   assert.equal(clean.profile.fontStyle, 'classic');
+});
+
+test('localUpdateCredentials updates email and password without requiring old password', async () => {
+  const reg = await localRegister({
+    fullName: 'Test Owner',
+    email: 'owner1@example.com',
+    password: 'initialPassword1',
+    confirmPassword: 'initialPassword1',
+  });
+  assert.equal(reg.ok, true);
+
+  // Set another existing account to verify duplicate email guard
+  await localRegister({
+    fullName: 'Other Owner',
+    email: 'taken@example.com',
+    password: 'otherPassword1',
+    confirmPassword: 'otherPassword1',
+  });
+
+  // Short password rejected
+  const shortRes = await localUpdateCredentials({
+    currentEmail: 'owner1@example.com',
+    newEmail: 'owner1@example.com',
+    newPassword: 'short',
+  });
+  assert.equal(shortRes.ok, false);
+
+  // Duplicate target email rejected
+  const dupRes = await localUpdateCredentials({
+    currentEmail: 'owner1@example.com',
+    newEmail: 'taken@example.com',
+    newPassword: 'newPassword123',
+  });
+  assert.equal(dupRes.ok, false);
+
+  // Valid update of both email and password with zero old password
+  const okRes = await localUpdateCredentials({
+    currentEmail: 'owner1@example.com',
+    newEmail: 'OwnerUpdated@Example.com',
+    newPassword: 'newPassword123',
+  });
+  assert.equal(okRes.ok, true);
+  if (okRes.ok) {
+    assert.equal(okRes.updatedEmail, 'ownerupdated@example.com');
+  }
+
+  // New email + password works on subsequent login, old credentials rejected
+  const oldLogin = await localLogin({
+    email: 'owner1@example.com',
+    password: 'initialPassword1',
+  });
+  assert.equal(oldLogin.ok, false);
+
+  const newLogin = await localLogin({
+    email: 'ownerupdated@example.com',
+    password: 'newPassword123',
+  });
+  assert.equal(newLogin.ok, true);
+
+  // Demo account password can also be set cleanly without old password
+  await localDemoAuth();
+  const demoUpd = await localUpdateCredentials({
+    currentEmail: 'demo@accountsez.local',
+    newEmail: 'demo@accountsez.local',
+    newPassword: 'demoPassword99',
+  });
+  assert.equal(demoUpd.ok, true);
+});
+
+test('formatFirebaseAuthError maps credential-already-in-use, provider-already-linked, and requires-recent-login in EN and BN', () => {
+  const dupEn = formatFirebaseAuthError({ code: 'auth/credential-already-in-use' }, 'en');
+  assert.ok(dupEn.message.toLowerCase().includes('already linked'));
+  const dupBn = formatFirebaseAuthError({ code: 'auth/credential-already-in-use' }, 'bn');
+  assert.ok(dupBn.message.includes('যুক্ত'));
+
+  const linkedEn = formatFirebaseAuthError({ code: 'auth/provider-already-linked' }, 'en');
+  assert.ok(linkedEn.message.toLowerCase().includes('already linked'));
+  const linkedBn = formatFirebaseAuthError({ code: 'auth/provider-already-linked' }, 'bn');
+  assert.ok(linkedBn.message.includes('যুক্ত'));
+
+  const recentEn = formatFirebaseAuthError({ code: 'auth/requires-recent-login' }, 'en');
+  assert.ok(recentEn.message.toLowerCase().includes('without an old password'));
+  const recentBn = formatFirebaseAuthError({ code: 'auth/requires-recent-login' }, 'bn');
+  assert.ok(recentBn.message.includes('নিরাপত্তার'));
 });

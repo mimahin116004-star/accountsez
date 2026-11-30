@@ -414,6 +414,50 @@ export async function localChangePassword(params: {
   return { ok: true };
 }
 
+export async function localUpdateCredentials(params: {
+  currentEmail: string;
+  newEmail: string;
+  newPassword?: string;
+}): Promise<{ ok: true; updatedEmail: string } | { ok: false; error: string }> {
+  const currentEmail = params.currentEmail.trim().toLowerCase();
+  const newEmail = params.newEmail.trim().toLowerCase();
+  const newPassword = params.newPassword || '';
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+    return { ok: false, error: 'Please enter a valid email address' };
+  }
+  if (!newPassword && newEmail === currentEmail) {
+    return { ok: false, error: 'Enter a new email or a new password (min 8 chars)' };
+  }
+  if (newPassword && newPassword.length < 8) {
+    return { ok: false, error: 'New password must be at least 8 characters' };
+  }
+
+  const store = await loadLocalStore();
+  const userRec = store.users[currentEmail];
+  if (!userRec) {
+    return { ok: false, error: 'Account not found in local storage' };
+  }
+
+  if (newEmail !== currentEmail) {
+    if (store.users[newEmail]) {
+      return { ok: false, error: 'An account with this email already exists' };
+    }
+    delete store.users[currentEmail];
+    userRec.email = newEmail;
+    store.users[newEmail] = userRec;
+  }
+
+  if (newPassword) {
+    const next = await derivePasswordHash(newPassword);
+    userRec.passwordHashHex = next.hashHex;
+    userRec.saltHex = next.saltHex;
+  }
+
+  await saveLocalStore(store);
+  return { ok: true, updatedEmail: userRec.email };
+}
+
 export async function localSaveUserLedger(
   userId: string,
   ledger: LedgerData,

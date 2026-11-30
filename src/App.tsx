@@ -1540,6 +1540,28 @@ export default function App() {
           ledger={ledger}
           lang={activeLang}
           onPreviewTypography={handlePreviewTypography}
+          onUserEmailUpdated={(nextEmail: string) => {
+            const cleanEmail = nextEmail.trim().toLowerCase();
+            if (!cleanEmail) return;
+            setUser((prev) => {
+              if (!prev) return prev;
+              const nextUser = { ...prev, email: cleanEmail };
+              if (ledger) {
+                void saveOfflineEnvelope({
+                  user: nextUser,
+                  ledger,
+                  deletedIds,
+                  activeBusinessId,
+                  businesses,
+                  ledgersByBusiness,
+                  deletedIdsByBusiness,
+                  hasPendingSync,
+                  lastSyncedAt: new Date().toISOString(),
+                });
+              }
+              return nextUser;
+            });
+          }}
           onUpdateProfile={(profile: BusinessProfile) => {
             setPreviewFontSize(null);
             setPreviewFontStyle(null);

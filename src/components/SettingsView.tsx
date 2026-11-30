@@ -1,6 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
-import { Check, Download, Plus, RotateCcw, Trash2, Type, Upload } from 'lucide-react';
+import { sendPasswordResetEmail } from 'firebase/auth';
+import {
+  Check,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Type,
+  Upload,
+} from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../firebase';
 import type {
   BusinessProfile,
@@ -12,8 +25,12 @@ import type {
   ThemeId,
   UserAccount,
 } from '../types/ledger';
-import { formatFirebaseAuthError } from '../utils/cloudLedger';
-import { LOCAL_OFFLINE_TOKEN, localChangePassword } from '../utils/localAuthFallback';
+import {
+  formatFirebaseAuthError,
+  linkGoogleToCurrentAccount,
+  updateFirebaseAccountCredentials,
+} from '../utils/cloudLedger';
+import { LOCAL_OFFLINE_TOKEN, localUpdateCredentials } from '../utils/localAuthFallback';
 import { t } from '../utils/i18n';
 import {
   FONT_SIZE_OPTIONS,
@@ -34,6 +51,7 @@ interface Props {
   onUpdateProfile: (profile: BusinessProfile) => void;
   onImportBackup: (imported: LedgerData) => void;
   onPreviewTypography?: (fontSize: FontSizeId | null, fontStyle: FontStyleId | null) => void;
+  onUserEmailUpdated?: (nextEmail: string) => void;
 }
 
 export const SettingsView: React.FC<Props> = ({
@@ -44,6 +62,7 @@ export const SettingsView: React.FC<Props> = ({
   onUpdateProfile,
   onImportBackup,
   onPreviewTypography,
+  onUserEmailUpdated,
 }) => {
   const [businessName, setBusinessName] = useState(ledger.profile.businessName);
   const [phone, setPhone] = useState(ledger.profile.phone);
@@ -60,15 +79,29 @@ export const SettingsView: React.FC<Props> = ({
   const [newMfs, setNewMfs] = useState('');
   const [savedNotice, setSavedNotice] = useState('');
 
-  // Change password state
-  const [currPass, setCurrPass] = useState('');
+  // Account email & password setup state (no old password required)
+  const [accountEmail, setAccountEmail] = useState(user.email);
   const [newPass, setNewPass] = useState('');
-  const [passMsg, setPassMsg] = useState('');
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [credSubmitting, setCredSubmitting] = useState(false);
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [providerTick, setProviderTick] = useState(0);
+  const [credNotice, setCredNotice] = useState<{
+    ok: boolean;
+    text: string;
+    needsEmailProviderEnable?: boolean;
+    requiresRecentLogin?: boolean;
+  } | null>(null);
 
   // Sync language selection if toggled from the global header while Settings is open
   useEffect(() => {
     setLanguage(ledger.profile.language);
   }, [ledger.profile.language]);
+
+  // Keep email field synchronized with signed-in user profile
+  useEffect(() => {
+    setAccountEmail(user.email);
+  }, [user.email]);
 
   // Clear unsaved live typography preview if user navigates away without saving
   useEffect(() => {
@@ -130,64 +163,137 @@ export const SettingsView: React.FC<Props> = ({
     setMfsAccounts((prev) => prev.filter((m) => m.id !== id));
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
+  const isLocalMode = token === LOCAL_OFFLINE_TOKEN;
+  const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
+  void providerTick;
+  const activeFbUser = isLocalMode ? null : auth.currentUser;
+  const hasPasswordProvider = isLocalMode
+    ? true
+    : Boolean(activeFbUser?.providerData.some((p) => p.providerId === 'password'));
+  const hasGoogleProvider = isLocalMode
+    ? false
+    : Boolean(activeFbUser?.providerData.some((p) => p.providerId === 'google.com'));
+
+  const handleSaveCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPassMsg('');
-    if (newPass.length < 8) {
-      setPassMsg(
-        lang === 'bn'
-          ? 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।'
-          : 'New password must be at least 8 characters.'
-      );
-      return;
-    }
+    setCredNotice(null);
+    const cleanEmail = accountEmail.trim().toLowerCase();
 
-    if (token === LOCAL_OFFLINE_TOKEN) {
-      const localRes = await localChangePassword({
-        email: user.email,
-        currentPassword: currPass,
-        newPassword: newPass,
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setCredNotice({
+        ok: false,
+        text: lang === 'bn' ? 'অনুগ্রহ করে সঠিক ইমেইল ঠিকানা লিখুন।' : 'Please enter a valid email address.',
       });
-      if (!localRes.ok) {
-        setPassMsg(localRes.error);
-        return;
+      return;
+    }
+
+    if (newPass && newPass.length < 8) {
+      setCredNotice({
+        ok: false,
+        text:
+          lang === 'bn'
+            ? 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।'
+            : 'New password must be at least 8 characters.',
+      });
+      return;
+    }
+
+    if (isLocalMode) {
+      setCredSubmitting(true);
+      try {
+        const localRes = await localUpdateCredentials({
+          currentEmail: user.email,
+          newEmail: cleanEmail,
+          newPassword: newPass,
+        });
+        if (!localRes.ok) {
+          setCredNotice({ ok: false, text: localRes.error });
+          return;
+        }
+        const emailChanged = localRes.updatedEmail !== user.email.trim().toLowerCase();
+        if (emailChanged) {
+          onUserEmailUpdated?.(localRes.updatedEmail);
+        }
+        setNewPass('');
+        setCredNotice({
+          ok: true,
+          text:
+            emailChanged && newPass
+              ? lang === 'bn'
+                ? `নতুন ইমেইল (${localRes.updatedEmail}) ও পাসওয়ার্ড সংরক্ষিত হয়েছে।`
+                : `New email (${localRes.updatedEmail}) and password saved.`
+              : emailChanged
+              ? lang === 'bn'
+                ? `লগইন ইমেইল ${localRes.updatedEmail}-এ আপডেট হয়েছে।`
+                : `Login email updated to ${localRes.updatedEmail}.`
+              : lang === 'bn'
+              ? 'নতুন পাসওয়ার্ড সংরক্ষিত হয়েছে।'
+              : 'New password saved successfully.',
+        });
+      } finally {
+        setCredSubmitting(false);
       }
-      setPassMsg(lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন হয়েছে।' : 'Password changed successfully.');
-      setCurrPass('');
-      setNewPass('');
       return;
     }
 
-    const fbUser = auth.currentUser;
-    if (!fbUser || !fbUser.email) {
-      setPassMsg(
-        lang === 'bn'
-          ? 'পুনরায় লগইন করে চেষ্টা করুন।'
-          : 'Please log in again before changing your password.'
-      );
-      return;
-    }
-
-    const usesPassword = fbUser.providerData.some((p) => p.providerId === 'password');
-    if (!usesPassword) {
-      setPassMsg(
-        lang === 'bn'
-          ? 'আপনি Google দিয়ে লগইন করেছেন। Google অ্যাকাউন্ট থেকে পাসওয়ার্ড পরিবর্তন করুন।'
-          : 'This account signs in via Google. Manage your password from your Google Account.'
-      );
-      return;
-    }
-
+    setCredSubmitting(true);
     try {
-      const cred = EmailAuthProvider.credential(fbUser.email, currPass);
-      await reauthenticateWithCredential(fbUser, cred);
-      await updatePassword(fbUser, newPass);
-      setPassMsg(lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন হয়েছে।' : 'Password changed successfully.');
-      setCurrPass('');
-      setNewPass('');
+      const res = await updateFirebaseAccountCredentials({
+        newEmail: cleanEmail,
+        newPassword: newPass,
+        lang,
+      });
+      setProviderTick((n) => n + 1);
+      if (res.ok) {
+        if (res.emailUpdatedImmediately && res.updatedEmail) {
+          onUserEmailUpdated?.(res.updatedEmail);
+        }
+        setNewPass('');
+        setCredNotice({ ok: true, text: res.message });
+      } else {
+        setCredNotice({
+          ok: false,
+          text: res.message,
+          needsEmailProviderEnable: res.needsEmailProviderEnable,
+          requiresRecentLogin: res.requiresRecentLogin,
+        });
+      }
+    } finally {
+      setCredSubmitting(false);
+    }
+  };
+
+  const handleLinkGoogle = async () => {
+    setCredNotice(null);
+    setLinkingGoogle(true);
+    try {
+      const res = await linkGoogleToCurrentAccount(lang);
+      setProviderTick((n) => n + 1);
+      setCredNotice({ ok: res.ok, text: res.message });
+    } finally {
+      setLinkingGoogle(false);
+    }
+  };
+
+  const handleSendResetFallback = async () => {
+    const targetEmail = (auth.currentUser?.email || user.email).trim();
+    if (!targetEmail) return;
+    setCredSubmitting(true);
+    try {
+      auth.languageCode = lang === 'bn' ? 'bn' : 'en';
+      await sendPasswordResetEmail(auth, targetEmail);
+      setCredNotice({
+        ok: true,
+        text:
+          lang === 'bn'
+            ? `${targetEmail} ঠিকানায় পাসওয়ার্ড সেট/রিসেট করার লিংক পাঠানো হয়েছে। ইনবক্স বা স্প্যাম ফোল্ডার দেখুন।`
+            : `Password setup link sent to ${targetEmail}. Check your inbox or spam folder to set a new password directly.`,
+      });
     } catch (err) {
-      const formatted = formatFirebaseAuthError(err, lang);
-      setPassMsg(formatted.message);
+      const formatted = formatFirebaseAuthError(err, lang, 'reset');
+      setCredNotice({ ok: false, text: formatted.message });
+    } finally {
+      setCredSubmitting(false);
     }
   };
 
@@ -650,43 +756,175 @@ export const SettingsView: React.FC<Props> = ({
         </button>
       </form>
 
-      {/* Password Update & Data Backup */}
+      {/* Account Email & Password Login + Data Backup */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <form
-          onSubmit={handleChangePassword}
-          className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3"
+          onSubmit={handleSaveCredentials}
+          className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3.5"
         >
-          <h3 className="text-sm font-bold">
-            {lang === 'bn' ? 'পাসওয়ার্ড পরিবর্তন' : 'Change Password'}
-          </h3>
-          {passMsg && <p className="text-xs text-[var(--accent-ink)]">{passMsg}</p>}
-          <input
-            id="settings-curr-password"
-            aria-label={lang === 'bn' ? 'বর্তমান পাসওয়ার্ড' : 'Current password'}
-            type="password"
-            required
-            value={currPass}
-            onChange={(e) => setCurrPass(e.target.value)}
-            placeholder={lang === 'bn' ? 'বর্তমান পাসওয়ার্ড' : 'Current password'}
-            className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
-          />
-          <input
-            id="settings-new-password"
-            aria-label={lang === 'bn' ? 'নতুন পাসওয়ার্ড' : 'New password'}
-            type="password"
-            required
-            minLength={8}
-            value={newPass}
-            onChange={(e) => setNewPass(e.target.value)}
-            placeholder={lang === 'bn' ? 'নতুন পাসওয়ার্ড (৮+ অক্ষর)' : 'New password (8+ chars)'}
-            className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
-          />
-          <button
-            type="submit"
-            className="min-h-[42px] px-4 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer"
-          >
-            {lang === 'bn' ? 'পাসওয়ার্ড আপডেট' : 'Update Password'}
-          </button>
+          <div>
+            <h3 className="text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[var(--accent-ink)]" />
+              <span>{lang === 'bn' ? 'ইমেইল ও পাসওয়ার্ড লগইন' : 'Email & Password Login'}</span>
+            </h3>
+            <p className="text-xs text-[var(--text-muted)] mt-1">
+              {lang === 'bn'
+                ? 'পুরোনো পাসওয়ার্ড ছাড়াই নতুন ইমেইল ও পাসওয়ার্ড সেট করুন—তারপর ইমেইল-পাসওয়ার্ড বা Google যেকোনোভাবে লগইন করুন।'
+                : 'Set or change your login email and password without an old password—sign in anytime with Email & Password or Google.'}
+            </p>
+            {!isLocalMode && (
+              <p className="text-[11px] font-medium text-[var(--text-secondary)] mt-1.5">
+                {lang === 'bn' ? 'সক্রিয় লগইন পদ্ধতি: ' : 'Active sign-in: '}
+                {[
+                  hasGoogleProvider ? 'Google' : null,
+                  hasPasswordProvider
+                    ? lang === 'bn'
+                      ? 'ইমেইল ও পাসওয়ার্ড'
+                      : 'Email & Password'
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || (lang === 'bn' ? 'সক্রিয়' : 'Active')}
+              </p>
+            )}
+          </div>
+
+          {credNotice && (
+            <div
+              role="status"
+              className={`rounded-lg border px-3 py-2 text-xs space-y-2 ${
+                credNotice.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-red-200 bg-red-50 text-red-800'
+              }`}
+            >
+              <p className="m-0">{credNotice.text}</p>
+              {credNotice.requiresRecentLogin && (
+                <button
+                  type="button"
+                  disabled={credSubmitting}
+                  onClick={handleSendResetFallback}
+                  className="min-h-[34px] px-3 rounded-md bg-white border border-red-200 text-red-900 font-semibold hover:bg-red-100/60 cursor-pointer"
+                >
+                  {lang === 'bn'
+                    ? 'ইমেইলে পাসওয়ার্ড সেট লিংক পাঠান'
+                    : 'Send Password Setup Link to Email'}
+                </button>
+              )}
+              {credNotice.needsEmailProviderEnable && (
+                <a
+                  href={firebaseProvidersUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-semibold underline text-red-900"
+                >
+                  <span>
+                    {lang === 'bn'
+                      ? 'Firebase Console থেকে Email/Password চালু করুন'
+                      : 'Enable Email/Password in Firebase Console'}
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="settings-account-email"
+              className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+            >
+              {lang === 'bn' ? 'লগইন ইমেইল' : 'Login Email'}
+            </label>
+            <input
+              id="settings-account-email"
+              type="email"
+              required
+              autoComplete="email"
+              value={accountEmail}
+              onChange={(e) => setAccountEmail(e.target.value)}
+              placeholder="name@business.com"
+              className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="settings-new-password"
+              className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+            >
+              {hasPasswordProvider
+                ? lang === 'bn'
+                  ? 'নতুন পাসওয়ার্ড (ঐচ্ছিক, ৮+ অক্ষর)'
+                  : 'New Password (optional if updating email, 8+ chars)'
+                : lang === 'bn'
+                ? 'নতুন পাসওয়ার্ড সেট করুন (৮+ অক্ষর)'
+                : 'Set New Password (8+ characters)'}
+            </label>
+            <div className="relative">
+              <input
+                id="settings-new-password"
+                type={showNewPass ? 'text' : 'password'}
+                minLength={8}
+                autoComplete="new-password"
+                value={newPass}
+                onChange={(e) => setNewPass(e.target.value)}
+                placeholder={
+                  lang === 'bn' ? 'কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড লিখুন' : 'Minimum 8 characters'
+                }
+                className="w-full min-h-[42px] pl-3 pr-10 rounded-lg border border-[var(--border-hairline)] text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPass((v) => !v)}
+                aria-label={
+                  showNewPass
+                    ? lang === 'bn'
+                      ? 'পাসওয়ার্ড লুকান'
+                      : 'Hide password'
+                    : lang === 'bn'
+                    ? 'পাসওয়ার্ড দেখান'
+                    : 'Show password'
+                }
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="submit"
+              disabled={credSubmitting}
+              className="min-h-[42px] px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold hover:opacity-95 disabled:opacity-60 cursor-pointer"
+            >
+              {credSubmitting
+                ? lang === 'bn'
+                  ? 'সংরক্ষণ হচ্ছে...'
+                  : 'Saving...'
+                : lang === 'bn'
+                ? 'ইমেইল ও পাসওয়ার্ড সংরক্ষণ করুন'
+                : 'Save Email & Password'}
+            </button>
+
+            {!isLocalMode && !hasGoogleProvider && (
+              <button
+                type="button"
+                disabled={linkingGoogle}
+                onClick={handleLinkGoogle}
+                className="min-h-[42px] px-3.5 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-60 cursor-pointer"
+              >
+                {linkingGoogle
+                  ? lang === 'bn'
+                    ? 'যুক্ত হচ্ছে...'
+                    : 'Linking...'
+                  : lang === 'bn'
+                  ? 'Google অ্যাকাউন্ট যুক্ত করুন'
+                  : 'Link Google Sign-In'}
+              </button>
+            )}
+          </div>
         </form>
 
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">

@@ -1,4 +1,13 @@
-import type { User as FirebaseUser } from 'firebase/auth';
+import {
+  EmailAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
+  reauthenticateWithPopup,
+  updateEmail,
+  updatePassword,
+  verifyBeforeUpdateEmail,
+  type User as FirebaseUser,
+} from 'firebase/auth';
 import {
   collection,
   doc,
@@ -14,7 +23,7 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import type {
   BusinessProfile,
   BusinessWorkspaceSummary,
@@ -339,6 +348,17 @@ async function runUserCloudBootstrap(
     }
   }
 
+  if (fbUser.email && userData.email?.trim().toLowerCase() !== email) {
+    try {
+      await updateDoc(userRef, {
+        email,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // ignore non-fatal email sync update
+    }
+  }
+
   const businesses = Object.entries(ledgersByBusiness).map(([id, l]) =>
     summarizeBusiness(id, l)
   );
@@ -347,7 +367,7 @@ async function runUserCloudBootstrap(
     user: {
       id: uid,
       fullName: userData.fullName || fullName,
-      email: userData.email || email,
+      email: fbUser.email ? email : userData.email || email,
     },
     activeBusinessId,
     businesses,
@@ -514,6 +534,278 @@ export function subscribeUserBusinesses(
   );
 }
 
+export async function syncCloudUserEmail(uid: string, email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!uid || !cleanEmail) return;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      email: cleanEmail,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal sync
+  }
+}
+
+export interface UpdateAccountCredentialsResult {
+  ok: boolean;
+  updatedEmail: string;
+  passwordSaved: boolean;
+  emailUpdatedImmediately: boolean;
+  emailVerificationSentTo?: string;
+  hasPasswordProvider: boolean;
+  hasGoogleProvider: boolean;
+  requiresRecentLogin?: boolean;
+  needsEmailProviderEnable?: boolean;
+  message: string;
+}
+
+/**
+ * Sets or updates the signed-in user's Email and Password without requiring
+ * an old password — supporting Google Sign-In accounts (linking Email+Password
+ * so either Google or Email+Password works) as well as existing Email+Password accounts.
+ */
+export async function updateFirebaseAccountCredentials(params: {
+  newEmail: string;
+  newPassword: string;
+  lang: Language;
+}): Promise<UpdateAccountCredentialsResult> {
+  const fbUser = auth.currentUser;
+  const lang = params.lang;
+  if (!fbUser) {
+    return {
+      ok: false,
+      updatedEmail: '',
+      passwordSaved: false,
+      emailUpdatedImmediately: false,
+      hasPasswordProvider: false,
+      hasGoogleProvider: false,
+      message:
+        lang === 'bn'
+          ? 'অনুগ্রহ করে পুনরায় লগইন করে চেষ্টা করুন।'
+          : 'Please log in again before updating your login credentials.',
+    };
+  }
+
+  const currentEmail = (fbUser.email || '').trim().toLowerCase();
+  const cleanEmail = params.newEmail.trim().toLowerCase();
+  const newPassword = params.newPassword;
+  const hasPasswordProvider = fbUser.providerData.some((p) => p.providerId === 'password');
+  const hasGoogleProvider = fbUser.providerData.some((p) => p.providerId === 'google.com');
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return {
+      ok: false,
+      updatedEmail: currentEmail,
+      passwordSaved: false,
+      emailUpdatedImmediately: false,
+      hasPasswordProvider,
+      hasGoogleProvider,
+      message:
+        lang === 'bn' ? 'অনুগ্রহ করে সঠিক ইমেইল ঠিকানা লিখুন।' : 'Please enter a valid email address.',
+    };
+  }
+
+  const emailChanged = cleanEmail !== currentEmail;
+  if (!newPassword && !emailChanged) {
+    return {
+      ok: false,
+      updatedEmail: currentEmail,
+      passwordSaved: false,
+      emailUpdatedImmediately: false,
+      hasPasswordProvider,
+      hasGoogleProvider,
+      message:
+        lang === 'bn'
+          ? 'নতুন ইমেইল অথবা কমপক্ষে ৮ অক্ষরের নতুন পাসওয়ার্ড লিখুন।'
+          : 'Enter a new email address or a new password (at least 8 characters).',
+    };
+  }
+
+  if (newPassword && newPassword.length < 8) {
+    return {
+      ok: false,
+      updatedEmail: currentEmail,
+      passwordSaved: false,
+      emailUpdatedImmediately: false,
+      hasPasswordProvider,
+      hasGoogleProvider,
+      message:
+        lang === 'bn'
+          ? 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।'
+          : 'New password must be at least 8 characters.',
+    };
+  }
+
+  const runWithGoogleReauthFallback = async <T>(op: () => Promise<T>): Promise<T> => {
+    try {
+      return await op();
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/requires-recent-login' && hasGoogleProvider) {
+        await reauthenticateWithPopup(fbUser, googleProvider);
+        return await op();
+      }
+      throw err;
+    }
+  };
+
+  let passwordSaved = false;
+  let emailUpdatedImmediately = false;
+  let emailVerificationSentTo: string | undefined;
+  let finalEmail = currentEmail;
+
+  try {
+    if (newPassword) {
+      if (!hasPasswordProvider) {
+        const credEmail = fbUser.email || cleanEmail;
+        const cred = EmailAuthProvider.credential(credEmail, newPassword);
+        await runWithGoogleReauthFallback(() => linkWithCredential(fbUser, cred));
+      } else {
+        await runWithGoogleReauthFallback(() => updatePassword(fbUser, newPassword));
+      }
+      passwordSaved = true;
+    }
+
+    if (emailChanged) {
+      try {
+        await runWithGoogleReauthFallback(() => updateEmail(fbUser, cleanEmail));
+        emailUpdatedImmediately = true;
+        finalEmail = cleanEmail;
+        await syncCloudUserEmail(fbUser.uid, cleanEmail);
+      } catch (emailErr) {
+        const errCode =
+          typeof emailErr === 'object' && emailErr !== null && 'code' in emailErr
+            ? String((emailErr as { code?: unknown }).code || '')
+            : '';
+        const errMsg = emailErr instanceof Error ? emailErr.message : String(emailErr || '');
+        if (
+          errCode === 'auth/operation-not-allowed' ||
+          errMsg.includes('verify the new email')
+        ) {
+          auth.languageCode = lang === 'bn' ? 'bn' : 'en';
+          await runWithGoogleReauthFallback(() => verifyBeforeUpdateEmail(fbUser, cleanEmail));
+          emailVerificationSentTo = cleanEmail;
+        } else {
+          throw emailErr;
+        }
+      }
+    }
+
+    await fbUser.reload().catch(() => {});
+    const nowHasPassword = fbUser.providerData.some((p) => p.providerId === 'password');
+    const nowHasGoogle = fbUser.providerData.some((p) => p.providerId === 'google.com');
+    const resolvedEmail = (fbUser.email || finalEmail).trim().toLowerCase();
+
+    let message = '';
+    if (passwordSaved && emailVerificationSentTo) {
+      message =
+        lang === 'bn'
+          ? `নতুন পাসওয়ার্ড সংরক্ষিত হয়েছে! ${emailVerificationSentTo} ঠিকানায় একটি যাচাইকরণ লিংক পাঠানো হয়েছে—লিংকে ক্লিক করলেই নতুন ইমেইল সক্রিয় হবে।`
+          : `Password saved! A verification link was sent to ${emailVerificationSentTo}—click it once to switch your login email.`;
+    } else if (emailVerificationSentTo) {
+      message =
+        lang === 'bn'
+          ? `${emailVerificationSentTo} ঠিকানায় যাচাইকরণ লিংক পাঠানো হয়েছে। লিংকে ক্লিক করলেই নতুন ইমেইলে লগইন করতে পারবেন।`
+          : `Verification link sent to ${emailVerificationSentTo}. Click the link in your inbox to complete changing your login email.`;
+    } else if (passwordSaved && emailUpdatedImmediately) {
+      message =
+        lang === 'bn'
+          ? `নতুন ইমেইল (${resolvedEmail}) ও পাসওয়ার্ড সংরক্ষিত হয়েছে। এখন ইমেইল-পাসওয়ার্ড অথবা Google দিয়ে লগইন করতে পারবেন।`
+          : `New email (${resolvedEmail}) and password saved. You can now log in with Email & Password or Google.`;
+    } else if (emailUpdatedImmediately) {
+      message =
+        lang === 'bn'
+          ? `লগইন ইমেইল ${resolvedEmail}-এ আপডেট হয়েছে।`
+          : `Login email updated to ${resolvedEmail}.`;
+    } else {
+      message =
+        lang === 'bn'
+          ? 'পাসওয়ার্ড সংরক্ষিত হয়েছে! এখন আপনি ইমেইল-পাসওয়ার্ড অথবা Google উভয়ভাবেই লগইন করতে পারবেন।'
+          : 'Password saved! You can now log in with Email & Password or Google.';
+    }
+
+    return {
+      ok: true,
+      updatedEmail: resolvedEmail,
+      passwordSaved,
+      emailUpdatedImmediately,
+      emailVerificationSentTo,
+      hasPasswordProvider: nowHasPassword || passwordSaved,
+      hasGoogleProvider: nowHasGoogle,
+      message,
+    };
+  } catch (err) {
+    const formatted = formatFirebaseAuthError(err, lang);
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    return {
+      ok: false,
+      updatedEmail: finalEmail,
+      passwordSaved,
+      emailUpdatedImmediately,
+      hasPasswordProvider: hasPasswordProvider || passwordSaved,
+      hasGoogleProvider,
+      requiresRecentLogin: code === 'auth/requires-recent-login',
+      needsEmailProviderEnable: formatted.needsEmailProviderEnable,
+      message: formatted.message,
+    };
+  }
+}
+
+export async function linkGoogleToCurrentAccount(lang: Language): Promise<{
+  ok: boolean;
+  message: string;
+  hasGoogleProvider: boolean;
+}> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) {
+    return {
+      ok: false,
+      hasGoogleProvider: false,
+      message: lang === 'bn' ? 'পুনরায় লগইন করে চেষ্টা করুন।' : 'Please log in again first.',
+    };
+  }
+  try {
+    await linkWithPopup(fbUser, googleProvider);
+    await fbUser.reload().catch(() => {});
+    return {
+      ok: true,
+      hasGoogleProvider: true,
+      message:
+        lang === 'bn'
+          ? 'Google অ্যাকাউন্ট সফলভাবে যুক্ত হয়েছে! এখন ইমেইল-পাসওয়ার্ড অথবা Google দিয়ে লগইন করতে পারবেন।'
+          : 'Google account linked! You can now sign in with either Email & Password or Google.',
+    };
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'auth/provider-already-linked') {
+      return {
+        ok: true,
+        hasGoogleProvider: true,
+        message:
+          lang === 'bn'
+            ? 'Google অ্যাকাউন্ট ইতিমধ্যেই যুক্ত আছে।'
+            : 'Google Sign-In is already linked to this account.',
+      };
+    }
+    const formatted = formatFirebaseAuthError(err, lang);
+    return {
+      ok: false,
+      hasGoogleProvider: fbUser.providerData.some((p) => p.providerId === 'google.com'),
+      message: formatted.message,
+    };
+  }
+}
+
 export function formatFirebaseAuthError(
   error: unknown,
   lang: Language,
@@ -541,8 +833,32 @@ export function formatFirebaseAuthError(
     return {
       message:
         lang === 'bn'
-          ? 'এই ইমেইলে ইতিমধ্যেই একটি অ্যাকাউন্ট রয়েছে। অনুগ্রহ করে লগইন করুন।'
-          : 'An account with this email already exists. Please log in instead.',
+          ? 'এই ইমেইলে ইতিমধ্যেই একটি অ্যাকাউন্ট রয়েছে।'
+          : 'An account with this email already exists.',
+    };
+  }
+  if (code === 'auth/credential-already-in-use') {
+    return {
+      message:
+        lang === 'bn'
+          ? 'এই ইমেইল বা Google অ্যাকাউন্টটি ইতিমধ্যেই অন্য একটি অ্যাকাউন্টের সাথে যুক্ত।'
+          : 'This email or Google credential is already linked to another account.',
+    };
+  }
+  if (code === 'auth/provider-already-linked') {
+    return {
+      message:
+        lang === 'bn'
+          ? 'এই লগইন পদ্ধতিটি ইতিমধ্যেই আপনার অ্যাকাউন্টে যুক্ত আছে।'
+          : 'This sign-in method is already linked to your account.',
+    };
+  }
+  if (code === 'auth/requires-recent-login') {
+    return {
+      message:
+        lang === 'bn'
+          ? 'নিরাপত্তার জন্য সেশনটি একটু পুরোনো হয়েছে। নিচের বাটন থেকে ইমেইল লিংক পাঠান অথবা নতুন করে লগইন করে আবার চেষ্টা করুন।'
+          : 'Your sign-in session is older than a few minutes. Send a quick verification link below or sign in again to save without an old password.',
     };
   }
   if (code === 'auth/user-not-found' && context === 'reset') {
