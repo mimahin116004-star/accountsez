@@ -1,4 +1,4 @@
-import type { LedgerData, UserAccount } from '../types/ledger';
+import type { BusinessWorkspaceSummary, LedgerData, UserAccount } from '../types/ledger';
 
 const DB_NAME = 'accounts_ez_offline_v1';
 const DB_VERSION = 1;
@@ -8,6 +8,10 @@ export interface OfflineSessionEnvelope {
   user: UserAccount;
   ledger: LedgerData;
   deletedIds: Record<string, string>;
+  activeBusinessId?: string;
+  businesses?: BusinessWorkspaceSummary[];
+  ledgersByBusiness?: Record<string, LedgerData>;
+  deletedIdsByBusiness?: Record<string, Record<string, string>>;
   hasPendingSync: boolean;
   lastSyncedAt: string | null;
 }

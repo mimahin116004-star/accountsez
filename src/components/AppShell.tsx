@@ -4,11 +4,13 @@ import {
   ArrowUpRight,
   BarChart3,
   Boxes,
+  Building2,
   FileText,
   Languages,
   LayoutDashboard,
   LogOut,
   Menu,
+  Plus,
   RefreshCw,
   Settings,
   ShoppingCart,
@@ -18,7 +20,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import type { Language, ModuleId } from '../types/ledger';
+import type { BusinessWorkspaceSummary, Language, ModuleId } from '../types/ledger';
 import { formatMonthLabel } from '../utils/dateDhaka';
 import { t } from '../utils/i18n';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -26,6 +28,10 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface Props {
   businessName: string;
   userFullName: string;
+  businesses?: BusinessWorkspaceSummary[];
+  activeBusinessId?: string;
+  onSwitchBusiness?: (businessId: string) => void;
+  onAddBusiness?: () => void;
   activeModule: ModuleId;
   onNavigate: (mod: ModuleId) => void;
   selectedMonth: string;
@@ -44,6 +50,10 @@ interface Props {
 export const AppShell: React.FC<Props> = ({
   businessName,
   userFullName,
+  businesses = [],
+  activeBusinessId,
+  onSwitchBusiness,
+  onAddBusiness,
   activeModule,
   onNavigate,
   selectedMonth,
@@ -82,16 +92,56 @@ export const AppShell: React.FC<Props> = ({
     <div className="print-shell min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] z-30">
-        <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center font-bold text-lg shrink-0">
-            ৳
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm font-bold text-[var(--text-primary)] truncate">
-              {businessName || t('appName', lang)}
+        <div className="px-4 py-4 border-b border-[var(--border-hairline)] space-y-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center font-bold text-lg shrink-0">
+              ৳
             </div>
-            <div className="text-xs text-[var(--text-muted)] truncate">{userFullName}</div>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+                {businessName || t('appName', lang)}
+              </div>
+              <div className="text-xs text-[var(--text-muted)] truncate">{userFullName}</div>
+            </div>
           </div>
+
+          {(businesses.length > 0 || onAddBusiness) && (
+            <div className="space-y-1.5">
+              {businesses.length > 0 && onSwitchBusiness && (
+                <div>
+                  <label htmlFor="desktop-business-switcher" className="sr-only">
+                    {t('switchBusiness', lang)}
+                  </label>
+                  <div className="relative flex items-center">
+                    <Building2 className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 pointer-events-none" />
+                    <select
+                      id="desktop-business-switcher"
+                      aria-label={t('switchBusiness', lang)}
+                      value={activeBusinessId || businesses[0]?.id || ''}
+                      onChange={(e) => onSwitchBusiness(e.target.value)}
+                      className="w-full min-h-[36px] pl-8 pr-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
+                    >
+                      {businesses.map((biz) => (
+                        <option key={biz.id} value={biz.id}>
+                          {biz.businessName || (lang === 'bn' ? 'অসম্পূর্ণ ব্যবসা' : 'Unnamed Business')}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+              {onAddBusiness && (
+                <button
+                  type="button"
+                  onClick={onAddBusiness}
+                  className="w-full min-h-[34px] px-2.5 rounded-lg border border-dashed border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('addBusiness', lang)}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
@@ -286,6 +336,49 @@ export const AppShell: React.FC<Props> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {(businesses.length > 0 || onAddBusiness) && (
+              <div className="mb-4 p-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 space-y-2">
+                {businesses.length > 0 && onSwitchBusiness && (
+                  <div>
+                    <label
+                      htmlFor="mobile-business-switcher"
+                      className="block text-[11px] font-semibold text-[var(--text-muted)] mb-1"
+                    >
+                      {t('switchBusiness', lang)}
+                    </label>
+                    <select
+                      id="mobile-business-switcher"
+                      value={activeBusinessId || businesses[0]?.id || ''}
+                      onChange={(e) => {
+                        onSwitchBusiness(e.target.value);
+                        setMoreOpen(false);
+                      }}
+                      className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-semibold text-[var(--text-primary)]"
+                    >
+                      {businesses.map((biz) => (
+                        <option key={biz.id} value={biz.id}>
+                          {biz.businessName || (lang === 'bn' ? 'অসম্পূর্ণ ব্যবসা' : 'Unnamed Business')}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {onAddBusiness && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onAddBusiness();
+                    }}
+                    className="w-full min-h-[44px] px-3 rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--accent-ink)] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>{t('addBusiness', lang)}</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5 mb-4">
               {navItems

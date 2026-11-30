@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, KeyRound, Languages, Mail, ShieldCheck } from 'lucide-react';
-import type { Language, LedgerData, UserAccount } from '../types/ledger';
+import type { BusinessWorkspaceSummary, Language, LedgerData, UserAccount } from '../types/ledger';
 import { safeFetchJson } from '../utils/api';
 import {
   localDemoAuth,
@@ -13,7 +13,13 @@ import {
 interface Props {
   lang: Language;
   onToggleLang: () => void;
-  onAuthenticated: (payload: { token: string; user: UserAccount; ledger: LedgerData }) => void;
+  onAuthenticated: (payload: {
+    token: string;
+    user: UserAccount;
+    ledger: LedgerData;
+    activeBusinessId?: string;
+    businesses?: BusinessWorkspaceSummary[];
+  }) => void;
 }
 
 type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
@@ -22,6 +28,8 @@ interface AuthApiPayload {
   token: string;
   user: UserAccount;
   ledger: LedgerData;
+  activeBusinessId?: string;
+  businesses?: BusinessWorkspaceSummary[];
 }
 
 interface ForgotApiPayload {

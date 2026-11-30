@@ -6,6 +6,7 @@ import type {
   ExpenseRecord,
   Language,
   LedgerData,
+  ModuleId,
   OpeningBalanceEntry,
   PaymentAllocation,
   SettlementRecord,
@@ -28,6 +29,7 @@ interface Props {
   monthSnapshot: MonthSnapshot;
   selectedMonth: string;
   lang: Language;
+  onNavigate: (mod: ModuleId) => void;
   onSaveOpeningBalances: (opening: OpeningBalanceEntry) => void;
   onAddAdjustment: (adj: BalanceAdjustment) => void;
   onDeleteAdjustment: (id: string) => void;
@@ -45,6 +47,7 @@ export const CashBalanceView: React.FC<Props> = ({
   monthSnapshot,
   selectedMonth,
   lang,
+  onNavigate,
   onSaveOpeningBalances,
   onAddAdjustment,
   onDeleteAdjustment,
@@ -253,13 +256,34 @@ export const CashBalanceView: React.FC<Props> = ({
     onSaveExpenseCategories(ledger.profile.expenseCategories.filter((c) => c.id !== id));
   };
 
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   const renderAccountBreakdownRow = (
     label: string,
     balances: MonthSnapshot['openingBalances'],
-    toneClass = 'text-[var(--text-primary)]'
+    toneClass = 'text-[var(--text-primary)]',
+    onClick?: () => void
   ) => (
-    <tr className="border-b border-[var(--border-hairline)]">
-      <td className="py-2.5 px-4 font-medium text-[var(--text-primary)]">{label}</td>
+    <tr className="border-b border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)]/40 transition-colors">
+      <td className="py-2.5 px-4 font-medium text-[var(--text-primary)]">
+        {onClick ? (
+          <button
+            type="button"
+            onClick={onClick}
+            className="text-left font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer inline-flex items-center gap-1"
+          >
+            <span>{label}</span>
+            <span className="text-[11px] opacity-70">→</span>
+          </button>
+        ) : (
+          label
+        )}
+      </td>
       {accountOptions.map((acc) => (
         <td key={acc.id} className={`py-2.5 px-4 text-right font-mono-num ${toneClass}`}>
           {formatBDT(getAccountBalance(balances, acc.id), lang)}
@@ -285,18 +309,16 @@ export const CashBalanceView: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {isFirstMonth && (
-            <button
-              type="button"
-              onClick={() => {
-                setOpenDraft(ledger.openingBalances);
-                setEditingOpening(true);
-              }}
-              className="min-h-[42px] px-3.5 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer"
-            >
-              {lang === 'bn' ? 'প্রারম্ভিক ব্যালেন্স সেট করুন' : 'Edit Opening Balances'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setOpenDraft(ledger.openingBalances);
+              setEditingOpening(true);
+            }}
+            className="min-h-[42px] px-3.5 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer"
+          >
+            {lang === 'bn' ? 'প্রারম্ভিক ব্যালেন্স সম্পাদনা' : 'Edit Opening Balances'}
+          </button>
           <button
             type="button"
             onClick={() => setShowAdjModal(true)}
@@ -310,10 +332,13 @@ export const CashBalanceView: React.FC<Props> = ({
 
       {/* Account Movement Ledger Table (A, B, C, D, E, F) */}
       <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[var(--border-hairline)]">
+        <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
             {lang === 'bn' ? 'অ্যাকাউন্ট ভিত্তিক নগদ প্রবাহ সারসংক্ষেপ' : 'Cash, Bank & MFS Summary'}
           </h3>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            {lang === 'bn' ? 'সংশ্লিষ্ট হিসাব দেখতে যেকোনো সারিতে ক্লিক করুন' : 'Click any row label to open or edit its ledger'}
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs sm:text-sm">
@@ -329,14 +354,57 @@ export const CashBalanceView: React.FC<Props> = ({
               </tr>
             </thead>
             <tbody>
-              {renderAccountBreakdownRow(t('openingBalances', lang), monthSnapshot.openingBalances)}
-              {renderAccountBreakdownRow(t('salesReceipts', lang), monthSnapshot.salesReceiptsByAccount, 'text-emerald-700')}
-              {renderAccountBreakdownRow(t('receiveLaterCollections', lang), monthSnapshot.arCollectionsByAccount, 'text-emerald-700')}
-              {renderAccountBreakdownRow(t('purchasePayments', lang), monthSnapshot.purchasePaymentsByAccount, 'text-amber-700')}
-              {renderAccountBreakdownRow(t('payLaterSettlements', lang), monthSnapshot.apPaymentsByAccount, 'text-amber-700')}
-              {renderAccountBreakdownRow(t('monthlyFixedCosts', lang), monthSnapshot.expensePaymentsByAccount, 'text-amber-700')}
-              {renderAccountBreakdownRow(t('transfers', lang), monthSnapshot.transfersNetByAccount)}
-              {renderAccountBreakdownRow(t('balanceAdjustments', lang), monthSnapshot.adjustmentsByAccount)}
+              {renderAccountBreakdownRow(
+                t('openingBalances', lang),
+                monthSnapshot.openingBalances,
+                'text-[var(--text-primary)]',
+                () => {
+                  setOpenDraft(ledger.openingBalances);
+                  setEditingOpening(true);
+                }
+              )}
+              {renderAccountBreakdownRow(
+                t('salesReceipts', lang),
+                monthSnapshot.salesReceiptsByAccount,
+                'text-emerald-700',
+                () => onNavigate('sales')
+              )}
+              {renderAccountBreakdownRow(
+                t('receiveLaterCollections', lang),
+                monthSnapshot.arCollectionsByAccount,
+                'text-emerald-700',
+                () => onNavigate('receivables')
+              )}
+              {renderAccountBreakdownRow(
+                t('purchasePayments', lang),
+                monthSnapshot.purchasePaymentsByAccount,
+                'text-amber-700',
+                () => onNavigate('purchases')
+              )}
+              {renderAccountBreakdownRow(
+                t('payLaterSettlements', lang),
+                monthSnapshot.apPaymentsByAccount,
+                'text-amber-700',
+                () => onNavigate('payables')
+              )}
+              {renderAccountBreakdownRow(
+                t('monthlyFixedCosts', lang),
+                monthSnapshot.expensePaymentsByAccount,
+                'text-amber-700',
+                () => scrollToSection('monthly-expenses-section')
+              )}
+              {renderAccountBreakdownRow(
+                t('transfers', lang),
+                monthSnapshot.transfersNetByAccount,
+                'text-[var(--text-primary)]',
+                () => scrollToSection('account-transfers-section')
+              )}
+              {renderAccountBreakdownRow(
+                t('balanceAdjustments', lang),
+                monthSnapshot.adjustmentsByAccount,
+                'text-[var(--text-primary)]',
+                () => scrollToSection('balance-adjustments-section')
+              )}
               <tr className="bg-[var(--accent-soft)]/50 font-bold">
                 <td className="py-3 px-4 text-[var(--text-primary)]">{t('closingBalances', lang)}</td>
                 {accountOptions.map((acc) => (
@@ -397,14 +465,15 @@ export const CashBalanceView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* D. Monthly Fixed Costs / Operating Expenses */}
+      {/* D. Monthly Fixed Costs / Operating Expenses (Warm Amber Palette) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <form
+          id="monthly-expenses-section"
           onSubmit={handleExpenseSubmit}
-          className="xl:col-span-6 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4"
+          className="xl:col-span-6 rounded-2xl border border-amber-300/80 bg-[var(--bg-surface)] overflow-hidden space-y-0"
         >
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-base font-bold text-[var(--text-primary)]">
+          <div className="px-5 py-3.5 bg-amber-50/80 border-b border-amber-200/80 flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-amber-950">
               {editingExpId
                 ? lang === 'bn' ? 'ব্যয় সম্পাদনা' : 'Edit Operating Expense'
                 : lang === 'bn' ? 'মাসিক স্থায়ী / পরিচালন ব্যয় যোগ করুন' : 'Record Monthly Fixed Cost / Expense'}
@@ -412,11 +481,12 @@ export const CashBalanceView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setShowCatModal(true)}
-              className="text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+              className="text-xs font-semibold text-amber-900 hover:underline cursor-pointer"
             >
               {lang === 'bn' ? 'খাত পরিচালনা' : 'Manage Categories'}
             </button>
           </div>
+          <div className="p-5 space-y-4">
 
           {recurringSuggestions.length > 0 && (
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-3 space-y-2">
@@ -533,6 +603,8 @@ export const CashBalanceView: React.FC<Props> = ({
             bankLabel={t('bankPaid', lang)}
             bkashLabel={t('bkashPaid', lang)}
             creditLabel={lang === 'bn' ? 'বকেয়া খরচ (Pay Later)' : 'Pay Later / Outstanding'}
+            allCreditLabel={t('allPayLater', lang)}
+            putBalanceCreditLabel={t('putBalancePayLater', lang)}
             paidVerb={lang === 'bn' ? 'প্রদান' : 'Paid'}
             lang={lang}
           />
@@ -548,7 +620,7 @@ export const CashBalanceView: React.FC<Props> = ({
           <div className="flex gap-2">
             <button
               type="submit"
-              className="min-h-[44px] px-5 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+              className="min-h-[44px] px-5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold cursor-pointer"
             >
               {editingExpId ? t('save', lang) : lang === 'bn' ? 'ব্যয় সংরক্ষণ করুন' : 'Save Expense'}
             </button>
@@ -565,18 +637,21 @@ export const CashBalanceView: React.FC<Props> = ({
               </button>
             )}
           </div>
+          </div>
         </form>
 
-        {/* E. Transfer Between Accounts + Expense List */}
+        {/* E. Transfer Between Accounts (Cool Sky/Indigo Palette) + Adjustments */}
         <div className="xl:col-span-6 space-y-6">
           <form
+            id="account-transfers-section"
             onSubmit={handleTransferSubmit}
-            className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4"
+            className="rounded-2xl border border-sky-300/80 bg-[var(--bg-surface)] overflow-hidden"
           >
-            <div className="flex items-center gap-2">
-              <ArrowRightLeft className="w-4 h-4 text-[var(--accent-ink)]" />
-              <h3 className="text-base font-bold text-[var(--text-primary)]">{t('transfers', lang)}</h3>
+            <div className="px-5 py-3.5 bg-sky-50/85 border-b border-sky-200/80 flex items-center gap-2">
+              <ArrowRightLeft className="w-4 h-4 text-sky-700" />
+              <h3 className="text-base font-bold text-sky-950">{t('transfers', lang)}</h3>
             </div>
+            <div className="p-5 space-y-4">
             {trError && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {trError}
@@ -644,13 +719,13 @@ export const CashBalanceView: React.FC<Props> = ({
             </div>
             <button
               type="submit"
-              className="min-h-[44px] px-5 rounded-lg border border-[var(--accent)] text-[var(--accent-ink)] bg-[var(--accent-soft)] text-sm font-semibold cursor-pointer"
+              className="min-h-[44px] px-5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold cursor-pointer"
             >
               {lang === 'bn' ? 'ট্রান্সফার সম্পন্ন করুন' : 'Record Transfer'}
             </button>
 
             {monthSnapshot.transfers.length > 0 && (
-              <div className="pt-3 border-t border-[var(--border-hairline)] space-y-1.5 text-xs">
+              <div className="pt-3 border-t border-sky-200/70 space-y-1.5 text-xs">
                 {monthSnapshot.transfers.map((tr) => (
                   <div key={tr.id} className="flex items-center justify-between gap-2 py-1">
                     <span>
@@ -672,10 +747,14 @@ export const CashBalanceView: React.FC<Props> = ({
                 ))}
               </div>
             )}
+            </div>
           </form>
 
           {/* Recorded Balance Adjustments list (deletable) */}
-          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <div
+            id="balance-adjustments-section"
+            className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3"
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Scale className="w-4 h-4 text-[var(--accent-ink)]" />
@@ -742,10 +821,10 @@ export const CashBalanceView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Recognized Expenses & Unpaid Expenses Breakdown */}
-      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
-        <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-bold text-[var(--text-primary)]">
+      {/* Recognized Expenses & Unpaid Expenses Breakdown (Warm Amber Palette) */}
+      <div className="rounded-2xl border border-amber-300/80 bg-[var(--bg-surface)] overflow-hidden">
+        <div className="px-5 py-4 bg-amber-50/75 border-b border-amber-200/80 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-bold text-amber-950">
             {lang === 'bn' ? 'মাসিক পরিচালন ব্যয় তালিকা' : 'Monthly Recognized Operating Expenses'}
           </h3>
           <span className="text-xs text-[var(--text-secondary)]">

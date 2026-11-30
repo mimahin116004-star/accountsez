@@ -1087,3 +1087,292 @@ export function validateSaleStock(
     currentAvgCost: st.avgCost,
   };
 }
+
+/**
+ * Proportionally distributes a combined multi-item invoice PaymentAllocation across line items
+ * while preserving exact row sums (each row's payments sum equals item.totalPrice) and exact grand total per channel.
+ */
+export function allocateInvoicePayments(
+  items: Array<{ totalPrice: number }>,
+  totalPayment: PaymentAllocation,
+  otherMfsIds: string[]
+): PaymentAllocation[] {
+  if (items.length === 0) return [];
+  if (items.length === 1) {
+    return [
+      {
+        cash: round2(totalPayment.cash || 0),
+        bank: round2(totalPayment.bank || 0),
+        bkash: round2(totalPayment.bkash || 0),
+        otherMfs: Object.fromEntries(otherMfsIds.map((id) => [id, round2(totalPayment.otherMfs?.[id] || 0)])),
+        credit: round2(totalPayment.credit || 0),
+      },
+    ];
+  }
+
+  const grandTotal = round2(items.reduce((s, it) => s + Math.max(0, it.totalPrice), 0));
+  const channels: Array<'cash' | 'bank' | 'bkash' | string> = [
+    'cash',
+    'bank',
+    'bkash',
+    ...otherMfsIds,
+  ];
+
+  const results: PaymentAllocation[] = items.map(() => ({
+    cash: 0,
+    bank: 0,
+    bkash: 0,
+    otherMfs: Object.fromEntries(otherMfsIds.map((id) => [id, 0])),
+    credit: 0,
+  }));
+
+  if (grandTotal <= 0) return results;
+
+  const getChannelVal = (p: PaymentAllocation, ch: string): number => {
+    if (ch === 'cash') return round2(p.cash || 0);
+    if (ch === 'bank') return round2(p.bank || 0);
+    if (ch === 'bkash') return round2(p.bkash || 0);
+    return round2(p.otherMfs?.[ch] || 0);
+  };
+
+  const setChannelVal = (p: PaymentAllocation, ch: string, val: number): void => {
+    if (ch === 'cash') p.cash = round2(val);
+    else if (ch === 'bank') p.bank = round2(val);
+    else if (ch === 'bkash') p.bkash = round2(val);
+    else p.otherMfs[ch] = round2(val);
+  };
+
+  // Allocate cash/bank/MFS proportionally across lines (clamping each row so non-credit <= row total)
+  for (let i = 0; i < items.length; i++) {
+    const rowTotal = round2(Math.max(0, items[i].totalPrice));
+    const isLast = i === items.length - 1;
+    let rowNonCreditUsed = 0;
+
+    for (const ch of channels) {
+      const targetChannelSum = getChannelVal(totalPayment, ch);
+      let alloc: number;
+      if (!isLast) {
+        alloc = round2((targetChannelSum * rowTotal) / grandTotal);
+      } else {
+        const allocatedSoFar = results
+          .slice(0, i)
+          .reduce((acc, r) => acc + getChannelVal(r, ch), 0);
+        alloc = round2(Math.max(0, targetChannelSum - allocatedSoFar));
+      }
+      // Keep non-credit inside rowTotal
+      const room = round2(Math.max(0, rowTotal - rowNonCreditUsed));
+      alloc = Math.min(alloc, room);
+      setChannelVal(results[i], ch, alloc);
+      rowNonCreditUsed = round2(rowNonCreditUsed + alloc);
+    }
+    results[i].credit = round2(Math.max(0, rowTotal - rowNonCreditUsed));
+  }
+
+  // Reconcile any rounding drift on non-credit channels against credit across earlier rows if needed
+  for (const ch of channels) {
+    const targetSum = getChannelVal(totalPayment, ch);
+    let actualSum = round2(results.reduce((acc, r) => acc + getChannelVal(r, ch), 0));
+    let delta = round2(targetSum - actualSum);
+    if (Math.abs(delta) > 0.005) {
+      for (let i = items.length - 1; i >= 0 && Math.abs(delta) > 0.005; i--) {
+        const rowTotal = round2(Math.max(0, items[i].totalPrice));
+        const currVal = getChannelVal(results[i], ch);
+        if (delta > 0) {
+          const canAdd = Math.min(delta, results[i].credit);
+          if (canAdd > 0) {
+            setChannelVal(results[i], ch, round2(currVal + canAdd));
+            results[i].credit = round2(results[i].credit - canAdd);
+            delta = round2(delta - canAdd);
+          }
+        } else {
+          const canSub = Math.min(Math.abs(delta), currVal);
+          if (canSub > 0 && results[i].credit + canSub <= rowTotal + 0.01) {
+            setChannelVal(results[i], ch, round2(currVal - canSub));
+            results[i].credit = round2(results[i].credit + canSub);
+            delta = round2(delta + canSub);
+          }
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+export interface PartyTransactionRecord {
+  id: string;
+  date: string;
+  kind: 'purchase' | 'sale' | 'payable' | 'receivable';
+  productName: string;
+  quantity?: number;
+  unit?: string;
+  totalAmount: number;
+  settledAmount: number;
+  outstandingAmount: number;
+  dueDate?: string;
+  status?: string;
+}
+
+export interface PartyProfileSummary {
+  name: string;
+  role: 'customer' | 'supplier';
+  entityName?: string;
+  phone?: string;
+  totalSales: number;
+  totalPurchases: number;
+  outstandingPayable: number;
+  outstandingReceivable: number;
+  records: PartyTransactionRecord[];
+}
+
+export function buildPartyProfileSummary(
+  ledger: LedgerData,
+  ledgerState: ComputedLedgerState,
+  role: 'customer' | 'supplier',
+  partyName: string
+): PartyProfileSummary {
+  const targetNorm = partyName.trim().toLowerCase();
+  const productMap = new Map(ledger.products.map((p) => [p.id, p]));
+  const mfsIds = ledger.profile.mfsAccounts
+    .filter((m) => m.enabled && m.id !== 'bkash')
+    .map((m) => m.id);
+
+  // Pull saved metadata first, then enrich with latest transaction metadata
+  const savedList = role === 'supplier' ? ledger.savedSuppliers || [] : ledger.savedCustomers || [];
+  const savedMatch = savedList.find((p) => p.name.trim().toLowerCase() === targetNorm);
+
+  let latestEntity = savedMatch?.entityName;
+  let latestPhone = savedMatch?.phone;
+  let latestDate = '';
+  let displayName = savedMatch?.name || partyName.trim();
+
+  const records: PartyTransactionRecord[] = [];
+  let totalSales = 0;
+  let totalPurchases = 0;
+
+  const purchases = ledger.purchases
+    .filter((p) => p.supplierName.trim().toLowerCase() === targetNorm)
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  for (const p of purchases) {
+    if (p.date >= latestDate) {
+      if (p.supplierEntity) latestEntity = p.supplierEntity;
+      if (p.phone) latestPhone = p.phone;
+      latestDate = p.date;
+      displayName = p.supplierName;
+    }
+    totalPurchases = round2(totalPurchases + p.totalPrice);
+    const prod = productMap.get(p.productId);
+    const paidNow = sumPaymentCashMethods(p.payments, mfsIds);
+    const settledLater = ledger.settlements
+      .filter((st) => st.kind === 'ap' && st.referenceId === p.id)
+      .reduce((acc, st) => acc + st.amount, 0);
+    const paidTotal = round2(paidNow + settledLater);
+    const outstanding = round2(Math.max(0, p.totalPrice - paidTotal));
+    records.push({
+      id: `pur-${p.id}`,
+      date: p.date,
+      kind: 'purchase',
+      productName: prod?.name || 'Item',
+      quantity: p.quantity,
+      unit: prod?.unit,
+      totalAmount: p.totalPrice,
+      settledAmount: paidTotal,
+      outstandingAmount: outstanding,
+      dueDate: p.expectedPaymentDate,
+    });
+  }
+
+  const sales = ledger.sales
+    .filter((s) => s.customerName.trim().toLowerCase() === targetNorm)
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  for (const s of sales) {
+    if (s.date >= latestDate) {
+      if (s.customerEntity) latestEntity = s.customerEntity;
+      if (s.phone) latestPhone = s.phone;
+      latestDate = s.date;
+      displayName = s.customerName;
+    }
+    totalSales = round2(totalSales + s.totalPrice);
+    const prod = productMap.get(s.productId);
+    const recNow = sumPaymentCashMethods(s.payments, mfsIds);
+    const settledLater = ledger.settlements
+      .filter((st) => st.kind === 'ar' && st.referenceId === s.id)
+      .reduce((acc, st) => acc + st.amount, 0);
+    const recTotal = round2(recNow + settledLater);
+    const outstanding = round2(Math.max(0, s.totalPrice - recTotal));
+    records.push({
+      id: `sal-${s.id}`,
+      date: s.date,
+      kind: 'sale',
+      productName: prod?.name || 'Item',
+      quantity: s.quantity,
+      unit: prod?.unit,
+      totalAmount: s.totalPrice,
+      settledAmount: recTotal,
+      outstandingAmount: outstanding,
+      dueDate: s.expectedCollectionDate,
+    });
+  }
+
+  let outstandingPayable = 0;
+  for (const ap of ledgerState.payables) {
+    if (ap.supplierName.trim().toLowerCase() === targetNorm) {
+      outstandingPayable = round2(outstandingPayable + ap.outstandingAmount);
+      records.push({
+        id: `ap-${ap.purchaseId}`,
+        date: ap.date,
+        kind: 'payable',
+        productName: ap.productName,
+        totalAmount: ap.totalPurchaseAmount,
+        settledAmount: ap.amountAlreadyPaid,
+        outstandingAmount: ap.outstandingAmount,
+        dueDate: ap.expectedPaymentDate,
+        status: ap.status,
+      });
+    }
+  }
+
+  let outstandingReceivable = 0;
+  for (const ar of ledgerState.receivables) {
+    if (ar.customerName.trim().toLowerCase() === targetNorm) {
+      outstandingReceivable = round2(outstandingReceivable + ar.outstandingAmount);
+      records.push({
+        id: `ar-${ar.saleId}`,
+        date: ar.date,
+        kind: 'receivable',
+        productName: ar.productName,
+        totalAmount: ar.totalSalesAmount,
+        settledAmount: ar.amountAlreadyReceived,
+        outstandingAmount: ar.outstandingAmount,
+        dueDate: ar.expectedCollectionDate,
+        status: ar.status,
+      });
+    }
+  }
+
+  // Also check other role's saved directory as fallback if entity/phone still empty
+  if (!latestEntity || !latestPhone) {
+    const otherSaved = (role === 'supplier' ? ledger.savedCustomers : ledger.savedSuppliers) || [];
+    const alt = otherSaved.find((p) => p.name.trim().toLowerCase() === targetNorm);
+    if (alt) {
+      if (!latestEntity && alt.entityName) latestEntity = alt.entityName;
+      if (!latestPhone && alt.phone) latestPhone = alt.phone;
+    }
+  }
+
+  records.sort((a, b) => b.date.localeCompare(a.date));
+
+  return {
+    name: displayName,
+    role,
+    entityName: latestEntity,
+    phone: latestPhone,
+    totalSales,
+    totalPurchases,
+    outstandingPayable,
+    outstandingReceivable,
+    records,
+  };
+}

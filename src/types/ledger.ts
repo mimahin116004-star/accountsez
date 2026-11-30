@@ -57,8 +57,18 @@ export interface OpeningInventoryItem {
   date: string;
 }
 
+export interface SavedParty {
+  id: string;
+  role: 'customer' | 'supplier';
+  name: string;
+  entityName?: string;
+  phone?: string;
+  updatedAt: string;
+}
+
 export interface SaleTransaction {
   id: string;
+  invoiceGroupId?: string;
   customerName: string;
   customerEntity?: string;
   phone?: string;
@@ -76,6 +86,7 @@ export interface SaleTransaction {
 
 export interface PurchaseTransaction {
   id: string;
+  invoiceGroupId?: string;
   supplierName: string;
   supplierEntity?: string;
   phone?: string;
@@ -182,8 +193,18 @@ export interface LedgerData {
   transfers: TransferRecord[];
   balanceAdjustments: BalanceAdjustment[];
   dailyTargetAdjustments: DailyTargetManualAdjustment[];
+  savedCustomers?: SavedParty[];
+  savedSuppliers?: SavedParty[];
   auditLog: AuditLogEntry[];
   lastModifiedAt: string;
+}
+
+export interface BusinessWorkspaceSummary {
+  id: string;
+  businessName: string;
+  theme: ThemeId;
+  language: Language;
+  setupCompleted: boolean;
 }
 
 export interface UserAccount {

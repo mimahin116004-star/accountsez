@@ -1,26 +1,45 @@
-import React, { useState } from 'react';
-import { AlertTriangle, Clock, Phone, X } from 'lucide-react';
-import type { Language, MfsAccount, SettlementRecord } from '../types/ledger';
-import type { PayableRecord, ReceivableRecord } from '../utils/accounting';
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, Clock, Edit2, Phone, X } from 'lucide-react';
+import type { Language, LedgerData, MfsAccount, SettlementRecord } from '../types/ledger';
+import {
+  ComputedLedgerState,
+  PayableRecord,
+  ReceivableRecord,
+  round2,
+} from '../utils/accounting';
 import { getDhakaToday } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { PartyProfileModal } from './PartyProfileModal';
+
+export interface CreditRecordPatch {
+  dueDate?: string;
+  totalAmount: number;
+  creditAmount: number;
+  note?: string;
+}
 
 interface Props {
   mode: 'ap' | 'ar';
+  ledger: LedgerData;
+  ledgerState: ComputedLedgerState;
   payables: PayableRecord[];
   receivables: ReceivableRecord[];
   mfsAccounts: MfsAccount[];
   lang: Language;
   onAddSettlement: (settlement: SettlementRecord) => void;
+  onUpdateRecord: (recordId: string, patch: CreditRecordPatch) => void;
 }
 
 export const PayablesReceivablesView: React.FC<Props> = ({
   mode,
+  ledger,
+  ledgerState,
   payables,
   receivables,
   mfsAccounts,
   lang,
   onAddSettlement,
+  onUpdateRecord,
 }) => {
   const isAP = mode === 'ap';
   const [filter, setFilter] = useState<'all' | 'open' | 'due3' | 'overdue' | 'settled'>('all');
@@ -29,6 +48,17 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const [payAccount, setPayAccount] = useState('cash');
   const [payDate, setPayDate] = useState(getDhakaToday());
   const [payNote, setPayNote] = useState('');
+
+  // Edit modal state (for due date extension / bill or credit readjustment)
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [editDueDate, setEditDueDate] = useState('');
+  const [editTotalAmount, setEditTotalAmount] = useState('');
+  const [editCreditAmount, setEditCreditAmount] = useState('');
+  const [editNote, setEditNote] = useState('');
+  const [editError, setEditError] = useState('');
+
+  // Clickable party profile state
+  const [profilePartyName, setProfilePartyName] = useState<string | null>(null);
 
   const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
   const accountOptions = [
@@ -42,38 +72,50 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   ];
 
   const rows = isAP
-    ? payables.map((p) => ({
-        id: p.purchaseId,
-        partyName: p.supplierName,
-        entityName: p.supplierEntity,
-        phone: p.phone,
-        date: p.date,
-        productName: p.productName,
-        totalAmount: p.totalPurchaseAmount,
-        settledSoFar: p.amountAlreadyPaid,
-        outstanding: p.outstandingAmount,
-        dueDate: p.expectedPaymentDate,
-        status: p.status,
-        isDueIn3Days: p.isDueIn3Days,
-        isOverdue: p.isOverdue,
-        settlements: p.settlements,
-      }))
-    : receivables.map((r) => ({
-        id: r.saleId,
-        partyName: r.customerName,
-        entityName: r.customerEntity,
-        phone: r.phone,
-        date: r.date,
-        productName: r.productName,
-        totalAmount: r.totalSalesAmount,
-        settledSoFar: r.amountAlreadyReceived,
-        outstanding: r.outstandingAmount,
-        dueDate: r.expectedCollectionDate,
-        status: r.status,
-        isDueIn3Days: r.isDueIn3Days,
-        isOverdue: r.isOverdue,
-        settlements: r.settlements,
-      }));
+    ? payables.map((p) => {
+        const src = ledger.purchases.find((x) => x.id === p.purchaseId);
+        return {
+          id: p.purchaseId,
+          partyName: p.supplierName,
+          entityName: p.supplierEntity,
+          phone: p.phone,
+          date: p.date,
+          productName: p.productName,
+          totalAmount: p.totalPurchaseAmount,
+          creditInitial: p.creditInitial,
+          settledLater: round2(p.settlements.reduce((a, st) => a + st.amount, 0)),
+          settledSoFar: p.amountAlreadyPaid,
+          outstanding: p.outstandingAmount,
+          dueDate: p.expectedPaymentDate,
+          note: src?.note || '',
+          status: p.status,
+          isDueIn3Days: p.isDueIn3Days,
+          isOverdue: p.isOverdue,
+          settlements: p.settlements,
+        };
+      })
+    : receivables.map((r) => {
+        const src = ledger.sales.find((x) => x.id === r.saleId);
+        return {
+          id: r.saleId,
+          partyName: r.customerName,
+          entityName: r.customerEntity,
+          phone: r.phone,
+          date: r.date,
+          productName: r.productName,
+          totalAmount: r.totalSalesAmount,
+          creditInitial: r.creditInitial,
+          settledLater: round2(r.settlements.reduce((a, st) => a + st.amount, 0)),
+          settledSoFar: r.amountAlreadyReceived,
+          outstanding: r.outstandingAmount,
+          dueDate: r.expectedCollectionDate,
+          note: src?.note || '',
+          status: r.status,
+          isDueIn3Days: r.isDueIn3Days,
+          isOverdue: r.isOverdue,
+          settlements: r.settlements,
+        };
+      });
 
   const filteredRows = rows.filter((r) => {
     if (filter === 'open') return r.outstanding > 0.005;
@@ -83,9 +125,69 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     return true;
   });
 
+  const tableTotals = useMemo(
+    () =>
+      filteredRows.reduce(
+        (acc, r) => ({
+          totalAmount: round2(acc.totalAmount + r.totalAmount),
+          settled: round2(acc.settled + r.settledSoFar),
+          outstanding: round2(acc.outstanding + r.outstanding),
+        }),
+        { totalAmount: 0, settled: 0, outstanding: 0 }
+      ),
+    [filteredRows]
+  );
+
   const due3Rows = rows.filter((r) => r.isDueIn3Days);
   const overdueRows = rows.filter((r) => r.isOverdue);
   const activeRecord = rows.find((r) => r.id === selectedId) || null;
+  const editingRecord = rows.find((r) => r.id === editingRowId) || null;
+
+  const openEditModal = (r: (typeof rows)[number]) => {
+    setEditingRowId(r.id);
+    setEditDueDate(r.dueDate || '');
+    setEditTotalAmount(String(r.totalAmount));
+    setEditCreditAmount(String(r.creditInitial));
+    setEditNote(r.note || '');
+    setEditError('');
+  };
+
+  const handleEditSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingRecord) return;
+    setEditError('');
+    const newTotal = round2(Number(editTotalAmount) || 0);
+    const newCredit = round2(Number(editCreditAmount) || 0);
+
+    if (newTotal <= 0) {
+      setEditError(lang === 'bn' ? 'মোট পরিমাণ ০-এর বেশি হতে হবে।' : 'Total amount must be greater than zero.');
+      return;
+    }
+    if (newCredit < 0 || newCredit > newTotal + 0.01) {
+      setEditError(
+        lang === 'bn'
+          ? 'বকেয়া পরিমাণ ০ থেকে মোট বিলের মধ্যে হতে হবে।'
+          : 'Credit amount must be between 0 and Total Amount.'
+      );
+      return;
+    }
+    if (newCredit < editingRecord.settledLater - 0.01) {
+      setEditError(
+        lang === 'bn'
+          ? `বকেয়া পরিমাণ ইতিমধ্যে পরিশোধিত (${formatBDT(editingRecord.settledLater, lang)})-এর কম হতে পারবে না।`
+          : `Credit amount cannot be less than already-settled payments (${formatBDT(editingRecord.settledLater, lang)}).`
+      );
+      return;
+    }
+
+    onUpdateRecord(editingRecord.id, {
+      dueDate: editDueDate || undefined,
+      totalAmount: newTotal,
+      creditAmount: Math.min(newCredit, newTotal),
+      note: editNote.trim() || undefined,
+    });
+    setEditingRowId(null);
+  };
 
   const handleSettlementSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -118,10 +220,10 @@ export const PayablesReceivablesView: React.FC<Props> = ({
           {isAP
             ? lang === 'bn'
               ? 'ক্রয় এন্ট্রির বাকি অংশ থেকে স্বয়ংক্রিয়ভাবে তৈরি দেনার হিসাব'
-              : 'Automatically tracked from unpaid Purchase Entries'
+              : 'Automatically tracked from unpaid Purchase Entries · Click any supplier name for full profile'
             : lang === 'bn'
             ? 'বিক্রয় এন্ট্রির বাকি অংশ থেকে স্বয়ংক্রিয়ভাবে তৈরি পাওনার হিসাব'
-            : 'Automatically tracked from unpaid Sales Entries'}
+            : 'Automatically tracked from unpaid Sales Entries · Click any customer name for full profile'}
         </p>
       </div>
 
@@ -237,7 +339,13 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 {filteredRows.map((r) => (
                   <tr key={r.id} className="hover:bg-[var(--bg-subtle)]/40">
                     <td className="py-2.5 px-4">
-                      <div className="font-semibold text-[var(--text-primary)]">{r.partyName}</div>
+                      <button
+                        type="button"
+                        onClick={() => setProfilePartyName(r.partyName)}
+                        className="text-left font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+                      >
+                        {r.partyName}
+                      </button>
                       {r.entityName && <div className="text-xs text-[var(--text-muted)]">{r.entityName}</div>}
                       <div className="text-[11px] text-[var(--text-muted)]">{r.productName}</div>
                     </td>
@@ -277,26 +385,185 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                       </span>
                     </td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedId(r.id);
-                          setPayAmount(r.outstanding > 0 ? String(r.outstanding) : '');
-                        }}
-                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
-                      >
-                        {r.outstanding > 0
-                          ? isAP ? t('makePayment', lang) : t('collectPayment', lang)
-                          : lang === 'bn' ? 'ইতিহাস' : 'History'}
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(r)}
+                          aria-label={`Edit ${r.partyName} due date and amount`}
+                          className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--accent-ink)] hover:bg-[var(--bg-subtle)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                          <span>{t('edit', lang)}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedId(r.id);
+                            setPayAmount(r.outstanding > 0 ? String(r.outstanding) : '');
+                          }}
+                          className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {r.outstanding > 0
+                            ? isAP ? t('makePayment', lang) : t('collectPayment', lang)
+                            : lang === 'bn' ? 'ইতিহাস' : 'History'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
+              <tfoot>
+                <tr className="bg-[var(--accent-soft)]/50 border-t-2 border-[var(--border-hairline)] font-bold text-[var(--text-primary)]">
+                  <td colSpan={3} className="py-3 px-4">
+                    {t('totalRow', lang)} ({filteredRows.length})
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono-num">
+                    {formatBDT(tableTotals.totalAmount, lang)}
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono-num text-emerald-700">
+                    {formatBDT(tableTotals.settled, lang)}
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono-num text-amber-700">
+                    {formatBDT(tableTotals.outstanding, lang)}
+                  </td>
+                  <td colSpan={3} className="py-3 px-4" />
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}
       </div>
+
+      {/* Edit Due Date & Amount Modal */}
+      {editingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-[var(--text-primary)]">
+                {isAP
+                  ? lang === 'bn' ? 'দেনা সমন্বয় ও তারিখ পরিবর্তন' : 'Edit Payable Terms'
+                  : lang === 'bn' ? 'পাওনা সমন্বয় ও তারিখ পরিবর্তন' : 'Edit Receivable Terms'}{' '}
+                · {editingRecord.partyName}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingRowId(null)}
+                aria-label="Close edit dialog"
+                className="p-1 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {editError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {editError}
+              </div>
+            )}
+
+            <form onSubmit={handleEditSubmit} className="space-y-3">
+              <div>
+                <label htmlFor="edit-ap-due" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {lang === 'bn' ? 'নির্ধারিত তারিখ (মেয়াদ বাড়ান বা পরিবর্তন করুন)' : 'Due Date (Extend or adjust)'}
+                </label>
+                <input
+                  id="edit-ap-due"
+                  type="date"
+                  value={editDueDate}
+                  onChange={(e) => setEditDueDate(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-ap-total" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {lang === 'bn' ? 'মোট বিল পরিমাণ *' : 'Total Bill Amount *'}
+                </label>
+                <input
+                  id="edit-ap-total"
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  required
+                  value={editTotalAmount}
+                  onChange={(e) => {
+                    const nextTot = Number(e.target.value) || 0;
+                    const delta = round2(nextTot - (Number(editTotalAmount) || 0));
+                    setEditTotalAmount(e.target.value);
+                    setEditCreditAmount((prev) =>
+                      String(Math.max(editingRecord.settledLater, round2((Number(prev) || 0) + delta)))
+                    );
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-ap-credit" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {isAP
+                    ? lang === 'bn' ? 'দেনা / বাকি পরিমাণ *' : 'Payable (Credit) Amount *'
+                    : lang === 'bn' ? 'পাওনা / বাকি পরিমাণ *' : 'Receivable (Credit) Amount *'}
+                </label>
+                <input
+                  id="edit-ap-credit"
+                  type="number"
+                  min={editingRecord.settledLater}
+                  step="any"
+                  required
+                  value={editCreditAmount}
+                  onChange={(e) => setEditCreditAmount(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                />
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  {lang === 'bn' ? 'পরবর্তী বকেয়া থাকবে' : 'Resulting Outstanding'}:{' '}
+                  <strong className="font-mono-num text-[var(--text-primary)]">
+                    {formatBDT(
+                      Math.max(0, round2((Number(editCreditAmount) || 0) - editingRecord.settledLater)),
+                      lang
+                    )}
+                  </strong>
+                  {editingRecord.settledLater > 0 && (
+                    <span>
+                      {' '}
+                      ({lang === 'bn' ? 'ইতিমধ্যে পরিশোধিত' : 'Settled later'}:{' '}
+                      {formatBDT(editingRecord.settledLater, lang)})
+                    </span>
+                  )}
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="edit-ap-note" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {lang === 'bn' ? 'নোট (ঐচ্ছিক)' : 'Note (optional)'}
+                </label>
+                <input
+                  id="edit-ap-note"
+                  type="text"
+                  value={editNote}
+                  onChange={(e) => setEditNote(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingRowId(null)}
+                  className="min-h-[42px] px-4 rounded-lg border border-[var(--border-hairline)] text-sm font-medium cursor-pointer"
+                >
+                  {t('cancel', lang)}
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[42px] px-5 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                >
+                  {t('save', lang)}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Payment / Collection Modal */}
       {activeRecord && (
@@ -306,7 +573,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
               <h3 className="text-base font-bold">
                 {isAP ? t('makePayment', lang) : t('collectPayment', lang)} · {activeRecord.partyName}
               </h3>
-              <button type="button" onClick={() => setSelectedId(null)} aria-label="Close" className="p-1">
+              <button type="button" onClick={() => setSelectedId(null)} aria-label="Close" className="p-1 cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -398,6 +665,17 @@ export const PayablesReceivablesView: React.FC<Props> = ({
             )}
           </div>
         </div>
+      )}
+
+      {profilePartyName && (
+        <PartyProfileModal
+          ledger={ledger}
+          ledgerState={ledgerState}
+          role={isAP ? 'supplier' : 'customer'}
+          partyName={profilePartyName}
+          lang={lang}
+          onClose={() => setProfilePartyName(null)}
+        />
       )}
     </div>
   );

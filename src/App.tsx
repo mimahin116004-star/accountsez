@@ -6,7 +6,7 @@ import { CashBalanceView } from './components/CashBalanceView';
 import { DailyTargetView } from './components/DailyTargetView';
 import { DashboardView } from './components/DashboardView';
 import { InventoryView } from './components/InventoryView';
-import { PayablesReceivablesView } from './components/PayablesReceivablesView';
+import { CreditRecordPatch, PayablesReceivablesView } from './components/PayablesReceivablesView';
 import { PurchasesView } from './components/PurchasesView';
 import { ReportsView } from './components/ReportsView';
 import { SalesView } from './components/SalesView';
@@ -15,6 +15,7 @@ import { useOnlineStatus } from './hooks/usePWAInstall';
 import type {
   BalanceAdjustment,
   BusinessProfile,
+  BusinessWorkspaceSummary,
   ExpenseCategory,
   ExpenseRecord,
   Language,
@@ -22,23 +23,125 @@ import type {
   ModuleId,
   OpeningBalanceEntry,
   OpeningInventoryItem,
+  PaymentAllocation,
   Product,
   PurchaseTransaction,
   SaleTransaction,
+  SavedParty,
   SettlementRecord,
   ThemeId,
   TransferRecord,
   UserAccount,
 } from './types/ledger';
-import { recomputeLedgerState } from './utils/accounting';
+import { recomputeLedgerState, round2, sumPaymentCashMethods } from './utils/accounting';
 import { safeFetchJson } from './utils/api';
 import { getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
+import { DEFAULT_MFS_ACCOUNTS } from './utils/demoSeed';
 import {
   LOCAL_OFFLINE_TOKEN,
+  localCreateBusiness,
   localDemoAuth,
   localSaveUserLedger,
+  localSwitchBusiness,
 } from './utils/localAuthFallback';
 import { clearOfflineEnvelope, loadOfflineEnvelope, saveOfflineEnvelope } from './utils/offlineDb';
+
+function buildBusinessSummary(id: string, l: LedgerData): BusinessWorkspaceSummary {
+  return {
+    id,
+    businessName: l.profile.businessName || '',
+    theme: l.profile.theme || 'emerald',
+    language: l.profile.language || 'en',
+    setupCompleted: !!l.profile.setupCompleted,
+  };
+}
+
+function upsertBusinessSummaryList(
+  existing: BusinessWorkspaceSummary[],
+  id: string,
+  l: LedgerData
+): BusinessWorkspaceSummary[] {
+  const summary = buildBusinessSummary(id, l);
+  const idx = existing.findIndex((b) => b.id === id);
+  if (idx >= 0) {
+    return existing.map((b) => (b.id === id ? summary : b));
+  }
+  return [...existing, summary];
+}
+
+function upsertSavedParty(
+  existing: SavedParty[] | undefined,
+  role: 'customer' | 'supplier',
+  info: { name: string; entityName?: string; phone?: string }
+): SavedParty[] {
+  const list = [...(existing || [])];
+  const trimmedName = info.name.trim();
+  if (!trimmedName) return list;
+  const norm = trimmedName.toLowerCase();
+  const nowIso = new Date().toISOString();
+  const idx = list.findIndex((p) => p.name.trim().toLowerCase() === norm);
+  const nextEntry: SavedParty = {
+    id: idx >= 0 ? list[idx].id : `${role === 'customer' ? 'cust' : 'sup'}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    role,
+    name: trimmedName,
+    entityName: info.entityName?.trim() || undefined,
+    phone: info.phone?.trim() || undefined,
+    updatedAt: nowIso,
+  };
+  if (idx >= 0) {
+    list[idx] = nextEntry;
+  } else {
+    list.push(nextEntry);
+  }
+  return list;
+}
+
+function readjustCreditPaymentAllocation(
+  prev: PaymentAllocation,
+  newTotalAmount: number,
+  newCreditAmount: number,
+  mfsIds: string[]
+): PaymentAllocation {
+  const newImmediatePaid = Math.max(0, round2(newTotalAmount - newCreditAmount));
+  const currentImmediatePaid = sumPaymentCashMethods(prev, mfsIds);
+  const delta = round2(newImmediatePaid - currentImmediatePaid);
+
+  const next: PaymentAllocation = {
+    cash: round2(prev.cash || 0),
+    bank: round2(prev.bank || 0),
+    bkash: round2(prev.bkash || 0),
+    otherMfs: { ...(prev.otherMfs || {}) },
+    credit: round2(newCreditAmount),
+  };
+
+  if (delta > 0.001) {
+    next.cash = round2(next.cash + delta);
+  } else if (delta < -0.001) {
+    let toDeduct = round2(-delta);
+    const takeFromCash = Math.min(next.cash, toDeduct);
+    next.cash = round2(next.cash - takeFromCash);
+    toDeduct = round2(toDeduct - takeFromCash);
+
+    if (toDeduct > 0.001) {
+      const takeFromBank = Math.min(next.bank, toDeduct);
+      next.bank = round2(next.bank - takeFromBank);
+      toDeduct = round2(toDeduct - takeFromBank);
+    }
+    if (toDeduct > 0.001) {
+      const takeFromBkash = Math.min(next.bkash, toDeduct);
+      next.bkash = round2(next.bkash - takeFromBkash);
+      toDeduct = round2(toDeduct - takeFromBkash);
+    }
+    for (const id of mfsIds) {
+      if (toDeduct <= 0.001) break;
+      const cur = round2(next.otherMfs[id] || 0);
+      const take = Math.min(cur, toDeduct);
+      next.otherMfs[id] = round2(cur - take);
+      toDeduct = round2(toDeduct - take);
+    }
+  }
+  return next;
+}
 
 export default function App() {
   const isOnline = useOnlineStatus();
@@ -47,6 +150,12 @@ export default function App() {
   const [user, setUser] = useState<UserAccount | null>(null);
   const [ledger, setLedger] = useState<LedgerData | null>(null);
   const [deletedIds, setDeletedIds] = useState<Record<string, string>>({});
+  const [activeBusinessId, setActiveBusinessId] = useState<string>('biz_default');
+  const [businesses, setBusinesses] = useState<BusinessWorkspaceSummary[]>([]);
+  const [ledgersByBusiness, setLedgersByBusiness] = useState<Record<string, LedgerData>>({});
+  const [deletedIdsByBusiness, setDeletedIdsByBusiness] = useState<Record<string, Record<string, string>>>({});
+  const [addingBusiness, setAddingBusiness] = useState(false);
+
   const [hasPendingSync, setHasPendingSync] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
 
@@ -78,14 +187,31 @@ export default function App() {
 
   // Sync function (idempotent merge on server, or local IndexedDB persistence in static/offline mode)
   const syncWithServer = useCallback(
-    async (targetLedger: LedgerData, targetDeleted: Record<string, string>, currentToken: string, activeUser: UserAccount) => {
+    async (
+      targetLedger: LedgerData,
+      targetDeleted: Record<string, string>,
+      currentToken: string,
+      activeUser: UserAccount,
+      targetBizId: string,
+      currentBusinesses: BusinessWorkspaceSummary[],
+      currentLedgersMap: Record<string, LedgerData>,
+      currentDeletedMap: Record<string, Record<string, string>>
+    ) => {
+      const nextLedgersMap = { ...currentLedgersMap, [targetBizId]: targetLedger };
+      const nextDeletedMap = { ...currentDeletedMap, [targetBizId]: targetDeleted };
+      const nextBusinesses = upsertBusinessSummaryList(currentBusinesses, targetBizId, targetLedger);
+
       if (currentToken === LOCAL_OFFLINE_TOKEN) {
         try {
-          await localSaveUserLedger(activeUser.id, targetLedger);
+          await localSaveUserLedger(activeUser.id, targetLedger, targetBizId);
           await saveOfflineEnvelope({
             user: activeUser,
             ledger: targetLedger,
             deletedIds: targetDeleted,
+            activeBusinessId: targetBizId,
+            businesses: nextBusinesses,
+            ledgersByBusiness: nextLedgersMap,
+            deletedIdsByBusiness: nextDeletedMap,
             hasPendingSync: false,
             lastSyncedAt: new Date().toISOString(),
           });
@@ -109,30 +235,50 @@ export default function App() {
           headers.Authorization = `Bearer ${currentToken}`;
         }
         const res = await safeFetchJson<{
+          activeBusinessId?: string;
+          businesses?: BusinessWorkspaceSummary[];
           ledger?: LedgerData;
           deletedIds?: Record<string, string>;
           syncedAt?: string;
         }>('/api/ledger/sync', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ ledger: targetLedger, deletedIds: targetDeleted }),
+          body: JSON.stringify({
+            businessId: targetBizId,
+            ledger: targetLedger,
+            deletedIds: targetDeleted,
+          }),
         });
         if (!res.ok || !res.data?.ledger) {
           if (res.apiUnavailable) {
-            await localSaveUserLedger(activeUser.id, targetLedger).catch(() => {});
+            await localSaveUserLedger(activeUser.id, targetLedger, targetBizId).catch(() => {});
           }
           setHasPendingSync(true);
           return;
         }
         const data = res.data;
         if (data.ledger) {
+          const resolvedBizId = data.activeBusinessId || targetBizId;
+          const resolvedDeleted = data.deletedIds || targetDeleted;
+          const resolvedBusinesses =
+            data.businesses || upsertBusinessSummaryList(nextBusinesses, resolvedBizId, data.ledger);
+          const mergedMap = { ...nextLedgersMap, [resolvedBizId]: data.ledger };
+          const mergedDelMap = { ...nextDeletedMap, [resolvedBizId]: resolvedDeleted };
+
           setLedger(data.ledger);
-          setDeletedIds(data.deletedIds || targetDeleted);
+          setDeletedIds(resolvedDeleted);
+          setBusinesses(resolvedBusinesses);
+          setLedgersByBusiness(mergedMap);
+          setDeletedIdsByBusiness(mergedDelMap);
           setHasPendingSync(false);
           await saveOfflineEnvelope({
             user: activeUser,
             ledger: data.ledger,
-            deletedIds: data.deletedIds || targetDeleted,
+            deletedIds: resolvedDeleted,
+            activeBusinessId: resolvedBizId,
+            businesses: resolvedBusinesses,
+            ledgersByBusiness: mergedMap,
+            deletedIdsByBusiness: mergedDelMap,
             hasPendingSync: false,
             lastSyncedAt: data.syncedAt || new Date().toISOString(),
           });
@@ -155,9 +301,18 @@ export default function App() {
 
       const offlineEnv = await loadOfflineEnvelope();
       if (!cancelled && offlineEnv && !autostart) {
+        const bizId = offlineEnv.activeBusinessId || 'biz_default';
+        const bizList =
+          offlineEnv.businesses && offlineEnv.businesses.length > 0
+            ? offlineEnv.businesses
+            : [buildBusinessSummary(bizId, offlineEnv.ledger)];
         setUser(offlineEnv.user);
         setLedger(offlineEnv.ledger);
         setDeletedIds(offlineEnv.deletedIds || {});
+        setActiveBusinessId(bizId);
+        setBusinesses(bizList);
+        setLedgersByBusiness(offlineEnv.ledgersByBusiness || { [bizId]: offlineEnv.ledger });
+        setDeletedIdsByBusiness(offlineEnv.deletedIdsByBusiness || { [bizId]: offlineEnv.deletedIds || {} });
         setHasPendingSync(offlineEnv.hasPendingSync);
       }
 
@@ -167,6 +322,8 @@ export default function App() {
             ? await safeFetchJson<{
                 token: string;
                 user: UserAccount;
+                activeBusinessId?: string;
+                businesses?: BusinessWorkspaceSummary[];
                 ledger: LedgerData;
               }>('/api/auth/demo', {
                 method: 'POST',
@@ -182,15 +339,30 @@ export default function App() {
               : null;
 
           if (payload && !cancelled) {
+            const bizId = payload.activeBusinessId || 'biz_default';
+            const bizList =
+              payload.businesses && payload.businesses.length > 0
+                ? payload.businesses
+                : [buildBusinessSummary(bizId, payload.ledger)];
+            const map = { [bizId]: payload.ledger };
+            const delMap = { [bizId]: {} };
             setToken(payload.token);
             setUser(payload.user);
+            setActiveBusinessId(bizId);
+            setBusinesses(bizList);
             setLedger(payload.ledger);
             setDeletedIds({});
+            setLedgersByBusiness(map);
+            setDeletedIdsByBusiness(delMap);
             setHasPendingSync(false);
             await saveOfflineEnvelope({
               user: payload.user,
               ledger: payload.ledger,
               deletedIds: {},
+              activeBusinessId: bizId,
+              businesses: bizList,
+              ledgersByBusiness: map,
+              deletedIdsByBusiness: delMap,
               hasPendingSync: false,
               lastSyncedAt: new Date().toISOString(),
             });
@@ -204,21 +376,49 @@ export default function App() {
             authenticated: boolean;
             token?: string;
             user: UserAccount | null;
+            activeBusinessId?: string;
+            businesses?: BusinessWorkspaceSummary[];
             ledger?: LedgerData;
           }>('/api/auth/session');
           if (meRes.ok && meRes.data) {
             const data = meRes.data;
             if (!cancelled && data.authenticated && data.user && data.ledger) {
+              const bizId = data.activeBusinessId || 'biz_default';
+              const bizList =
+                data.businesses && data.businesses.length > 0
+                  ? data.businesses
+                  : [buildBusinessSummary(bizId, data.ledger)];
               if (data.token) setToken(data.token);
               setUser(data.user);
+              setActiveBusinessId(bizId);
+              setBusinesses(bizList);
+
               if (offlineEnv && offlineEnv.hasPendingSync && offlineEnv.user.id === data.user.id) {
-                await syncWithServer(offlineEnv.ledger, offlineEnv.deletedIds || {}, data.token || '', data.user);
+                const offlineBizId = offlineEnv.activeBusinessId || bizId;
+                await syncWithServer(
+                  offlineEnv.ledger,
+                  offlineEnv.deletedIds || {},
+                  data.token || '',
+                  data.user,
+                  offlineBizId,
+                  bizList,
+                  offlineEnv.ledgersByBusiness || { [offlineBizId]: offlineEnv.ledger },
+                  offlineEnv.deletedIdsByBusiness || { [offlineBizId]: offlineEnv.deletedIds || {} }
+                );
               } else {
+                const map = { ...(offlineEnv?.ledgersByBusiness || {}), [bizId]: data.ledger };
+                const delMap = { ...(offlineEnv?.deletedIdsByBusiness || {}), [bizId]: {} };
                 setLedger(data.ledger);
+                setLedgersByBusiness(map);
+                setDeletedIdsByBusiness(delMap);
                 await saveOfflineEnvelope({
                   user: data.user,
                   ledger: data.ledger,
                   deletedIds: {},
+                  activeBusinessId: bizId,
+                  businesses: bizList,
+                  ledgersByBusiness: map,
+                  deletedIdsByBusiness: delMap,
                   hasPendingSync: false,
                   lastSyncedAt: new Date().toISOString(),
                 });
@@ -241,8 +441,28 @@ export default function App() {
   }, [syncWithServer]);
 
   // Automatically sync pending offline changes when internet returns
-  const latestRef = useRef({ ledger, deletedIds, token, user, hasPendingSync });
-  latestRef.current = { ledger, deletedIds, token, user, hasPendingSync };
+  const latestRef = useRef({
+    ledger,
+    deletedIds,
+    token,
+    user,
+    hasPendingSync,
+    activeBusinessId,
+    businesses,
+    ledgersByBusiness,
+    deletedIdsByBusiness,
+  });
+  latestRef.current = {
+    ledger,
+    deletedIds,
+    token,
+    user,
+    hasPendingSync,
+    activeBusinessId,
+    businesses,
+    ledgersByBusiness,
+    deletedIdsByBusiness,
+  };
 
   useEffect(() => {
     if (isOnline && latestRef.current.hasPendingSync && latestRef.current.ledger && latestRef.current.user) {
@@ -250,7 +470,11 @@ export default function App() {
         latestRef.current.ledger,
         latestRef.current.deletedIds,
         latestRef.current.token,
-        latestRef.current.user
+        latestRef.current.user,
+        latestRef.current.activeBusinessId,
+        latestRef.current.businesses,
+        latestRef.current.ledgersByBusiness,
+        latestRef.current.deletedIdsByBusiness
       );
     }
   }, [isOnline, syncWithServer]);
@@ -274,23 +498,53 @@ export default function App() {
         nextDeleted[id] = nowIso;
       }
 
+      const nextBusinesses = upsertBusinessSummaryList(businesses, activeBusinessId, updated);
+      const nextLedgersMap = { ...ledgersByBusiness, [activeBusinessId]: updated };
+      const nextDeletedMap = { ...deletedIdsByBusiness, [activeBusinessId]: nextDeleted };
+
       setLedger(updated);
       setDeletedIds(nextDeleted);
+      setBusinesses(nextBusinesses);
+      setLedgersByBusiness(nextLedgersMap);
+      setDeletedIdsByBusiness(nextDeletedMap);
       setHasPendingSync(true);
 
       void saveOfflineEnvelope({
         user,
         ledger: updated,
         deletedIds: nextDeleted,
+        activeBusinessId,
+        businesses: nextBusinesses,
+        ledgersByBusiness: nextLedgersMap,
+        deletedIdsByBusiness: nextDeletedMap,
         hasPendingSync: true,
         lastSyncedAt: null,
       }).then(() => {
         if (navigator.onLine) {
-          void syncWithServer(updated, nextDeleted, token, user);
+          void syncWithServer(
+            updated,
+            nextDeleted,
+            token,
+            user,
+            activeBusinessId,
+            nextBusinesses,
+            nextLedgersMap,
+            nextDeletedMap
+          );
         }
       });
     },
-    [ledger, user, deletedIds, token, syncWithServer]
+    [
+      ledger,
+      user,
+      deletedIds,
+      token,
+      activeBusinessId,
+      businesses,
+      ledgersByBusiness,
+      deletedIdsByBusiness,
+      syncWithServer,
+    ]
   );
 
   const ledgerState = useMemo(() => {
@@ -309,21 +563,233 @@ export default function App() {
     token: string;
     user: UserAccount;
     ledger: LedgerData;
+    activeBusinessId?: string;
+    businesses?: BusinessWorkspaceSummary[];
   }) => {
+    const bizId = payload.activeBusinessId || 'biz_default';
+    const bizList =
+      payload.businesses && payload.businesses.length > 0
+        ? payload.businesses
+        : [buildBusinessSummary(bizId, payload.ledger)];
+    const map = { [bizId]: payload.ledger };
+    const delMap = { [bizId]: {} };
+
     setToken(payload.token);
     setUser(payload.user);
+    setActiveBusinessId(bizId);
+    setBusinesses(bizList);
     setLedger(payload.ledger);
     setDeletedIds({});
+    setLedgersByBusiness(map);
+    setDeletedIdsByBusiness(delMap);
     setHasPendingSync(false);
+    setAddingBusiness(false);
     setActiveModule('dashboard');
     setSelectedMonth(getDhakaMonthKey());
     await saveOfflineEnvelope({
       user: payload.user,
       ledger: payload.ledger,
       deletedIds: {},
+      activeBusinessId: bizId,
+      businesses: bizList,
+      ledgersByBusiness: map,
+      deletedIdsByBusiness: delMap,
       hasPendingSync: false,
       lastSyncedAt: new Date().toISOString(),
     });
+  };
+
+  const handleSwitchBusiness = async (targetBizId: string) => {
+    if (!user || !ledger || targetBizId === activeBusinessId) return;
+
+    const currentMap = { ...ledgersByBusiness, [activeBusinessId]: ledger };
+    const currentDelMap = { ...deletedIdsByBusiness, [activeBusinessId]: deletedIds };
+
+    if (token === LOCAL_OFFLINE_TOKEN || !navigator.onLine) {
+      if (token === LOCAL_OFFLINE_TOKEN) {
+        const res = await localSwitchBusiness(user.id, targetBizId);
+        if (res.ok) {
+          const nextMap = { ...currentMap, [res.activeBusinessId]: res.ledger };
+          setActiveBusinessId(res.activeBusinessId);
+          setBusinesses(res.businesses);
+          setLedger(res.ledger);
+          setDeletedIds(currentDelMap[res.activeBusinessId] || {});
+          setLedgersByBusiness(nextMap);
+          setDeletedIdsByBusiness(currentDelMap);
+          setActiveModule('dashboard');
+          setSelectedMonth(getDhakaMonthKey());
+          await saveOfflineEnvelope({
+            user,
+            ledger: res.ledger,
+            deletedIds: currentDelMap[res.activeBusinessId] || {},
+            activeBusinessId: res.activeBusinessId,
+            businesses: res.businesses,
+            ledgersByBusiness: nextMap,
+            deletedIdsByBusiness: currentDelMap,
+            hasPendingSync: false,
+            lastSyncedAt: new Date().toISOString(),
+          });
+          return;
+        }
+      }
+      const cachedTarget = currentMap[targetBizId];
+      if (cachedTarget) {
+        const cachedDel = currentDelMap[targetBizId] || {};
+        setActiveBusinessId(targetBizId);
+        setLedger(cachedTarget);
+        setDeletedIds(cachedDel);
+        setActiveModule('dashboard');
+        setSelectedMonth(getDhakaMonthKey());
+        await saveOfflineEnvelope({
+          user,
+          ledger: cachedTarget,
+          deletedIds: cachedDel,
+          activeBusinessId: targetBizId,
+          businesses,
+          ledgersByBusiness: currentMap,
+          deletedIdsByBusiness: currentDelMap,
+          hasPendingSync,
+          lastSyncedAt: null,
+        });
+      }
+      return;
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'AccountsEZ',
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await safeFetchJson<{
+        activeBusinessId: string;
+        businesses: BusinessWorkspaceSummary[];
+        ledger: LedgerData;
+        deletedIds?: Record<string, string>;
+      }>('/api/businesses/switch', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ businessId: targetBizId }),
+      });
+
+      if (res.ok && res.data?.ledger) {
+        const nextBizId = res.data.activeBusinessId;
+        const nextDel = res.data.deletedIds || {};
+        const nextMap = { ...currentMap, [nextBizId]: res.data.ledger };
+        const nextDelMap = { ...currentDelMap, [nextBizId]: nextDel };
+        setActiveBusinessId(nextBizId);
+        setBusinesses(res.data.businesses);
+        setLedger(res.data.ledger);
+        setDeletedIds(nextDel);
+        setLedgersByBusiness(nextMap);
+        setDeletedIdsByBusiness(nextDelMap);
+        setHasPendingSync(false);
+        setActiveModule('dashboard');
+        setSelectedMonth(getDhakaMonthKey());
+        await saveOfflineEnvelope({
+          user,
+          ledger: res.data.ledger,
+          deletedIds: nextDel,
+          activeBusinessId: nextBizId,
+          businesses: res.data.businesses,
+          ledgersByBusiness: nextMap,
+          deletedIdsByBusiness: nextDelMap,
+          hasPendingSync: false,
+          lastSyncedAt: new Date().toISOString(),
+        });
+      } else if (res.apiUnavailable) {
+        const localRes = await localSwitchBusiness(user.id, targetBizId);
+        if (localRes.ok) {
+          const nextMap = { ...currentMap, [localRes.activeBusinessId]: localRes.ledger };
+          setActiveBusinessId(localRes.activeBusinessId);
+          setBusinesses(localRes.businesses);
+          setLedger(localRes.ledger);
+          setDeletedIds({});
+          setLedgersByBusiness(nextMap);
+          setActiveModule('dashboard');
+        }
+      }
+    } catch {
+      // Fallback to locally cached business if network request fails
+      const cachedTarget = currentMap[targetBizId];
+      if (cachedTarget) {
+        setActiveBusinessId(targetBizId);
+        setLedger(cachedTarget);
+        setDeletedIds(currentDelMap[targetBizId] || {});
+        setActiveModule('dashboard');
+      }
+    }
+  };
+
+  const handleCreateBusiness = async (profile: BusinessProfile) => {
+    if (!user) return;
+    const currentMap = ledger ? { ...ledgersByBusiness, [activeBusinessId]: ledger } : ledgersByBusiness;
+    const currentDelMap = ledger ? { ...deletedIdsByBusiness, [activeBusinessId]: deletedIds } : deletedIdsByBusiness;
+
+    const applyCreated = async (
+      newBizId: string,
+      newBusinesses: BusinessWorkspaceSummary[],
+      newLedger: LedgerData
+    ) => {
+      const nextMap = { ...currentMap, [newBizId]: newLedger };
+      const nextDelMap = { ...currentDelMap, [newBizId]: {} };
+      setActiveBusinessId(newBizId);
+      setBusinesses(newBusinesses);
+      setLedger(newLedger);
+      setDeletedIds({});
+      setLedgersByBusiness(nextMap);
+      setDeletedIdsByBusiness(nextDelMap);
+      setHasPendingSync(false);
+      setAddingBusiness(false);
+      setActiveModule('dashboard');
+      setSelectedMonth(newLedger.profile.initialMonthKey || getDhakaMonthKey());
+      await saveOfflineEnvelope({
+        user,
+        ledger: newLedger,
+        deletedIds: {},
+        activeBusinessId: newBizId,
+        businesses: newBusinesses,
+        ledgersByBusiness: nextMap,
+        deletedIdsByBusiness: nextDelMap,
+        hasPendingSync: false,
+        lastSyncedAt: new Date().toISOString(),
+      });
+    };
+
+    if (token === LOCAL_OFFLINE_TOKEN || !navigator.onLine) {
+      const created = await localCreateBusiness(user.id, profile);
+      await applyCreated(created.activeBusinessId, created.businesses, created.ledger);
+      return;
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'AccountsEZ',
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await safeFetchJson<{
+        activeBusinessId: string;
+        businesses: BusinessWorkspaceSummary[];
+        ledger: LedgerData;
+      }>('/api/businesses', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ profile }),
+      });
+
+      if (res.ok && res.data?.ledger) {
+        await applyCreated(res.data.activeBusinessId, res.data.businesses, res.data.ledger);
+      } else if (res.apiUnavailable) {
+        const created = await localCreateBusiness(user.id, profile);
+        await applyCreated(created.activeBusinessId, created.businesses, created.ledger);
+      }
+    } catch {
+      const created = await localCreateBusiness(user.id, profile);
+      await applyCreated(created.activeBusinessId, created.businesses, created.ledger);
+    }
   };
 
   const handleLogout = async () => {
@@ -339,6 +805,11 @@ export default function App() {
     setUser(null);
     setLedger(null);
     setDeletedIds({});
+    setBusinesses([]);
+    setActiveBusinessId('biz_default');
+    setLedgersByBusiness({});
+    setDeletedIdsByBusiness({});
+    setAddingBusiness(false);
     setActiveModule('dashboard');
   };
 
@@ -356,6 +827,32 @@ export default function App() {
         lang={authLang}
         onToggleLang={() => setAuthLang((l) => (l === 'en' ? 'bn' : 'en'))}
         onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
+
+  if (addingBusiness) {
+    return (
+      <BusinessSetupWizard
+        isAdditionalBusiness
+        onCancel={() => setAddingBusiness(false)}
+        initialProfile={{
+          businessName: '',
+          phone: ledger.profile.phone || '',
+          mfsAccounts: DEFAULT_MFS_ACCOUNTS,
+          language: activeLang,
+          theme: activeTheme,
+          setupCompleted: false,
+          initialMonthKey: getDhakaMonthKey(),
+          customHolidays: {},
+          removedDefaultHolidays: {},
+          expenseCategories: ledger.profile.expenseCategories,
+        }}
+        onPreviewLang={(l) => setAuthLang(l)}
+        onPreviewTheme={(th) => setPreviewTheme(th)}
+        onComplete={(profile) => {
+          void handleCreateBusiness(profile);
+        }}
       />
     );
   }
@@ -387,11 +884,94 @@ export default function App() {
   }
 
   const monthSnapshot = ledgerState.months[selectedMonth] || ledgerState.months[ledgerState.currentMonthKey];
+  const enabledOtherMfsIds = ledger.profile.mfsAccounts
+    .filter((m) => m.enabled && m.id !== 'bkash')
+    .map((m) => m.id);
+
+  const handleUpdateCreditRecord = (kind: 'ap' | 'ar', recordId: string, patch: CreditRecordPatch) => {
+    mutateLedger((prev) => {
+      if (kind === 'ap') {
+        const target = prev.purchases.find((p) => p.id === recordId);
+        if (!target) return prev;
+        const nextPayments = readjustCreditPaymentAllocation(
+          target.payments,
+          patch.totalAmount,
+          patch.creditAmount,
+          enabledOtherMfsIds
+        );
+        return {
+          ...prev,
+          purchases: prev.purchases.map((p) =>
+            p.id === recordId
+              ? {
+                  ...p,
+                  totalPrice: round2(patch.totalAmount),
+                  payments: nextPayments,
+                  expectedPaymentDate: patch.dueDate,
+                  note: patch.note,
+                  updatedAt: new Date().toISOString(),
+                }
+              : p
+          ),
+          auditLog: [
+            ...prev.auditLog,
+            {
+              id: `aud_${Date.now()}`,
+              timestamp: new Date().toISOString(),
+              action: 'edit',
+              entityType: 'Payable',
+              summary: `Updated payable for ${target.supplierName} (Bill: ${patch.totalAmount}, Payable: ${patch.creditAmount})`,
+            },
+          ],
+        };
+      }
+
+      const target = prev.sales.find((s) => s.id === recordId);
+      if (!target) return prev;
+      const nextPayments = readjustCreditPaymentAllocation(
+        target.payments,
+        patch.totalAmount,
+        patch.creditAmount,
+        enabledOtherMfsIds
+      );
+      return {
+        ...prev,
+        sales: prev.sales.map((s) =>
+          s.id === recordId
+            ? {
+                ...s,
+                totalPrice: round2(patch.totalAmount),
+                payments: nextPayments,
+                expectedCollectionDate: patch.dueDate,
+                note: patch.note,
+                updatedAt: new Date().toISOString(),
+              }
+            : s
+        ),
+        auditLog: [
+          ...prev.auditLog,
+          {
+            id: `aud_${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            action: 'edit',
+            entityType: 'Receivable',
+            summary: `Updated receivable for ${target.customerName} (Bill: ${patch.totalAmount}, Receivable: ${patch.creditAmount})`,
+          },
+        ],
+      };
+    });
+  };
 
   return (
     <AppShell
       businessName={ledger.profile.businessName}
       userFullName={user.fullName}
+      businesses={businesses}
+      activeBusinessId={activeBusinessId}
+      onSwitchBusiness={(id) => {
+        void handleSwitchBusiness(id);
+      }}
+      onAddBusiness={() => setAddingBusiness(true)}
       activeModule={activeModule}
       onNavigate={setActiveModule}
       selectedMonth={monthSnapshot.monthKey}
@@ -410,7 +990,16 @@ export default function App() {
       isSyncing={isSyncing}
       onManualSync={() => {
         if (ledger && user) {
-          void syncWithServer(ledger, deletedIds, token, user);
+          void syncWithServer(
+            ledger,
+            deletedIds,
+            token,
+            user,
+            activeBusinessId,
+            businesses,
+            ledgersByBusiness,
+            deletedIdsByBusiness
+          );
         }
       }}
       onLogout={handleLogout}
@@ -433,24 +1022,41 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
-          onSaveSale={(sale: SaleTransaction, isEdit: boolean) => {
-            mutateLedger((prev) => ({
-              ...prev,
-              sales: isEdit
-                ? prev.sales.map((s) => (s.id === sale.id ? sale : s))
-                : [...prev.sales, sale],
-              auditLog: [
-                ...prev.auditLog,
-                {
-                  id: `aud_${Date.now()}`,
-                  timestamp: new Date().toISOString(),
-                  action: isEdit ? 'edit' : 'create',
-                  entityType: 'Sale',
-                  summary: `${isEdit ? 'Edited' : 'Recorded'} sale to ${sale.customerName} (${sale.totalPrice})`,
-                },
-              ],
-            }));
-            setSelectedMonth(sale.date.slice(0, 7));
+          onSaveSales={(
+            salesList: SaleTransaction[],
+            isEdit: boolean,
+            frequentCustomer?: { name: string; entityName?: string; phone?: string } | null
+          ) => {
+            if (salesList.length === 0) return;
+            mutateLedger((prev) => {
+              let nextSales = prev.sales;
+              if (isEdit && salesList.length === 1) {
+                const updatedSale = salesList[0];
+                nextSales = prev.sales.map((s) => (s.id === updatedSale.id ? updatedSale : s));
+              } else {
+                nextSales = [...prev.sales, ...salesList];
+              }
+              const nextSavedCustomers = frequentCustomer
+                ? upsertSavedParty(prev.savedCustomers, 'customer', frequentCustomer)
+                : prev.savedCustomers;
+              const sumPrice = round2(salesList.reduce((acc, s) => acc + s.totalPrice, 0));
+              return {
+                ...prev,
+                sales: nextSales,
+                savedCustomers: nextSavedCustomers,
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: isEdit ? 'edit' : 'create',
+                    entityType: 'Sale',
+                    summary: `${isEdit ? 'Edited' : 'Recorded'} sale to ${salesList[0].customerName} (${salesList.length} item${salesList.length > 1 ? 's' : ''}, ${sumPrice})`,
+                  },
+                ],
+              };
+            });
+            setSelectedMonth(salesList[0].date.slice(0, 7));
           }}
           onDeleteSale={(saleId: string) => {
             const target = ledger.sales.find((s) => s.id === saleId);
@@ -485,28 +1091,56 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
-          onSavePurchase={(purchase: PurchaseTransaction, isEdit: boolean, newProduct?: Product) => {
-            mutateLedger((prev) => ({
-              ...prev,
-              products:
-                newProduct && !prev.products.some((pr) => pr.id === newProduct.id)
-                  ? [...prev.products, newProduct]
-                  : prev.products,
-              purchases: isEdit
-                ? prev.purchases.map((p) => (p.id === purchase.id ? purchase : p))
-                : [...prev.purchases, purchase],
-              auditLog: [
-                ...prev.auditLog,
-                {
-                  id: `aud_${Date.now()}`,
-                  timestamp: new Date().toISOString(),
-                  action: isEdit ? 'edit' : 'create',
-                  entityType: 'Purchase',
-                  summary: `${isEdit ? 'Edited' : 'Recorded'} purchase from ${purchase.supplierName} (${purchase.totalPrice})`,
-                },
-              ],
-            }));
-            setSelectedMonth(purchase.date.slice(0, 7));
+          onSavePurchases={(
+            purchaseList: PurchaseTransaction[],
+            isEdit: boolean,
+            newProducts: Product[],
+            supplierInfo?: { name: string; entityName?: string; phone?: string }
+          ) => {
+            if (purchaseList.length === 0) return;
+            mutateLedger((prev) => {
+              const existingProdIds = new Set(prev.products.map((pr) => pr.id));
+              const mergedProducts = [...prev.products];
+              for (const np of newProducts) {
+                if (!existingProdIds.has(np.id)) {
+                  mergedProducts.push(np);
+                  existingProdIds.add(np.id);
+                }
+              }
+
+              let nextPurchases = prev.purchases;
+              if (isEdit && purchaseList.length === 1) {
+                const updatedPurchase = purchaseList[0];
+                nextPurchases = prev.purchases.map((p) =>
+                  p.id === updatedPurchase.id ? updatedPurchase : p
+                );
+              } else {
+                nextPurchases = [...prev.purchases, ...purchaseList];
+              }
+
+              const nextSavedSuppliers = supplierInfo
+                ? upsertSavedParty(prev.savedSuppliers, 'supplier', supplierInfo)
+                : prev.savedSuppliers;
+              const sumPrice = round2(purchaseList.reduce((acc, p) => acc + p.totalPrice, 0));
+
+              return {
+                ...prev,
+                products: mergedProducts,
+                purchases: nextPurchases,
+                savedSuppliers: nextSavedSuppliers,
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: isEdit ? 'edit' : 'create',
+                    entityType: 'Purchase',
+                    summary: `${isEdit ? 'Edited' : 'Recorded'} purchase from ${purchaseList[0].supplierName} (${purchaseList.length} item${purchaseList.length > 1 ? 's' : ''}, ${sumPrice})`,
+                  },
+                ],
+              };
+            });
+            setSelectedMonth(purchaseList[0].date.slice(0, 7));
           }}
           onDeletePurchase={(purchaseId: string) => {
             const target = ledger.purchases.find((p) => p.id === purchaseId);
@@ -640,6 +1274,7 @@ export default function App() {
           monthSnapshot={monthSnapshot}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
+          onNavigate={setActiveModule}
           onSaveOpeningBalances={(opening: OpeningBalanceEntry) => {
             mutateLedger((prev) => ({ ...prev, openingBalances: opening }));
           }}
@@ -812,6 +1447,8 @@ export default function App() {
       {activeModule === 'payables' && (
         <PayablesReceivablesView
           mode="ap"
+          ledger={ledger}
+          ledgerState={ledgerState}
           payables={ledgerState.payables}
           receivables={ledgerState.receivables}
           mfsAccounts={ledger.profile.mfsAccounts}
@@ -822,12 +1459,17 @@ export default function App() {
               settlements: [...prev.settlements, settlement],
             }));
           }}
+          onUpdateRecord={(recordId: string, patch: CreditRecordPatch) => {
+            handleUpdateCreditRecord('ap', recordId, patch);
+          }}
         />
       )}
 
       {activeModule === 'receivables' && (
         <PayablesReceivablesView
           mode="ar"
+          ledger={ledger}
+          ledgerState={ledgerState}
           payables={ledgerState.payables}
           receivables={ledgerState.receivables}
           mfsAccounts={ledger.profile.mfsAccounts}
@@ -837,6 +1479,9 @@ export default function App() {
               ...prev,
               settlements: [...prev.settlements, settlement],
             }));
+          }}
+          onUpdateRecord={(recordId: string, patch: CreditRecordPatch) => {
+            handleUpdateCreditRecord('ar', recordId, patch);
           }}
         />
       )}

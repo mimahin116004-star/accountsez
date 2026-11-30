@@ -7,7 +7,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import nodemailer from 'nodemailer';
 import { createDemoLedger, createEmptyLedger } from './src/utils/demoSeed.ts';
-import type { LedgerData } from './src/types/ledger.ts';
+import type { BusinessProfile, BusinessWorkspaceSummary, LedgerData } from './src/types/ledger.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -34,8 +34,11 @@ interface StoredResetToken {
 
 interface StoreShape {
   users: Record<string, StoredUser>; // keyed by lowercase email
-  ledgers: Record<string, LedgerData>; // keyed by userId
-  deletedIds: Record<string, Record<string, string>>; // userId -> { itemId: deletedAt }
+  ledgers: Record<string, LedgerData>; // legacy single-ledger map keyed by userId
+  ledgersByBusiness: Record<string, Record<string, LedgerData>>; // userId -> { businessId: LedgerData }
+  activeBusinessByUser: Record<string, string>; // userId -> activeBusinessId
+  deletedIds: Record<string, Record<string, string>>; // legacy userId -> { itemId: deletedAt }
+  deletedIdsByBusiness: Record<string, Record<string, Record<string, string>>>; // userId -> { businessId -> deletedMap }
   resetTokens: Record<string, StoredResetToken>; // keyed by lowercase email
 }
 
@@ -47,18 +50,70 @@ async function ensureStore(): Promise<StoreShape> {
   await fsp.mkdir(DATA_DIR, { recursive: true });
   try {
     const raw = await fsp.readFile(DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as StoreShape;
+    const parsed = JSON.parse(raw) as Partial<StoreShape>;
     storeCache = {
       users: parsed.users || {},
       ledgers: parsed.ledgers || {},
+      ledgersByBusiness: parsed.ledgersByBusiness || {},
+      activeBusinessByUser: parsed.activeBusinessByUser || {},
       deletedIds: parsed.deletedIds || {},
+      deletedIdsByBusiness: parsed.deletedIdsByBusiness || {},
       resetTokens: parsed.resetTokens || {},
     };
   } catch {
-    storeCache = { users: {}, ledgers: {}, deletedIds: {}, resetTokens: {} };
+    storeCache = {
+      users: {},
+      ledgers: {},
+      ledgersByBusiness: {},
+      activeBusinessByUser: {},
+      deletedIds: {},
+      deletedIdsByBusiness: {},
+      resetTokens: {},
+    };
     await persistStore(storeCache);
   }
   return storeCache;
+}
+
+function getUserWorkspaces(store: StoreShape, userId: string, createDemoIfMissing = false): {
+  activeBusinessId: string;
+  businesses: BusinessWorkspaceSummary[];
+  ledger: LedgerData;
+  deletedMap: Record<string, string>;
+} {
+  if (!store.ledgersByBusiness[userId] || Object.keys(store.ledgersByBusiness[userId]).length === 0) {
+    const legacy = store.ledgers[userId];
+    const initial = legacy || (createDemoIfMissing ? createDemoLedger() : createEmptyLedger({ setupCompleted: false }));
+    store.ledgersByBusiness[userId] = { biz_default: initial };
+    if (store.deletedIds[userId]) {
+      store.deletedIdsByBusiness[userId] = { biz_default: store.deletedIds[userId] };
+    }
+  }
+  const map = store.ledgersByBusiness[userId];
+  let activeBusinessId = store.activeBusinessByUser[userId];
+  if (!activeBusinessId || !map[activeBusinessId]) {
+    activeBusinessId = Object.keys(map)[0] || 'biz_default';
+    store.activeBusinessByUser[userId] = activeBusinessId;
+  }
+  if (!store.deletedIdsByBusiness[userId]) {
+    store.deletedIdsByBusiness[userId] = {};
+  }
+  if (!store.deletedIdsByBusiness[userId][activeBusinessId]) {
+    store.deletedIdsByBusiness[userId][activeBusinessId] = {};
+  }
+  const businesses: BusinessWorkspaceSummary[] = Object.entries(map).map(([id, l]) => ({
+    id,
+    businessName: l.profile.businessName || '',
+    theme: l.profile.theme || 'emerald',
+    language: l.profile.language || 'en',
+    setupCompleted: !!l.profile.setupCompleted,
+  }));
+  return {
+    activeBusinessId,
+    businesses,
+    ledger: map[activeBusinessId],
+    deletedMap: store.deletedIdsByBusiness[userId][activeBusinessId],
+  };
 }
 
 function persistStore(store: StoreShape): Promise<void> {
@@ -243,6 +298,16 @@ function mergeLedgers(
     ),
     dailyTargetAdjustments:
       clientNewer ? client.dailyTargetAdjustments || [] : server.dailyTargetAdjustments || [],
+    savedCustomers: mergeCollectionsById(
+      (server.savedCustomers || []).map((c) => ({ ...c, createdAt: c.updatedAt })),
+      (client.savedCustomers || []).map((c) => ({ ...c, createdAt: c.updatedAt })),
+      deletedMap
+    ),
+    savedSuppliers: mergeCollectionsById(
+      (server.savedSuppliers || []).map((s) => ({ ...s, createdAt: s.updatedAt })),
+      (client.savedSuppliers || []).map((s) => ({ ...s, createdAt: s.updatedAt })),
+      deletedMap
+    ),
     auditLog: [...(server.auditLog || []), ...(client.auditLog || [])]
       .filter((entry, index, arr) => arr.findIndex((x) => x.id === entry.id) === index)
       .slice(-250),
@@ -321,15 +386,21 @@ async function startServer() {
     const ledger = createEmptyLedger({ setupCompleted: false });
     store.users[email] = user;
     store.ledgers[userId] = ledger;
+    store.ledgersByBusiness[userId] = { biz_default: ledger };
+    store.activeBusinessByUser[userId] = 'biz_default';
     store.deletedIds[userId] = {};
+    store.deletedIdsByBusiness[userId] = { biz_default: {} };
     await persistStore(store);
 
+    const ws = getUserWorkspaces(store, userId);
     const token = signToken(userId, email);
     setSessionCookie(res, token);
     res.status(201).json({
       token,
       user: { id: user.id, fullName: user.fullName, email: user.email },
-      ledger,
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
     });
   });
 
@@ -349,13 +420,15 @@ async function startServer() {
       return;
     }
 
-    const ledger = store.ledgers[user.id] || createEmptyLedger({ setupCompleted: false });
+    const ws = getUserWorkspaces(store, user.id);
     const token = signToken(user.id, user.email);
     setSessionCookie(res, token);
     res.json({
       token,
       user: { id: user.id, fullName: user.fullName, email: user.email },
-      ledger,
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
     });
   });
 
@@ -375,20 +448,25 @@ async function startServer() {
         createdAt: new Date().toISOString(),
       };
       store.users[email] = user;
-      store.ledgers[userId] = createDemoLedger();
+      const demo = createDemoLedger();
+      store.ledgers[userId] = demo;
+      store.ledgersByBusiness[userId] = { biz_default: demo };
+      store.activeBusinessByUser[userId] = 'biz_default';
       store.deletedIds[userId] = {};
-      await persistStore(store);
-    } else if (!store.ledgers[user.id]) {
-      store.ledgers[user.id] = createDemoLedger();
+      store.deletedIdsByBusiness[userId] = { biz_default: {} };
       await persistStore(store);
     }
+    const ws = getUserWorkspaces(store, user.id, true);
+    await persistStore(store);
 
     const token = signToken(user.id, user.email);
     setSessionCookie(res, token);
     res.json({
       token,
       user: { id: user.id, fullName: user.fullName, email: user.email },
-      ledger: store.ledgers[user.id],
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
     });
   });
 
@@ -694,22 +772,26 @@ async function startServer() {
       res.json({ authenticated: false, user: null });
       return;
     }
-    const ledger = store.ledgers[user.id] || createEmptyLedger({ setupCompleted: false });
+    const ws = getUserWorkspaces(store, user.id);
     res.json({
       authenticated: true,
       token,
       user: { id: user.id, fullName: user.fullName, email: user.email },
-      ledger,
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
     });
   });
 
   app.get('/api/auth/me', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.authUser!;
     const store = await ensureStore();
-    const ledger = store.ledgers[user.id] || createEmptyLedger({ setupCompleted: false });
+    const ws = getUserWorkspaces(store, user.id);
     res.json({
       user: { id: user.id, fullName: user.fullName, email: user.email },
-      ledger,
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
     });
   });
 
@@ -721,14 +803,74 @@ async function startServer() {
   app.get('/api/ledger', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.authUser!;
     const store = await ensureStore();
-    const ledger = store.ledgers[user.id] || createEmptyLedger({ setupCompleted: false });
-    res.json({ ledger, deletedIds: store.deletedIds[user.id] || {} });
+    const ws = getUserWorkspaces(store, user.id);
+    res.json({
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
+      deletedIds: ws.deletedMap,
+    });
+  });
+
+  app.post('/api/businesses', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const profileInput = (req.body?.profile || {}) as Partial<BusinessProfile>;
+    const store = await ensureStore();
+    getUserWorkspaces(store, user.id);
+
+    const newBizId = `biz_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const newLedger = createEmptyLedger({
+      businessName: String(profileInput.businessName || '').trim(),
+      phone: String(profileInput.phone || '').trim(),
+      mfsAccounts: Array.isArray(profileInput.mfsAccounts) ? profileInput.mfsAccounts : undefined,
+      language: profileInput.language === 'bn' ? 'bn' : 'en',
+      theme: profileInput.theme || 'emerald',
+      setupCompleted: !!profileInput.setupCompleted,
+    });
+
+    store.ledgersByBusiness[user.id][newBizId] = newLedger;
+    store.activeBusinessByUser[user.id] = newBizId;
+    store.deletedIdsByBusiness[user.id][newBizId] = {};
+    await persistStore(store);
+
+    const ws = getUserWorkspaces(store, user.id);
+    res.status(201).json({
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
+      deletedIds: ws.deletedMap,
+    });
+  });
+
+  app.post('/api/businesses/switch', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const businessId = String(req.body?.businessId || '').trim();
+    const store = await ensureStore();
+    getUserWorkspaces(store, user.id);
+
+    const bizMap = store.ledgersByBusiness[user.id] || {};
+    if (!businessId || !bizMap[businessId]) {
+      res.status(404).json({ error: 'Business workspace not found for this account' });
+      return;
+    }
+
+    store.activeBusinessByUser[user.id] = businessId;
+    await persistStore(store);
+
+    const ws = getUserWorkspaces(store, user.id);
+    res.json({
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
+      deletedIds: ws.deletedMap,
+    });
   });
 
   app.post('/api/ledger/sync', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.authUser!;
     const clientLedger = req.body?.ledger as LedgerData | undefined;
     const clientDeletedIds = (req.body?.deletedIds || {}) as Record<string, string>;
+    const requestedBizId = typeof req.body?.businessId === 'string' ? req.body.businessId.trim() : '';
 
     if (!clientLedger || !clientLedger.profile) {
       res.status(400).json({ error: 'Invalid ledger payload' });
@@ -736,15 +878,31 @@ async function startServer() {
     }
 
     const store = await ensureStore();
-    const existingDeleted = store.deletedIds[user.id] || {};
-    const mergedDeleted = { ...existingDeleted, ...clientDeletedIds };
-    store.deletedIds[user.id] = mergedDeleted;
+    const ws = getUserWorkspaces(store, user.id);
+    const targetBizId =
+      requestedBizId && store.ledgersByBusiness[user.id]?.[requestedBizId]
+        ? requestedBizId
+        : ws.activeBusinessId;
 
-    const mergedLedger = mergeLedgers(store.ledgers[user.id], clientLedger, mergedDeleted);
-    store.ledgers[user.id] = mergedLedger;
+    const existingDeleted = store.deletedIdsByBusiness[user.id]?.[targetBizId] || {};
+    const mergedDeleted = { ...existingDeleted, ...clientDeletedIds };
+    store.deletedIdsByBusiness[user.id][targetBizId] = mergedDeleted;
+
+    const mergedLedger = mergeLedgers(
+      store.ledgersByBusiness[user.id][targetBizId],
+      clientLedger,
+      mergedDeleted
+    );
+    store.ledgersByBusiness[user.id][targetBizId] = mergedLedger;
+    if (targetBizId === 'biz_default') {
+      store.ledgers[user.id] = mergedLedger;
+    }
     await persistStore(store);
 
+    const refreshed = getUserWorkspaces(store, user.id);
     res.json({
+      activeBusinessId: targetBizId,
+      businesses: refreshed.businesses,
       ledger: mergedLedger,
       deletedIds: mergedDeleted,
       syncedAt: new Date().toISOString(),

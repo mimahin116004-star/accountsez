@@ -1,0 +1,878 @@
+{
+  "users": {
+    "demo@accountsez.local": {
+      "id": "usr_demo_bismillah",
+      "fullName": "Tariqul Islam",
+      "email": "demo@accountsez.local",
+      "passwordHash": "baf007baabb144d37f19b9bcf90be5f6670746e0bb7a5e46e9c99dd0c40044c53a14ea131e01b6badf3fa2970c5eac6da5aba7f6f40240df30d1ba16111d92d1",
+      "passwordSalt": "6fbb4a30d574a7fd55492d26c6a803ed",
+      "createdAt": "2026-11-30T07:03:57.964Z"
+    }
+  },
+  "ledgers": {
+    "usr_demo_bismillah": {
+      "profile": {
+        "businessName": "Bismillah Hardware & Traders",
+        "phone": "+880 1711-245890",
+        "mfsAccounts": [
+          {
+            "id": "bkash",
+            "name": "bKash",
+            "nameBn": "বিকাশ",
+            "enabled": true,
+            "isDefault": true
+          },
+          {
+            "id": "nagad",
+            "name": "Nagad",
+            "nameBn": "নগদ",
+            "enabled": true
+          },
+          {
+            "id": "rocket",
+            "name": "Rocket",
+            "nameBn": "রকেট",
+            "enabled": false
+          }
+        ],
+        "language": "en",
+        "theme": "emerald",
+        "setupCompleted": true,
+        "initialMonthKey": "2026-10",
+        "customHolidays": {},
+        "removedDefaultHolidays": {},
+        "expenseCategories": [
+          {
+            "id": "rent",
+            "name": "Rent",
+            "nameBn": "ভাড়া",
+            "isDefault": true,
+            "isRecurring": true
+          },
+          {
+            "id": "salary",
+            "name": "Salary",
+            "nameBn": "বেতন",
+            "isDefault": true,
+            "isRecurring": true
+          },
+          {
+            "id": "wages",
+            "name": "Wages",
+            "nameBn": "মজুরি",
+            "isDefault": true,
+            "isRecurring": true
+          },
+          {
+            "id": "taxes",
+            "name": "Taxes",
+            "nameBn": "কর",
+            "isDefault": true,
+            "isRecurring": true
+          },
+          {
+            "id": "commission",
+            "name": "Commission",
+            "nameBn": "কমিশন",
+            "isDefault": true,
+            "isRecurring": true
+          }
+        ]
+      },
+      "products": [
+        {
+          "id": "prod-rice",
+          "name": "Miniket Rice (50kg Sack)",
+          "unit": "KG",
+          "createdAt": "2026-10-01T08:00:00Z"
+        },
+        {
+          "id": "prod-oil",
+          "name": "Soybean Oil (5L Bottle)",
+          "unit": "Piece",
+          "createdAt": "2026-10-01T08:01:00Z"
+        },
+        {
+          "id": "prod-cement",
+          "name": "Portland Cement Bag",
+          "unit": "Piece",
+          "createdAt": "2026-10-01T08:02:00Z"
+        },
+        {
+          "id": "prod-sugar",
+          "name": "Refined Sugar",
+          "unit": "KG",
+          "createdAt": "2026-10-01T08:03:00Z"
+        }
+      ],
+      "openingBalances": {
+        "monthKey": "2026-10",
+        "cash": 85000,
+        "cashNote": "Shop cash drawer opening",
+        "bank": 240000,
+        "bankNote": "Islami Bank Current A/C",
+        "bkash": 42000,
+        "bkashNote": "Merchant bKash wallet",
+        "otherMfs": {
+          "nagad": {
+            "amount": 18500,
+            "note": "Nagad merchant wallet"
+          }
+        }
+      },
+      "openingInventory": [
+        {
+          "id": "open-rice",
+          "productId": "prod-rice",
+          "monthKey": "2026-10",
+          "quantity": 600,
+          "totalCost": 39000,
+          "date": "2026-10-01"
+        },
+        {
+          "id": "open-oil",
+          "productId": "prod-oil",
+          "monthKey": "2026-10",
+          "quantity": 80,
+          "totalCost": 68000,
+          "date": "2026-10-01"
+        },
+        {
+          "id": "open-cement",
+          "productId": "prod-cement",
+          "monthKey": "2026-10",
+          "quantity": 120,
+          "totalCost": 60000,
+          "date": "2026-10-01"
+        }
+      ],
+      "purchases": [
+        {
+          "id": "pur-1",
+          "supplierName": "Karim Agro Mills",
+          "supplierEntity": "Karim Enterprise",
+          "phone": "+880 1812-334455",
+          "date": "2026-10-06",
+          "productId": "prod-rice",
+          "quantity": 400,
+          "totalPrice": 28000,
+          "payments": {
+            "cash": 10000,
+            "bank": 8000,
+            "bkash": 0,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 10000
+          },
+          "expectedPaymentDate": "2026-11-02",
+          "createdAt": "2026-10-06T10:00:00Z",
+          "updatedAt": "2026-10-06T10:00:00Z"
+        },
+        {
+          "id": "pur-2",
+          "supplierName": "Meghna Edible Oil Co.",
+          "supplierEntity": "Meghna Distributors",
+          "phone": "+880 1911-778899",
+          "date": "2026-11-01",
+          "productId": "prod-oil",
+          "quantity": 60,
+          "totalPrice": 54000,
+          "payments": {
+            "cash": 14000,
+            "bank": 20000,
+            "bkash": 5000,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 15000
+          },
+          "expectedPaymentDate": "2026-12-02",
+          "createdAt": "2026-11-01T09:30:00Z",
+          "updatedAt": "2026-11-01T09:30:00Z"
+        },
+        {
+          "id": "pur-3",
+          "supplierName": "Padma Sugar Refinery",
+          "supplierEntity": "Padma Trading",
+          "phone": "+880 1755-667788",
+          "date": "2026-10-15",
+          "productId": "prod-sugar",
+          "quantity": 250,
+          "totalPrice": 30000,
+          "payments": {
+            "cash": 15000,
+            "bank": 0,
+            "bkash": 5000,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 10000
+          },
+          "expectedPaymentDate": "2026-11-27",
+          "createdAt": "2026-10-15T11:00:00Z",
+          "updatedAt": "2026-10-15T11:00:00Z"
+        }
+      ],
+      "sales": [
+        {
+          "id": "sal-1",
+          "customerName": "Hasan Store",
+          "customerEntity": "Hasan General Store",
+          "phone": "+880 1611-998877",
+          "date": "2026-10-12",
+          "productId": "prod-rice",
+          "quantity": 350,
+          "totalPrice": 28700,
+          "payments": {
+            "cash": 15000,
+            "bank": 5000,
+            "bkash": 3700,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 5000
+          },
+          "expectedCollectionDate": "2026-10-25",
+          "createdAt": "2026-10-12T14:00:00Z",
+          "updatedAt": "2026-10-12T14:00:00Z"
+        },
+        {
+          "id": "sal-2",
+          "customerName": "Nadia Traders",
+          "customerEntity": "Nadia Mart",
+          "phone": "+880 1722-112233",
+          "date": "2026-11-28",
+          "productId": "prod-oil",
+          "quantity": 35,
+          "totalPrice": 35000,
+          "payments": {
+            "cash": 12000,
+            "bank": 8000,
+            "bkash": 5000,
+            "otherMfs": {
+              "nagad": 2000
+            },
+            "credit": 8000
+          },
+          "expectedCollectionDate": "2026-12-01",
+          "createdAt": "2026-11-28T12:00:00Z",
+          "updatedAt": "2026-11-28T12:00:00Z"
+        },
+        {
+          "id": "sal-3",
+          "customerName": "Rafiq Construction",
+          "customerEntity": "Rafiq Builders",
+          "phone": "+880 1833-445566",
+          "date": "2026-11-30",
+          "productId": "prod-cement",
+          "quantity": 40,
+          "totalPrice": 24400,
+          "payments": {
+            "cash": 10000,
+            "bank": 6400,
+            "bkash": 3000,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 5000
+          },
+          "expectedCollectionDate": "2026-12-07",
+          "createdAt": "2026-11-30T10:15:00Z",
+          "updatedAt": "2026-11-30T10:15:00Z"
+        },
+        {
+          "id": "sal-4",
+          "customerName": "Mizan Grocery",
+          "customerEntity": "Mizan Vai Store",
+          "phone": "+880 1922-334411",
+          "date": "2026-10-20",
+          "productId": "prod-sugar",
+          "quantity": 100,
+          "totalPrice": 13800,
+          "payments": {
+            "cash": 8000,
+            "bank": 0,
+            "bkash": 1800,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 4000
+          },
+          "expectedCollectionDate": "2026-11-28",
+          "createdAt": "2026-10-20T16:30:00Z",
+          "updatedAt": "2026-10-20T16:30:00Z"
+        }
+      ],
+      "settlements": [
+        {
+          "id": "set-1",
+          "kind": "ar",
+          "referenceId": "sal-1",
+          "date": "2026-10-26",
+          "amount": 5000,
+          "accountId": "bkash",
+          "note": "Full settlement via bKash",
+          "createdAt": "2026-10-26T15:00:00Z"
+        },
+        {
+          "id": "set-2",
+          "kind": "ap",
+          "referenceId": "pur-1",
+          "date": "2026-11-01",
+          "amount": 6000,
+          "accountId": "bank",
+          "note": "Partial payment to Karim Agro",
+          "createdAt": "2026-11-01T11:20:00Z"
+        }
+      ],
+      "expenses": [
+        {
+          "id": "exp-1",
+          "categoryId": "rent",
+          "categoryName": "Rent",
+          "monthKey": "2026-10",
+          "date": "2026-10-03",
+          "totalAmount": 30000,
+          "isAdvanceRent": true,
+          "advanceMonths": 2,
+          "payments": {
+            "cash": 0,
+            "bank": 30000,
+            "bkash": 0,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 0
+          },
+          "note": "2-month shop rent paid in advance",
+          "createdAt": "2026-10-03T09:00:00Z",
+          "updatedAt": "2026-10-03T09:00:00Z"
+        },
+        {
+          "id": "exp-2",
+          "categoryId": "salary",
+          "categoryName": "Salary",
+          "monthKey": "2026-10",
+          "date": "2026-10-28",
+          "totalAmount": 18000,
+          "payments": {
+            "cash": 18000,
+            "bank": 0,
+            "bkash": 0,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 0
+          },
+          "note": "Staff monthly salary",
+          "createdAt": "2026-10-28T18:00:00Z",
+          "updatedAt": "2026-10-28T18:00:00Z"
+        },
+        {
+          "id": "exp-3",
+          "categoryId": "salary",
+          "categoryName": "Salary",
+          "monthKey": "2026-11",
+          "date": "2026-11-30",
+          "totalAmount": 18000,
+          "payments": {
+            "cash": 10000,
+            "bank": 0,
+            "bkash": 0,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 8000
+          },
+          "note": "Current month staff salary (partly payable)",
+          "createdAt": "2026-11-30T09:45:00Z",
+          "updatedAt": "2026-11-30T09:45:00Z"
+        },
+        {
+          "id": "exp-4",
+          "categoryId": "wages",
+          "categoryName": "Wages",
+          "monthKey": "2026-11",
+          "date": "2026-11-29",
+          "totalAmount": 3500,
+          "payments": {
+            "cash": 3500,
+            "bank": 0,
+            "bkash": 0,
+            "otherMfs": {
+              "nagad": 0
+            },
+            "credit": 0
+          },
+          "note": "Loading & unloading labour",
+          "createdAt": "2026-11-29T17:00:00Z",
+          "updatedAt": "2026-11-29T17:00:00Z"
+        }
+      ],
+      "transfers": [
+        {
+          "id": "tr-1",
+          "fromAccount": "cash",
+          "toAccount": "bank",
+          "amount": 15000,
+          "date": "2026-11-29",
+          "note": "Evening cash deposit to Islami Bank",
+          "createdAt": "2026-11-29T16:10:00Z"
+        }
+      ],
+      "balanceAdjustments": [],
+      "dailyTargetAdjustments": [],
+      "auditLog": [
+        {
+          "id": "audit-seed-1",
+          "timestamp": "2026-11-30T07:03:57.986Z",
+          "action": "create",
+          "entityType": "Workspace",
+          "summary": "Demo merchant ledger loaded for Bismillah Hardware & Traders"
+        }
+      ],
+      "lastModifiedAt": "2026-11-30T07:03:57.986Z"
+    }
+  },
+  "ledgersByBusiness": {
+    "usr_demo_bismillah": {
+      "biz_default": {
+        "profile": {
+          "businessName": "Bismillah Hardware & Traders",
+          "phone": "+880 1711-245890",
+          "mfsAccounts": [
+            {
+              "id": "bkash",
+              "name": "bKash",
+              "nameBn": "বিকাশ",
+              "enabled": true,
+              "isDefault": true
+            },
+            {
+              "id": "nagad",
+              "name": "Nagad",
+              "nameBn": "নগদ",
+              "enabled": true
+            },
+            {
+              "id": "rocket",
+              "name": "Rocket",
+              "nameBn": "রকেট",
+              "enabled": false
+            }
+          ],
+          "language": "en",
+          "theme": "emerald",
+          "setupCompleted": true,
+          "initialMonthKey": "2026-10",
+          "customHolidays": {},
+          "removedDefaultHolidays": {},
+          "expenseCategories": [
+            {
+              "id": "rent",
+              "name": "Rent",
+              "nameBn": "ভাড়া",
+              "isDefault": true,
+              "isRecurring": true
+            },
+            {
+              "id": "salary",
+              "name": "Salary",
+              "nameBn": "বেতন",
+              "isDefault": true,
+              "isRecurring": true
+            },
+            {
+              "id": "wages",
+              "name": "Wages",
+              "nameBn": "মজুরি",
+              "isDefault": true,
+              "isRecurring": true
+            },
+            {
+              "id": "taxes",
+              "name": "Taxes",
+              "nameBn": "কর",
+              "isDefault": true,
+              "isRecurring": true
+            },
+            {
+              "id": "commission",
+              "name": "Commission",
+              "nameBn": "কমিশন",
+              "isDefault": true,
+              "isRecurring": true
+            }
+          ]
+        },
+        "products": [
+          {
+            "id": "prod-rice",
+            "name": "Miniket Rice (50kg Sack)",
+            "unit": "KG",
+            "createdAt": "2026-10-01T08:00:00Z"
+          },
+          {
+            "id": "prod-oil",
+            "name": "Soybean Oil (5L Bottle)",
+            "unit": "Piece",
+            "createdAt": "2026-10-01T08:01:00Z"
+          },
+          {
+            "id": "prod-cement",
+            "name": "Portland Cement Bag",
+            "unit": "Piece",
+            "createdAt": "2026-10-01T08:02:00Z"
+          },
+          {
+            "id": "prod-sugar",
+            "name": "Refined Sugar",
+            "unit": "KG",
+            "createdAt": "2026-10-01T08:03:00Z"
+          }
+        ],
+        "openingBalances": {
+          "monthKey": "2026-10",
+          "cash": 85000,
+          "cashNote": "Shop cash drawer opening",
+          "bank": 240000,
+          "bankNote": "Islami Bank Current A/C",
+          "bkash": 42000,
+          "bkashNote": "Merchant bKash wallet",
+          "otherMfs": {
+            "nagad": {
+              "amount": 18500,
+              "note": "Nagad merchant wallet"
+            }
+          }
+        },
+        "openingInventory": [
+          {
+            "id": "open-rice",
+            "productId": "prod-rice",
+            "monthKey": "2026-10",
+            "quantity": 600,
+            "totalCost": 39000,
+            "date": "2026-10-01"
+          },
+          {
+            "id": "open-oil",
+            "productId": "prod-oil",
+            "monthKey": "2026-10",
+            "quantity": 80,
+            "totalCost": 68000,
+            "date": "2026-10-01"
+          },
+          {
+            "id": "open-cement",
+            "productId": "prod-cement",
+            "monthKey": "2026-10",
+            "quantity": 120,
+            "totalCost": 60000,
+            "date": "2026-10-01"
+          }
+        ],
+        "purchases": [
+          {
+            "id": "pur-1",
+            "supplierName": "Karim Agro Mills",
+            "supplierEntity": "Karim Enterprise",
+            "phone": "+880 1812-334455",
+            "date": "2026-10-06",
+            "productId": "prod-rice",
+            "quantity": 400,
+            "totalPrice": 28000,
+            "payments": {
+              "cash": 10000,
+              "bank": 8000,
+              "bkash": 0,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 10000
+            },
+            "expectedPaymentDate": "2026-11-02",
+            "createdAt": "2026-10-06T10:00:00Z",
+            "updatedAt": "2026-10-06T10:00:00Z"
+          },
+          {
+            "id": "pur-2",
+            "supplierName": "Meghna Edible Oil Co.",
+            "supplierEntity": "Meghna Distributors",
+            "phone": "+880 1911-778899",
+            "date": "2026-11-01",
+            "productId": "prod-oil",
+            "quantity": 60,
+            "totalPrice": 54000,
+            "payments": {
+              "cash": 14000,
+              "bank": 20000,
+              "bkash": 5000,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 15000
+            },
+            "expectedPaymentDate": "2026-12-02",
+            "createdAt": "2026-11-01T09:30:00Z",
+            "updatedAt": "2026-11-01T09:30:00Z"
+          },
+          {
+            "id": "pur-3",
+            "supplierName": "Padma Sugar Refinery",
+            "supplierEntity": "Padma Trading",
+            "phone": "+880 1755-667788",
+            "date": "2026-10-15",
+            "productId": "prod-sugar",
+            "quantity": 250,
+            "totalPrice": 30000,
+            "payments": {
+              "cash": 15000,
+              "bank": 0,
+              "bkash": 5000,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 10000
+            },
+            "expectedPaymentDate": "2026-11-27",
+            "createdAt": "2026-10-15T11:00:00Z",
+            "updatedAt": "2026-10-15T11:00:00Z"
+          }
+        ],
+        "sales": [
+          {
+            "id": "sal-1",
+            "customerName": "Hasan Store",
+            "customerEntity": "Hasan General Store",
+            "phone": "+880 1611-998877",
+            "date": "2026-10-12",
+            "productId": "prod-rice",
+            "quantity": 350,
+            "totalPrice": 28700,
+            "payments": {
+              "cash": 15000,
+              "bank": 5000,
+              "bkash": 3700,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 5000
+            },
+            "expectedCollectionDate": "2026-10-25",
+            "createdAt": "2026-10-12T14:00:00Z",
+            "updatedAt": "2026-10-12T14:00:00Z"
+          },
+          {
+            "id": "sal-2",
+            "customerName": "Nadia Traders",
+            "customerEntity": "Nadia Mart",
+            "phone": "+880 1722-112233",
+            "date": "2026-11-28",
+            "productId": "prod-oil",
+            "quantity": 35,
+            "totalPrice": 35000,
+            "payments": {
+              "cash": 12000,
+              "bank": 8000,
+              "bkash": 5000,
+              "otherMfs": {
+                "nagad": 2000
+              },
+              "credit": 8000
+            },
+            "expectedCollectionDate": "2026-12-01",
+            "createdAt": "2026-11-28T12:00:00Z",
+            "updatedAt": "2026-11-28T12:00:00Z"
+          },
+          {
+            "id": "sal-3",
+            "customerName": "Rafiq Construction",
+            "customerEntity": "Rafiq Builders",
+            "phone": "+880 1833-445566",
+            "date": "2026-11-30",
+            "productId": "prod-cement",
+            "quantity": 40,
+            "totalPrice": 24400,
+            "payments": {
+              "cash": 10000,
+              "bank": 6400,
+              "bkash": 3000,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 5000
+            },
+            "expectedCollectionDate": "2026-12-07",
+            "createdAt": "2026-11-30T10:15:00Z",
+            "updatedAt": "2026-11-30T10:15:00Z"
+          },
+          {
+            "id": "sal-4",
+            "customerName": "Mizan Grocery",
+            "customerEntity": "Mizan Vai Store",
+            "phone": "+880 1922-334411",
+            "date": "2026-10-20",
+            "productId": "prod-sugar",
+            "quantity": 100,
+            "totalPrice": 13800,
+            "payments": {
+              "cash": 8000,
+              "bank": 0,
+              "bkash": 1800,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 4000
+            },
+            "expectedCollectionDate": "2026-11-28",
+            "createdAt": "2026-10-20T16:30:00Z",
+            "updatedAt": "2026-10-20T16:30:00Z"
+          }
+        ],
+        "settlements": [
+          {
+            "id": "set-1",
+            "kind": "ar",
+            "referenceId": "sal-1",
+            "date": "2026-10-26",
+            "amount": 5000,
+            "accountId": "bkash",
+            "note": "Full settlement via bKash",
+            "createdAt": "2026-10-26T15:00:00Z"
+          },
+          {
+            "id": "set-2",
+            "kind": "ap",
+            "referenceId": "pur-1",
+            "date": "2026-11-01",
+            "amount": 6000,
+            "accountId": "bank",
+            "note": "Partial payment to Karim Agro",
+            "createdAt": "2026-11-01T11:20:00Z"
+          }
+        ],
+        "expenses": [
+          {
+            "id": "exp-1",
+            "categoryId": "rent",
+            "categoryName": "Rent",
+            "monthKey": "2026-10",
+            "date": "2026-10-03",
+            "totalAmount": 30000,
+            "isAdvanceRent": true,
+            "advanceMonths": 2,
+            "payments": {
+              "cash": 0,
+              "bank": 30000,
+              "bkash": 0,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 0
+            },
+            "note": "2-month shop rent paid in advance",
+            "createdAt": "2026-10-03T09:00:00Z",
+            "updatedAt": "2026-10-03T09:00:00Z"
+          },
+          {
+            "id": "exp-2",
+            "categoryId": "salary",
+            "categoryName": "Salary",
+            "monthKey": "2026-10",
+            "date": "2026-10-28",
+            "totalAmount": 18000,
+            "payments": {
+              "cash": 18000,
+              "bank": 0,
+              "bkash": 0,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 0
+            },
+            "note": "Staff monthly salary",
+            "createdAt": "2026-10-28T18:00:00Z",
+            "updatedAt": "2026-10-28T18:00:00Z"
+          },
+          {
+            "id": "exp-3",
+            "categoryId": "salary",
+            "categoryName": "Salary",
+            "monthKey": "2026-11",
+            "date": "2026-11-30",
+            "totalAmount": 18000,
+            "payments": {
+              "cash": 10000,
+              "bank": 0,
+              "bkash": 0,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 8000
+            },
+            "note": "Current month staff salary (partly payable)",
+            "createdAt": "2026-11-30T09:45:00Z",
+            "updatedAt": "2026-11-30T09:45:00Z"
+          },
+          {
+            "id": "exp-4",
+            "categoryId": "wages",
+            "categoryName": "Wages",
+            "monthKey": "2026-11",
+            "date": "2026-11-29",
+            "totalAmount": 3500,
+            "payments": {
+              "cash": 3500,
+              "bank": 0,
+              "bkash": 0,
+              "otherMfs": {
+                "nagad": 0
+              },
+              "credit": 0
+            },
+            "note": "Loading & unloading labour",
+            "createdAt": "2026-11-29T17:00:00Z",
+            "updatedAt": "2026-11-29T17:00:00Z"
+          }
+        ],
+        "transfers": [
+          {
+            "id": "tr-1",
+            "fromAccount": "cash",
+            "toAccount": "bank",
+            "amount": 15000,
+            "date": "2026-11-29",
+            "note": "Evening cash deposit to Islami Bank",
+            "createdAt": "2026-11-29T16:10:00Z"
+          }
+        ],
+        "balanceAdjustments": [],
+        "dailyTargetAdjustments": [],
+        "auditLog": [
+          {
+            "id": "audit-seed-1",
+            "timestamp": "2026-11-30T07:03:57.986Z",
+            "action": "create",
+            "entityType": "Workspace",
+            "summary": "Demo merchant ledger loaded for Bismillah Hardware & Traders"
+          }
+        ],
+        "lastModifiedAt": "2026-11-30T07:03:57.986Z"
+      }
+    }
+  },
+  "activeBusinessByUser": {
+    "usr_demo_bismillah": "biz_default"
+  },
+  "deletedIds": {
+    "usr_demo_bismillah": {}
+  },
+  "deletedIdsByBusiness": {
+    "usr_demo_bismillah": {
+      "biz_default": {}
+    }
+  },
+  "resetTokens": {}
+}

@@ -9,6 +9,8 @@ interface Props {
   onChange: (next: PaymentAllocation) => void;
   mfsAccounts: MfsAccount[];
   creditLabel: string;
+  allCreditLabel?: string;
+  putBalanceCreditLabel?: string;
   cashLabel: string;
   bankLabel: string;
   bkashLabel: string;
@@ -22,6 +24,8 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
   onChange,
   mfsAccounts,
   creditLabel,
+  allCreditLabel,
+  putBalanceCreditLabel,
   cashLabel,
   bankLabel,
   bkashLabel,
@@ -32,6 +36,7 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
   const otherMfsIds = otherMfs.map((m) => m.id);
   const allocated = sumPaymentAllocation(value, otherMfsIds);
   const diff = round2(totalAmount - allocated);
+  const hasPartialAmount = allocated > 0.005 && Math.abs(diff) > 0.01;
 
   const setNum = (field: 'cash' | 'bank' | 'bkash' | 'credit', raw: string) => {
     const num = Math.max(0, Number(raw) || 0);
@@ -86,18 +91,18 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
             onClick={() => fillRemainderTo('cash')}
             className="px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
           >
-            {diff === 0
-              ? lang === 'bn' ? 'সম্পূর্ণ নগদ' : 'All Cash'
-              : lang === 'bn' ? 'বাকি নগদে দিন' : 'Put Balance in Cash'}
+            {hasPartialAmount
+              ? lang === 'bn' ? 'বাকি নগদে দিন' : 'Put Balance in Cash'
+              : lang === 'bn' ? 'সম্পূর্ণ নগদ' : 'All Cash'}
           </button>
           <button
             type="button"
             onClick={() => fillRemainderTo('credit')}
             className="px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
           >
-            {diff === 0
-              ? lang === 'bn' ? 'সম্পূর্ণ বাকি' : 'All Credit'
-              : lang === 'bn' ? 'বাকি অংশ বকেয়া' : 'Put Balance in Credit'}
+            {hasPartialAmount
+              ? putBalanceCreditLabel || (lang === 'bn' ? 'বাকি অংশ বকেয়া' : 'Put Balance in Credit')
+              : allCreditLabel || (lang === 'bn' ? 'সম্পূর্ণ বাকি' : 'All Credit')}
           </button>
         </div>
       </div>

@@ -17,6 +17,8 @@ export const THEME_PALETTES: Array<{
 
 interface Props {
   initialProfile: BusinessProfile;
+  isAdditionalBusiness?: boolean;
+  onCancel?: () => void;
   onComplete: (profile: BusinessProfile) => void;
   onPreviewTheme: (theme: ThemeId) => void;
   onPreviewLang: (lang: Language) => void;
@@ -24,6 +26,8 @@ interface Props {
 
 export const BusinessSetupWizard: React.FC<Props> = ({
   initialProfile,
+  isAdditionalBusiness = false,
+  onCancel,
   onComplete,
   onPreviewTheme,
   onPreviewLang,
@@ -104,18 +108,33 @@ export const BusinessSetupWizard: React.FC<Props> = ({
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] py-8 px-4 sm:px-6 flex items-center justify-center">
       <div className="w-full max-w-xl rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-sm">
-        <div className="mb-6">
-          <p className="text-xs font-medium text-[var(--accent-ink)]">
-            {language === 'bn' ? 'ধাপ ১ · প্রাথমিক ব্যবসা সেটআপ' : 'Step 1 · Initial Business Setup'}
-          </p>
-          <h1 className="mt-1 text-2xl font-bold text-[var(--text-primary)]">
-            {language === 'bn' ? 'আপনার ব্যবসার তথ্য দিন' : 'Set up your business profile'}
-          </h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            {language === 'bn'
-              ? 'এই তথ্যগুলো পরবর্তীতে যেকোনো সময় সেটিংস থেকে পরিবর্তন করা যাবে।'
-              : 'All details can be updated anytime from User & Settings.'}
-          </p>
+        <div className="mb-6 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-[var(--accent-ink)]">
+              {isAdditionalBusiness
+                ? language === 'bn' ? 'নতুন ব্যবসা যোগ' : 'Add Another Business Workspace'
+                : language === 'bn' ? 'ধাপ ১ · প্রাথমিক ব্যবসা সেটআপ' : 'Step 1 · Initial Business Setup'}
+            </p>
+            <h1 className="mt-1 text-2xl font-bold text-[var(--text-primary)]">
+              {isAdditionalBusiness
+                ? language === 'bn' ? 'নতুন ব্যবসার তথ্য দিন' : 'Create a new business ledger'
+                : language === 'bn' ? 'আপনার ব্যবসার তথ্য দিন' : 'Set up your business profile'}
+            </h1>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              {language === 'bn'
+                ? 'এই তথ্যগুলো পরবর্তীতে যেকোনো সময় সেটিংস থেকে পরিবর্তন করা যাবে।'
+                : 'All details can be updated anytime from User & Settings.'}
+            </p>
+          </div>
+          {isAdditionalBusiness && onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer shrink-0"
+            >
+              {language === 'bn' ? 'বাতিল' : 'Cancel'}
+            </button>
+          )}
         </div>
 
         {error && (

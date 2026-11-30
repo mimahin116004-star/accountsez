@@ -1,4 +1,4 @@
-import type { LedgerData, UserAccount } from '../types/ledger';
+import type { BusinessProfile, BusinessWorkspaceSummary, LedgerData, UserAccount } from '../types/ledger';
 import { createDemoLedger, createEmptyLedger } from './demoSeed';
 import { idbGet, idbSet } from './offlineDb';
 
@@ -23,20 +23,30 @@ interface LocalResetRecord {
 interface LocalAuthStore {
   users: Record<string, LocalUserRecord>;
   ledgers: Record<string, LedgerData>;
+  ledgersByBusiness: Record<string, Record<string, LedgerData>>;
+  activeBusinessByUser: Record<string, string>;
   resets: Record<string, LocalResetRecord>;
 }
 
 const LOCAL_STORE_KEY = 'local_auth_ledger_store_v1';
 
 // In-memory fallback if IndexedDB is blocked in private browsing
-let memoryStore: LocalAuthStore = { users: {}, ledgers: {}, resets: {} };
+let memoryStore: LocalAuthStore = {
+  users: {},
+  ledgers: {},
+  ledgersByBusiness: {},
+  activeBusinessByUser: {},
+  resets: {},
+};
 
 async function loadLocalStore(): Promise<LocalAuthStore> {
-  const stored = await idbGet<LocalAuthStore>(LOCAL_STORE_KEY);
+  const stored = await idbGet<Partial<LocalAuthStore>>(LOCAL_STORE_KEY);
   if (stored && typeof stored === 'object') {
     memoryStore = {
       users: stored.users || {},
       ledgers: stored.ledgers || {},
+      ledgersByBusiness: stored.ledgersByBusiness || {},
+      activeBusinessByUser: stored.activeBusinessByUser || {},
       resets: stored.resets || {},
     };
   }
@@ -46,6 +56,37 @@ async function loadLocalStore(): Promise<LocalAuthStore> {
 async function saveLocalStore(store: LocalAuthStore): Promise<void> {
   memoryStore = store;
   await idbSet(LOCAL_STORE_KEY, store);
+}
+
+function getLocalUserWorkspaces(store: LocalAuthStore, userId: string, createDemoIfMissing = false): {
+  activeBusinessId: string;
+  businesses: BusinessWorkspaceSummary[];
+  ledger: LedgerData;
+} {
+  if (!store.ledgersByBusiness[userId] || Object.keys(store.ledgersByBusiness[userId]).length === 0) {
+    const initial =
+      store.ledgers[userId] ||
+      (createDemoIfMissing ? createDemoLedger() : createEmptyLedger({ setupCompleted: false }));
+    store.ledgersByBusiness[userId] = { biz_default: initial };
+  }
+  const bizMap = store.ledgersByBusiness[userId];
+  let activeBusinessId = store.activeBusinessByUser[userId];
+  if (!activeBusinessId || !bizMap[activeBusinessId]) {
+    activeBusinessId = Object.keys(bizMap)[0] || 'biz_default';
+    store.activeBusinessByUser[userId] = activeBusinessId;
+  }
+  const businesses: BusinessWorkspaceSummary[] = Object.entries(bizMap).map(([id, l]) => ({
+    id,
+    businessName: l.profile.businessName || '',
+    theme: l.profile.theme || 'emerald',
+    language: l.profile.language || 'en',
+    setupCompleted: !!l.profile.setupCompleted,
+  }));
+  return {
+    activeBusinessId,
+    businesses,
+    ledger: bizMap[activeBusinessId],
+  };
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -106,6 +147,8 @@ async function derivePasswordHash(
 export async function localDemoAuth(): Promise<{
   token: string;
   user: UserAccount;
+  activeBusinessId: string;
+  businesses: BusinessWorkspaceSummary[];
   ledger: LedgerData;
 }> {
   const store = await loadLocalStore();
@@ -123,17 +166,21 @@ export async function localDemoAuth(): Promise<{
       saltHex,
       createdAt: new Date().toISOString(),
     };
+    const demo = createDemoLedger();
     store.users[email] = userRec;
-    store.ledgers[userId] = createDemoLedger();
-    await saveLocalStore(store);
-  } else if (!store.ledgers[userRec.id]) {
-    store.ledgers[userRec.id] = createDemoLedger();
+    store.ledgers[userId] = demo;
+    store.ledgersByBusiness[userId] = { biz_default: demo };
+    store.activeBusinessByUser[userId] = 'biz_default';
     await saveLocalStore(store);
   }
+  const ws = getLocalUserWorkspaces(store, userRec.id, true);
+  await saveLocalStore(store);
   return {
     token: LOCAL_OFFLINE_TOKEN,
     user: { id: userRec.id, fullName: userRec.fullName, email: userRec.email },
-    ledger: store.ledgers[userRec.id],
+    activeBusinessId: ws.activeBusinessId,
+    businesses: ws.businesses,
+    ledger: ws.ledger,
   };
 }
 
@@ -142,7 +189,19 @@ export async function localRegister(params: {
   email: string;
   password: string;
   confirmPassword: string;
-}): Promise<{ ok: true; data: { token: string; user: UserAccount; ledger: LedgerData } } | { ok: false; error: string }> {
+}): Promise<
+  | {
+      ok: true;
+      data: {
+        token: string;
+        user: UserAccount;
+        activeBusinessId: string;
+        businesses: BusinessWorkspaceSummary[];
+        ledger: LedgerData;
+      };
+    }
+  | { ok: false; error: string }
+> {
   const fullName = params.fullName.trim();
   const email = params.email.trim().toLowerCase();
   if (!fullName) return { ok: false, error: 'Full name is required' };
@@ -174,14 +233,19 @@ export async function localRegister(params: {
   const ledger = createEmptyLedger({ setupCompleted: false });
   store.users[email] = userRec;
   store.ledgers[userId] = ledger;
+  store.ledgersByBusiness[userId] = { biz_default: ledger };
+  store.activeBusinessByUser[userId] = 'biz_default';
   await saveLocalStore(store);
 
+  const ws = getLocalUserWorkspaces(store, userId);
   return {
     ok: true,
     data: {
       token: LOCAL_OFFLINE_TOKEN,
       user: { id: userRec.id, fullName: userRec.fullName, email: userRec.email },
-      ledger,
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
     },
   };
 }
@@ -189,7 +253,19 @@ export async function localRegister(params: {
 export async function localLogin(params: {
   email: string;
   password: string;
-}): Promise<{ ok: true; data: { token: string; user: UserAccount; ledger: LedgerData } } | { ok: false; error: string }> {
+}): Promise<
+  | {
+      ok: true;
+      data: {
+        token: string;
+        user: UserAccount;
+        activeBusinessId: string;
+        businesses: BusinessWorkspaceSummary[];
+        ledger: LedgerData;
+      };
+    }
+  | { ok: false; error: string }
+> {
   const email = params.email.trim().toLowerCase();
   if (!email || !params.password) {
     return { ok: false, error: 'Email and password are required' };
@@ -206,13 +282,15 @@ export async function localLogin(params: {
     return { ok: false, error: 'Invalid email or password' };
   }
 
-  const ledger = store.ledgers[userRec.id] || createEmptyLedger({ setupCompleted: false });
+  const ws = getLocalUserWorkspaces(store, userRec.id);
   return {
     ok: true,
     data: {
       token: LOCAL_OFFLINE_TOKEN,
       user: { id: userRec.id, fullName: userRec.fullName, email: userRec.email },
-      ledger,
+      activeBusinessId: ws.activeBusinessId,
+      businesses: ws.businesses,
+      ledger: ws.ledger,
     },
   };
 }
@@ -336,8 +414,65 @@ export async function localChangePassword(params: {
   return { ok: true };
 }
 
-export async function localSaveUserLedger(userId: string, ledger: LedgerData): Promise<void> {
+export async function localSaveUserLedger(
+  userId: string,
+  ledger: LedgerData,
+  businessId?: string
+): Promise<void> {
   const store = await loadLocalStore();
-  store.ledgers[userId] = ledger;
+  if (!store.ledgersByBusiness[userId]) {
+    store.ledgersByBusiness[userId] = {};
+  }
+  const targetId = businessId || store.activeBusinessByUser[userId] || 'biz_default';
+  store.ledgersByBusiness[userId][targetId] = ledger;
+  store.activeBusinessByUser[userId] = targetId;
+  if (targetId === 'biz_default') {
+    store.ledgers[userId] = ledger;
+  }
   await saveLocalStore(store);
+}
+
+export async function localCreateBusiness(
+  userId: string,
+  profile: Partial<BusinessProfile>
+): Promise<{
+  activeBusinessId: string;
+  businesses: BusinessWorkspaceSummary[];
+  ledger: LedgerData;
+}> {
+  const store = await loadLocalStore();
+  getLocalUserWorkspaces(store, userId);
+  const newBizId = `biz_${Date.now()}_${bytesToHex(crypto.getRandomValues(new Uint8Array(3)))}`;
+  const newLedger = createEmptyLedger({
+    businessName: profile.businessName || '',
+    phone: profile.phone || '',
+    mfsAccounts: profile.mfsAccounts,
+    language: profile.language || 'en',
+    theme: profile.theme || 'emerald',
+    setupCompleted: !!profile.setupCompleted,
+  });
+  store.ledgersByBusiness[userId][newBizId] = newLedger;
+  store.activeBusinessByUser[userId] = newBizId;
+  await saveLocalStore(store);
+  return getLocalUserWorkspaces(store, userId);
+}
+
+export async function localSwitchBusiness(
+  userId: string,
+  businessId: string
+): Promise<{
+  ok: true;
+  activeBusinessId: string;
+  businesses: BusinessWorkspaceSummary[];
+  ledger: LedgerData;
+} | { ok: false; error: string }> {
+  const store = await loadLocalStore();
+  getLocalUserWorkspaces(store, userId);
+  if (!store.ledgersByBusiness[userId]?.[businessId]) {
+    return { ok: false, error: 'Business not found' };
+  }
+  store.activeBusinessByUser[userId] = businessId;
+  await saveLocalStore(store);
+  const ws = getLocalUserWorkspaces(store, userId);
+  return { ok: true, ...ws };
 }

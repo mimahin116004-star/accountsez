@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Edit2, Plus, Trash2 } from 'lucide-react';
-import type { Language, LedgerData, PaymentAllocation, Product, PurchaseTransaction, UnitType } from '../types/ledger';
+import type { Language, LedgerData, PaymentAllocation, Product, PurchaseTransaction, SavedParty, UnitType } from '../types/ledger';
 import {
+  allocateInvoicePayments,
   ComputedLedgerState,
   emptyPaymentAllocation,
   round2,
@@ -9,15 +10,31 @@ import {
 } from '../utils/accounting';
 import { getDhakaToday } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 import { UnitSelector } from './UnitSelector';
+
+interface PurchaseLineDraft {
+  key: string;
+  isNewProduct: boolean;
+  productId: string;
+  newGoodName: string;
+  newGoodUnit: UnitType;
+  quantity: string;
+  totalPrice: string;
+}
 
 interface Props {
   ledger: LedgerData;
   ledgerState: ComputedLedgerState;
   selectedMonth: string;
   lang: Language;
-  onSavePurchase: (purchase: PurchaseTransaction, isEdit: boolean, newProduct?: Product) => void;
+  onSavePurchases: (
+    purchases: PurchaseTransaction[],
+    isEdit: boolean,
+    newProducts: Product[],
+    supplierInfo?: { name: string; entityName?: string; phone?: string }
+  ) => void;
   onDeletePurchase: (purchaseId: string) => void;
   onGoToInventory: () => void;
 }
@@ -27,80 +44,142 @@ export const PurchasesView: React.FC<Props> = ({
   ledgerState,
   selectedMonth,
   lang,
-  onSavePurchase,
+  onSavePurchases,
   onDeletePurchase,
 }) => {
   const mfsAccounts = ledger.profile.mfsAccounts;
   const otherMfsIds = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash').map((m) => m.id);
+
+  const makeLine = (preferNew = ledger.products.length === 0): PurchaseLineDraft => ({
+    key: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    isNewProduct: preferNew,
+    productId: ledger.products[0]?.id || '',
+    newGoodName: '',
+    newGoodUnit: 'Piece',
+    quantity: '',
+    totalPrice: '',
+  });
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [supplierName, setSupplierName] = useState('');
   const [supplierEntity, setSupplierEntity] = useState('');
   const [phone, setPhone] = useState('');
   const [date, setDate] = useState(getDhakaToday());
-
-  // Existing product vs inline new product creation
-  const [isNewProduct, setIsNewProduct] = useState(ledger.products.length === 0);
-  const [productId, setProductId] = useState(ledger.products[0]?.id || '');
-  const [newGoodName, setNewGoodName] = useState('');
-  const [newGoodUnit, setNewGoodUnit] = useState<UnitType>('Piece');
-
-  const [quantity, setQuantity] = useState('');
-  const [totalPrice, setTotalPrice] = useState('');
+  const [lines, setLines] = useState<PurchaseLineDraft[]>(() => [makeLine()]);
   const [expectedPaymentDate, setExpectedPaymentDate] = useState('');
   const [payments, setPayments] = useState<PaymentAllocation>(() => emptyPaymentAllocation(mfsAccounts));
   const [error, setError] = useState('');
+  const [profileSupplierName, setProfileSupplierName] = useState<string | null>(null);
 
-  // Keep productId synced if products are added/deleted outside
-  useEffect(() => {
-    if (!isNewProduct && (!productId || !ledger.products.some((p) => p.id === productId))) {
-      if (ledger.products.length > 0) {
-        setProductId(ledger.products[0].id);
-      } else {
-        setIsNewProduct(true);
+  // Saved suppliers combined with historical suppliers (saved directory takes priority)
+  const knownSuppliers = useMemo<SavedParty[]>(() => {
+    const map = new Map<string, SavedParty>();
+    for (const p of ledger.purchases) {
+      const k = p.supplierName.trim().toLowerCase();
+      if (!k) continue;
+      const existing = map.get(k);
+      if (!existing || p.date >= existing.updatedAt) {
+        map.set(k, {
+          id: existing?.id || `sup_${k}`,
+          role: 'supplier',
+          name: p.supplierName,
+          entityName: p.supplierEntity || existing?.entityName,
+          phone: p.phone || existing?.phone,
+          updatedAt: p.date,
+        });
       }
     }
-  }, [ledger.products, productId, isNewProduct]);
+    for (const s of ledger.savedSuppliers || []) {
+      const k = s.name.trim().toLowerCase();
+      if (k) map.set(k, s);
+    }
+    return Array.from(map.values());
+  }, [ledger.purchases, ledger.savedSuppliers]);
 
-  const matchedExistingByName = isNewProduct && newGoodName.trim()
-    ? ledger.products.find((p) => p.name.trim().toLowerCase() === newGoodName.trim().toLowerCase())
-    : undefined;
+  const handleSupplierNameChange = (val: string) => {
+    setSupplierName(val);
+    const match = knownSuppliers.find((s) => s.name.trim().toLowerCase() === val.trim().toLowerCase());
+    if (match) {
+      setSupplierEntity(match.entityName || '');
+      setPhone(match.phone || '');
+    }
+  };
 
-  const selectedProduct = isNewProduct
-    ? matchedExistingByName || {
-        id: 'preview-new',
-        name: newGoodName.trim() || (lang === 'bn' ? 'নতুন পণ্য' : 'New Product'),
-        unit: newGoodUnit.trim() || 'Piece',
-        createdAt: '',
-      }
-    : ledger.products.find((p) => p.id === productId);
+  // Keep existing-product lines synced if products are added/deleted outside
+  useEffect(() => {
+    setLines((prev) =>
+      prev.map((line) => {
+        if (!line.isNewProduct && (!line.productId || !ledger.products.some((p) => p.id === line.productId))) {
+          if (ledger.products.length > 0) {
+            return { ...line, productId: ledger.products[0].id };
+          }
+          return { ...line, isNewProduct: true, productId: '' };
+        }
+        return line;
+      })
+    );
+  }, [ledger.products]);
 
-  const effectiveProductId = isNewProduct ? matchedExistingByName?.id || '' : productId;
-  const qtyNum = Math.max(0, Number(quantity) || 0);
-  const totalNum = Math.max(0, Number(totalPrice) || 0);
-
-  const currentStock = effectiveProductId
-    ? ledgerState.currentStockByProduct[effectiveProductId] || { quantity: 0, totalValue: 0, avgCost: 0 }
-    : { quantity: 0, totalValue: 0, avgCost: 0 };
-
-  // Adjust baseline if editing an existing purchase
   const editingOrig = editingId ? ledger.purchases.find((p) => p.id === editingId) : undefined;
-  const baseQty =
-    editingOrig && editingOrig.productId === effectiveProductId
-      ? Math.max(0, currentStock.quantity - editingOrig.quantity)
-      : currentStock.quantity;
-  const baseVal =
-    editingOrig && editingOrig.productId === effectiveProductId
-      ? Math.max(0, currentStock.totalValue - editingOrig.totalPrice)
-      : currentStock.totalValue;
 
-  const preview = useMemo(() => {
-    const unitCost = qtyNum > 0 ? totalNum / qtyNum : 0;
-    const newQty = round2(baseQty + qtyNum);
-    const newVal = round2(baseVal + totalNum);
-    const newAvgCost = newQty > 0 ? newVal / newQty : 0;
-    return { unitCost, newQty, newVal, newAvgCost };
-  }, [qtyNum, totalNum, baseQty, baseVal]);
+  const lineComputations = useMemo(() => {
+    return lines.map((line) => {
+      const matchedExisting =
+        line.isNewProduct && line.newGoodName.trim()
+          ? ledger.products.find(
+              (p) => p.name.trim().toLowerCase() === line.newGoodName.trim().toLowerCase()
+            )
+          : undefined;
+      const selectedProduct = line.isNewProduct
+        ? matchedExisting || {
+            id: 'preview-new',
+            name: line.newGoodName.trim() || (lang === 'bn' ? 'নতুন পণ্য' : 'New Product'),
+            unit: line.newGoodUnit.trim() || 'Piece',
+            createdAt: '',
+          }
+        : ledger.products.find((p) => p.id === line.productId);
+
+      const effectiveProductId = line.isNewProduct ? matchedExisting?.id || '' : line.productId;
+      const qtyNum = Math.max(0, Number(line.quantity) || 0);
+      const totalNum = Math.max(0, Number(line.totalPrice) || 0);
+
+      const currentStock = effectiveProductId
+        ? ledgerState.currentStockByProduct[effectiveProductId] || { quantity: 0, totalValue: 0, avgCost: 0 }
+        : { quantity: 0, totalValue: 0, avgCost: 0 };
+
+      const baseQty =
+        editingOrig && editingOrig.productId === effectiveProductId
+          ? Math.max(0, currentStock.quantity - editingOrig.quantity)
+          : currentStock.quantity;
+      const baseVal =
+        editingOrig && editingOrig.productId === effectiveProductId
+          ? Math.max(0, currentStock.totalValue - editingOrig.totalPrice)
+          : currentStock.totalValue;
+
+      const unitCost = qtyNum > 0 ? totalNum / qtyNum : 0;
+      const newQty = round2(baseQty + qtyNum);
+      const newVal = round2(baseVal + totalNum);
+      const newAvgCost = newQty > 0 ? newVal / newQty : 0;
+
+      return {
+        line,
+        matchedExisting,
+        selectedProduct,
+        effectiveProductId,
+        qtyNum,
+        totalNum,
+        unitCost,
+        newQty,
+        newVal,
+        newAvgCost,
+      };
+    });
+  }, [lines, ledger.products, ledgerState.currentStockByProduct, editingOrig, lang]);
+
+  const grandTotal = useMemo(
+    () => round2(lineComputations.reduce((sum, c) => sum + c.totalNum, 0)),
+    [lineComputations]
+  );
 
   const resetForm = () => {
     setEditingId(null);
@@ -108,11 +187,7 @@ export const PurchasesView: React.FC<Props> = ({
     setSupplierEntity('');
     setPhone('');
     setDate(getDhakaToday());
-    setIsNewProduct(ledger.products.length === 0);
-    setNewGoodName('');
-    setNewGoodUnit('Piece');
-    setQuantity('');
-    setTotalPrice('');
+    setLines([makeLine(ledger.products.length === 0)]);
     setExpectedPaymentDate('');
     setPayments(emptyPaymentAllocation(mfsAccounts));
     setError('');
@@ -124,10 +199,17 @@ export const PurchasesView: React.FC<Props> = ({
     setSupplierEntity(p.supplierEntity || '');
     setPhone(p.phone || '');
     setDate(p.date);
-    setIsNewProduct(false);
-    setProductId(p.productId);
-    setQuantity(String(p.quantity));
-    setTotalPrice(String(p.totalPrice));
+    setLines([
+      {
+        key: p.id,
+        isNewProduct: false,
+        productId: p.productId,
+        newGoodName: '',
+        newGoodUnit: 'Piece',
+        quantity: String(p.quantity),
+        totalPrice: String(p.totalPrice),
+      },
+    ]);
     setExpectedPaymentDate(p.expectedPaymentDate || '');
     setPayments({
       ...emptyPaymentAllocation(mfsAccounts),
@@ -136,6 +218,18 @@ export const PurchasesView: React.FC<Props> = ({
     });
     setError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const updateLine = (key: string, patch: Partial<PurchaseLineDraft>) => {
+    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  };
+
+  const handleAddProductLine = () => {
+    setLines((prev) => [...prev, makeLine(ledger.products.length === 0)]);
+  };
+
+  const handleRemoveLine = (key: string) => {
+    setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -147,79 +241,120 @@ export const PurchasesView: React.FC<Props> = ({
       return;
     }
 
-    let resolvedProductId = productId;
-    let newlyCreatedProduct: Product | undefined;
+    const newlyCreatedProducts: Product[] = [];
+    const resolvedProductIds: string[] = [];
 
-    if (isNewProduct) {
-      const trimmedName = newGoodName.trim();
-      const trimmedUnit = newGoodUnit.trim();
-      if (!trimmedName) {
-        setError(lang === 'bn' ? 'নতুন পণ্যের নাম লিখুন।' : 'Please enter the new goods name.');
+    for (let i = 0; i < lineComputations.length; i++) {
+      const comp = lineComputations[i];
+      const { line, matchedExisting, qtyNum, totalNum } = comp;
+      let resolvedId = line.productId;
+
+      if (line.isNewProduct) {
+        const trimmedName = line.newGoodName.trim();
+        const trimmedUnit = line.newGoodUnit.trim();
+        if (!trimmedName) {
+          setError(lang === 'bn' ? `পণ্য #${i + 1}: নতুন পণ্যের নাম লিখুন।` : `Item #${i + 1}: Please enter the new goods name.`);
+          return;
+        }
+        if (!trimmedUnit) {
+          setError(lang === 'bn' ? `পণ্য #${i + 1}: একক লিখুন।` : `Item #${i + 1}: Please select or enter a unit.`);
+          return;
+        }
+        const alreadyCreatedInBatch = newlyCreatedProducts.find(
+          (np) => np.name.trim().toLowerCase() === trimmedName.toLowerCase()
+        );
+        if (matchedExisting) {
+          resolvedId = matchedExisting.id;
+        } else if (alreadyCreatedInBatch) {
+          resolvedId = alreadyCreatedInBatch.id;
+        } else {
+          const newProd: Product = {
+            id: `prod_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+            name: trimmedName,
+            unit: trimmedUnit,
+            createdAt: new Date().toISOString(),
+          };
+          newlyCreatedProducts.push(newProd);
+          resolvedId = newProd.id;
+        }
+      } else if (!resolvedId || !ledger.products.some((p) => p.id === resolvedId)) {
+        setError(
+          lang === 'bn'
+            ? `পণ্য #${i + 1}: একটি পণ্য নির্বাচন করুন অথবা নতুন পণ্য লিখুন।`
+            : `Item #${i + 1}: Please select a product or add a new one.`
+        );
         return;
       }
-      if (!trimmedUnit) {
-        setError(lang === 'bn' ? 'পণ্যের একক (Unit) লিখুন বা নির্বাচন করুন।' : 'Please select or enter a unit.');
+
+      if (qtyNum <= 0 || totalNum <= 0) {
+        setError(
+          lang === 'bn'
+            ? `পণ্য #${i + 1}: পরিমাণ এবং মোট ক্রয় মূল্য ০-এর বেশি হতে হবে।`
+            : `Item #${i + 1}: Quantity and Total Purchase Price must be greater than zero.`
+        );
         return;
       }
-      if (matchedExistingByName) {
-        resolvedProductId = matchedExistingByName.id;
-      } else {
-        const newProd: Product = {
-          id: `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          name: trimmedName,
-          unit: trimmedUnit,
-          createdAt: new Date().toISOString(),
-        };
-        newlyCreatedProduct = newProd;
-        resolvedProductId = newProd.id;
-      }
-    } else if (!resolvedProductId || !ledger.products.some((p) => p.id === resolvedProductId)) {
-      setError(lang === 'bn' ? 'একটি পণ্য নির্বাচন করুন অথবা নতুন পণ্য লিখুন।' : 'Please select a product or add a new one.');
-      return;
-    }
-
-    if (qtyNum <= 0 || totalNum <= 0) {
-      setError(
-        lang === 'bn'
-          ? 'পরিমাণ এবং মোট ক্রয় মূল্য ০-এর বেশি হতে হবে।'
-          : 'Quantity and Total Purchase Price must be greater than zero.'
-      );
-      return;
+      resolvedProductIds.push(resolvedId);
     }
 
     const allocated = sumPaymentAllocation(payments, otherMfsIds);
-    if (Math.abs(allocated - totalNum) > 0.01) {
+    if (Math.abs(allocated - grandTotal) > 0.01) {
       setError(t('allocationMismatch', lang));
       return;
     }
 
     const now = new Date().toISOString();
-    const record: PurchaseTransaction = {
-      id: editingId || `pur_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      supplierName: supplierName.trim(),
-      supplierEntity: supplierEntity.trim() || undefined,
-      phone: phone.trim() || undefined,
-      date,
-      productId: resolvedProductId,
-      quantity: qtyNum,
-      totalPrice: round2(totalNum),
+    const perLinePayments = allocateInvoicePayments(
+      lineComputations.map((c) => ({ totalPrice: c.totalNum })),
       payments,
-      expectedPaymentDate: payments.credit > 0 && expectedPaymentDate ? expectedPaymentDate : undefined,
-      createdAt: editingOrig?.createdAt || now,
-      updatedAt: now,
-    };
+      otherMfsIds
+    );
+    const groupId = !editingId && lineComputations.length > 1 ? `inv_p_${Date.now()}` : editingOrig?.invoiceGroupId;
 
-    onSavePurchase(record, !!editingId, newlyCreatedProduct);
-    if (newlyCreatedProduct) {
-      setProductId(newlyCreatedProduct.id);
-    }
+    const records: PurchaseTransaction[] = lineComputations.map((c, idx) => {
+      const lp = perLinePayments[idx];
+      return {
+        id: editingId || `pur_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        invoiceGroupId: groupId,
+        supplierName: supplierName.trim(),
+        supplierEntity: supplierEntity.trim() || undefined,
+        phone: phone.trim() || undefined,
+        date,
+        productId: resolvedProductIds[idx],
+        quantity: c.qtyNum,
+        totalPrice: round2(c.totalNum),
+        payments: lp,
+        expectedPaymentDate: lp.credit > 0 && expectedPaymentDate ? expectedPaymentDate : undefined,
+        createdAt: editingOrig?.createdAt || now,
+        updatedAt: now,
+      };
+    });
+
+    onSavePurchases(records, !!editingId, newlyCreatedProducts, {
+      name: supplierName.trim(),
+      entityName: supplierEntity.trim() || undefined,
+      phone: phone.trim() || undefined,
+    });
     resetForm();
   };
 
   const monthSnap = ledgerState.months[selectedMonth];
   const monthPurchases = monthSnap?.purchases || [];
-  const summaryProd = ledger.products.find((p) => p.id === effectiveProductId) || ledger.products[0];
+  const primaryComp = lineComputations[0];
+  const summaryProd =
+    ledger.products.find((p) => p.id === primaryComp?.effectiveProductId) || ledger.products[0];
   const summaryStock = summaryProd ? ledgerState.currentStockByProduct[summaryProd.id] : undefined;
+
+  const tableTotals = useMemo(() => {
+    return monthPurchases.reduce(
+      (acc, p) => ({
+        qty: round2(acc.qty + p.quantity),
+        total: round2(acc.total + p.totalPrice),
+        credit: round2(acc.credit + (p.payments.credit || 0)),
+      }),
+      { qty: 0, total: 0, credit: 0 }
+    );
+  }, [monthPurchases]);
 
   return (
     <div className="space-y-6">
@@ -262,11 +397,20 @@ export const PurchasesView: React.FC<Props> = ({
               <input
                 id="pur-supplier"
                 type="text"
+                list="saved-suppliers-list"
                 required
                 value={supplierName}
-                onChange={(e) => setSupplierName(e.target.value)}
+                onChange={(e) => handleSupplierNameChange(e.target.value)}
+                placeholder={lang === 'bn' ? 'নাম লিখুন বা সেভ করা সরবরাহকারী বাছুন' : 'Type name or pick saved supplier'}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
               />
+              <datalist id="saved-suppliers-list">
+                {knownSuppliers.map((s) => (
+                  <option key={s.id} value={s.name}>
+                    {[s.entityName, s.phone].filter(Boolean).join(' · ')}
+                  </option>
+                ))}
+              </datalist>
             </div>
             <div>
               <label htmlFor="pur-entity" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
@@ -307,166 +451,219 @@ export const PurchasesView: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Goods selection or inline New Goods entry */}
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[var(--text-primary)]">
-                {t('goodsName', lang)} &amp; {t('unit', lang)} *
+          {/* Multi-Product Lines */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
+                {lang === 'bn' ? 'পণ্য সমূহ' : 'Products'} ({lines.length})
               </span>
-              {ledger.products.length > 0 && (
-                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsNewProduct(false);
-                      if (!productId && ledger.products[0]) {
-                        setProductId(ledger.products[0].id);
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
-                      !isNewProduct
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {lang === 'bn' ? 'বিদ্যমান পণ্য' : 'Existing Goods'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsNewProduct(true)}
-                    className={`px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                      isNewProduct
-                        ? 'bg-[var(--accent)] text-white'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? 'নতুন পণ্য লিখুন' : 'New Goods'}</span>
-                  </button>
-                </div>
+              {!editingId && (
+                <button
+                  type="button"
+                  onClick={handleAddProductLine}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('addProductLine', lang)}</span>
+                </button>
               )}
             </div>
 
-            {isNewProduct ? (
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
-                <div className="sm:col-span-7">
-                  <label htmlFor="pur-new-good" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    {lang === 'bn' ? 'নতুন পণ্যের নাম *' : 'New Goods Name *'}
-                  </label>
-                  <input
-                    id="pur-new-good"
-                    type="text"
-                    required
-                    value={newGoodName}
-                    onChange={(e) => setNewGoodName(e.target.value)}
-                    placeholder={lang === 'bn' ? 'যেমন: অলিভ অয়েল (৫০০ মিলি)' : 'e.g. Olive Oil (500ml Bottle)'}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
-                  />
-                  <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                    {matchedExistingByName
-                      ? lang === 'bn'
-                        ? `বিদ্যমান পণ্য "${matchedExistingByName.name}" (${matchedExistingByName.unit})-এর সাথে যুক্ত হবে।`
-                        : `Matches existing inventory item "${matchedExistingByName.name}" (${matchedExistingByName.unit}).`
-                      : lang === 'bn'
-                      ? 'সংরক্ষণ করলে পণ্যটি স্বয়ংক্রিয়ভাবে মজুদ তালিকায় (Inventory) যুক্ত হবে।'
-                      : 'Automatically added to your Inventory Valuation Sheet on save.'}
-                  </p>
-                </div>
-                <div className="sm:col-span-5">
-                  <label htmlFor="pur-new-unit" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    {t('unit', lang)} *
-                  </label>
-                  {matchedExistingByName ? (
-                    <div className="min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-center text-sm font-medium text-[var(--text-secondary)]">
-                      {matchedExistingByName.unit}
+            {lineComputations.map((comp, idx) => {
+              const { line, matchedExisting, selectedProduct } = comp;
+              return (
+                <div
+                  key={line.key}
+                  className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-4 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      {lang === 'bn' ? `পণ্য #${idx + 1}` : `Item #${idx + 1}`} · {t('goodsName', lang)} &amp; {t('unit', lang)} *
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {ledger.products.length > 0 && (
+                        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateLine(line.key, {
+                                isNewProduct: false,
+                                productId: line.productId || ledger.products[0]?.id || '',
+                              })
+                            }
+                            className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                              !line.isNewProduct
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            {lang === 'bn' ? 'বিদ্যমান পণ্য' : 'Existing Goods'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateLine(line.key, { isNewProduct: true })}
+                            className={`px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              line.isNewProduct
+                                ? 'bg-[var(--accent)] text-white'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>{lang === 'bn' ? 'নতুন পণ্য লিখুন' : 'New Goods'}</span>
+                          </button>
+                        </div>
+                      )}
+                      {!editingId && lines.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLine(line.key)}
+                          aria-label={`Remove purchase item ${idx + 1}`}
+                          className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {line.isNewProduct ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start">
+                      <div className="sm:col-span-7">
+                        <label
+                          htmlFor={`pur-new-good-${idx}`}
+                          className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                        >
+                          {lang === 'bn' ? 'নতুন পণ্যের নাম *' : 'New Goods Name *'}
+                        </label>
+                        <input
+                          id={`pur-new-good-${idx}`}
+                          type="text"
+                          required
+                          value={line.newGoodName}
+                          onChange={(e) => updateLine(line.key, { newGoodName: e.target.value })}
+                          placeholder={lang === 'bn' ? 'যেমন: অলিভ অয়েল (৫০০ মিলি)' : 'e.g. Olive Oil (500ml Bottle)'}
+                          className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                        />
+                        <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                          {matchedExisting
+                            ? lang === 'bn'
+                              ? `বিদ্যমান পণ্য "${matchedExisting.name}" (${matchedExisting.unit})-এর সাথে যুক্ত হবে।`
+                              : `Matches existing inventory item "${matchedExisting.name}" (${matchedExisting.unit}).`
+                            : lang === 'bn'
+                            ? 'সংরক্ষণ করলে পণ্যটি স্বয়ংক্রিয়ভাবে মজুদ তালিকায় (Inventory) যুক্ত হবে।'
+                            : 'Automatically added to your Inventory Valuation Sheet on save.'}
+                        </p>
+                      </div>
+                      <div className="sm:col-span-5">
+                        <label
+                          htmlFor={`pur-new-unit-${idx}`}
+                          className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                        >
+                          {t('unit', lang)} *
+                        </label>
+                        {matchedExisting ? (
+                          <div className="min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-center text-sm font-medium text-[var(--text-secondary)]">
+                            {matchedExisting.unit}
+                          </div>
+                        ) : (
+                          <UnitSelector
+                            id={`pur-new-unit-${idx}`}
+                            value={line.newGoodUnit}
+                            onChange={(val) => updateLine(line.key, { newGoodUnit: val })}
+                            lang={lang}
+                          />
+                        )}
+                      </div>
                     </div>
                   ) : (
-                    <UnitSelector
-                      id="pur-new-unit"
-                      value={newGoodUnit}
-                      onChange={setNewGoodUnit}
-                      lang={lang}
-                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                      <div className="sm:col-span-8">
+                        <label
+                          htmlFor={`pur-product-${idx}`}
+                          className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                        >
+                          {t('goodsName', lang)} *
+                        </label>
+                        <select
+                          id={`pur-product-${idx}`}
+                          required
+                          value={line.productId}
+                          onChange={(e) => {
+                            if (e.target.value === '__new__') {
+                              updateLine(line.key, { isNewProduct: true });
+                            } else {
+                              updateLine(line.key, { productId: e.target.value });
+                            }
+                          }}
+                          className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                        >
+                          <option value="">{t('selectGood', lang)}</option>
+                          {ledger.products.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({p.unit})
+                            </option>
+                          ))}
+                          <option value="__new__">
+                            {lang === 'bn' ? '+ নতুন পণ্য যোগ করুন...' : '+ Add New Goods...'}
+                          </option>
+                        </select>
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                          {t('unit', lang)}
+                        </label>
+                        <div className="min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-center text-sm font-medium text-[var(--text-secondary)]">
+                          {selectedProduct?.unit || '—'}
+                        </div>
+                      </div>
+                    </div>
                   )}
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                <div className="sm:col-span-8">
-                  <label htmlFor="pur-product" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    {t('goodsName', lang)} *
-                  </label>
-                  <select
-                    id="pur-product"
-                    required
-                    value={productId}
-                    onChange={(e) => {
-                      if (e.target.value === '__new__') {
-                        setIsNewProduct(true);
-                      } else {
-                        setProductId(e.target.value);
-                      }
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
-                  >
-                    <option value="">{t('selectGood', lang)}</option>
-                    {ledger.products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.unit})
-                      </option>
-                    ))}
-                    <option value="__new__">
-                      {lang === 'bn' ? '+ নতুন পণ্য যোগ করুন...' : '+ Add New Goods...'}
-                    </option>
-                  </select>
-                </div>
-                <div className="sm:col-span-4">
-                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    {t('unit', lang)}
-                  </label>
-                  <div className="min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-center text-sm font-medium text-[var(--text-secondary)]">
-                    {selectedProduct?.unit || '—'}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label
+                        htmlFor={`pur-qty-${idx}`}
+                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        {t('quantity', lang)} ({selectedProduct?.unit || line.newGoodUnit}) *
+                      </label>
+                      <input
+                        id={`pur-qty-${idx}`}
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        required
+                        value={line.quantity}
+                        onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                        className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={`pur-total-${idx}`}
+                        className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                      >
+                        {t('totalPurchasePrice', lang)} *
+                      </label>
+                      <input
+                        id={`pur-total-${idx}`}
+                        type="number"
+                        min="0.01"
+                        step="any"
+                        required
+                        value={line.totalPrice}
+                        onChange={(e) => updateLine(line.key, { totalPrice: e.target.value })}
+                        className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="pur-qty" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {t('quantity', lang)} ({selectedProduct?.unit || newGoodUnit}) *
-                </label>
-                <input
-                  id="pur-qty"
-                  type="number"
-                  min="0.01"
-                  step="any"
-                  required
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
-                />
-              </div>
-              <div>
-                <label htmlFor="pur-total" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {t('totalPurchasePrice', lang)} *
-                </label>
-                <input
-                  id="pur-total"
-                  type="number"
-                  min="0.01"
-                  step="any"
-                  required
-                  value={totalPrice}
-                  onChange={(e) => setTotalPrice(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
-                />
-              </div>
-            </div>
+              );
+            })}
           </div>
 
           <PaymentAllocationInputs
-            totalAmount={totalNum}
+            totalAmount={grandTotal}
             value={payments}
             onChange={setPayments}
             mfsAccounts={mfsAccounts}
@@ -474,6 +671,8 @@ export const PurchasesView: React.FC<Props> = ({
             bankLabel={t('bankPaid', lang)}
             bkashLabel={t('bkashPaid', lang)}
             creditLabel={t('payLater', lang)}
+            allCreditLabel={t('allPayable', lang)}
+            putBalanceCreditLabel={t('putBalancePayable', lang)}
             paidVerb={lang === 'bn' ? 'প্রদান' : 'Paid'}
             lang={lang}
           />
@@ -508,35 +707,46 @@ export const PurchasesView: React.FC<Props> = ({
           </h3>
           <dl className="space-y-2.5 text-xs">
             <div className="flex justify-between gap-2">
-              <dt className="text-[var(--text-secondary)]">{t('purchasePricePerUnit', lang)}</dt>
-              <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                {formatBDT(preview.unitCost, lang)}
+              <dt className="text-[var(--text-secondary)]">
+                {t('totalPurchasePrice', lang)} ({lines.length} {lang === 'bn' ? 'টি পণ্য' : 'items'})
+              </dt>
+              <dd className="font-mono-num font-bold text-[var(--text-primary)]">
+                {formatBDT(grandTotal, lang)}
               </dd>
             </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-[var(--text-secondary)]">{t('totalPurchasePrice', lang)}</dt>
-              <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                {formatBDT(totalNum, lang)}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
-              <dt className="text-[var(--text-secondary)]">{t('updatedStock', lang)}</dt>
-              <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                {formatNumber(preview.newQty, lang)} {selectedProduct?.unit || ''}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-[var(--text-secondary)]">{t('updatedAvgCost', lang)}</dt>
-              <dd className="font-mono-num font-bold text-[var(--accent-ink)]">
-                {formatBDT(preview.newAvgCost, lang)}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-[var(--text-secondary)]">{t('updatedStockValue', lang)}</dt>
-              <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                {formatBDT(preview.newVal, lang)}
-              </dd>
-            </div>
+            {lineComputations.map((c, idx) => (
+              <div key={c.line.key} className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
+                {lines.length > 1 && (
+                  <div className="font-semibold text-[var(--text-primary)] truncate">
+                    #{idx + 1} · {c.selectedProduct?.name}
+                  </div>
+                )}
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">{t('purchasePricePerUnit', lang)}</dt>
+                  <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {formatBDT(c.unitCost, lang)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">{t('updatedStock', lang)}</dt>
+                  <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {formatNumber(c.newQty, lang)} {c.selectedProduct?.unit || ''}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">{t('updatedAvgCost', lang)}</dt>
+                  <dd className="font-mono-num font-bold text-[var(--accent-ink)]">
+                    {formatBDT(c.newAvgCost, lang)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">{t('updatedStockValue', lang)}</dt>
+                  <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {formatBDT(c.newVal, lang)}
+                  </dd>
+                </div>
+              </div>
+            ))}
           </dl>
         </div>
       </div>
@@ -603,7 +813,13 @@ export const PurchasesView: React.FC<Props> = ({
                     <tr key={p.id} className="hover:bg-[var(--bg-subtle)]/40">
                       <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{p.date}</td>
                       <td className="py-2.5 px-4">
-                        <div className="font-medium text-[var(--text-primary)]">{p.supplierName}</div>
+                        <button
+                          type="button"
+                          onClick={() => setProfileSupplierName(p.supplierName)}
+                          className="text-left font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+                        >
+                          {p.supplierName}
+                        </button>
                         {p.supplierEntity && (
                           <div className="text-xs text-[var(--text-muted)]">{p.supplierEntity}</div>
                         )}
@@ -641,10 +857,39 @@ export const PurchasesView: React.FC<Props> = ({
                   );
                 })}
               </tbody>
+              <tfoot>
+                <tr className="bg-[var(--accent-soft)]/50 border-t-2 border-[var(--border-hairline)] font-bold text-[var(--text-primary)]">
+                  <td colSpan={3} className="py-3 px-4">
+                    {t('totalRow', lang)} ({monthPurchases.length})
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono-num">
+                    {formatNumber(tableTotals.qty, lang)}
+                  </td>
+                  <td className="py-3 px-4 text-right text-[var(--text-muted)]">—</td>
+                  <td className="py-3 px-4 text-right font-mono-num">
+                    {formatBDT(tableTotals.total, lang)}
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono-num text-amber-700">
+                    {formatBDT(tableTotals.credit, lang)}
+                  </td>
+                  <td className="py-3 px-4" />
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}
       </div>
+
+      {profileSupplierName && (
+        <PartyProfileModal
+          ledger={ledger}
+          ledgerState={ledgerState}
+          role="supplier"
+          partyName={profileSupplierName}
+          lang={lang}
+          onClose={() => setProfileSupplierName(null)}
+        />
+      )}
     </div>
   );
 };

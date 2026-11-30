@@ -11,6 +11,7 @@ import {
   ShoppingCart,
   Target,
   Wallet,
+  X,
 } from 'lucide-react';
 import type { Language, MfsAccount, ModuleId } from '../types/ledger';
 import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
@@ -43,8 +44,103 @@ export const DashboardView: React.FC<Props> = ({
   const upcomingReceivables = receivables.filter((r) => r.isDueIn3Days);
   const overdueReceivables = receivables.filter((r) => r.isOverdue);
 
+  const [dismissedPayableIds, setDismissedPayableIds] = React.useState<string[]>([]);
+  const [swipeDx, setSwipeDx] = React.useState(0);
+  const swipeStartXRef = React.useRef<number | null>(null);
+  const swipedRef = React.useRef(false);
+
+  const urgentPayables = [...overduePayables, ...upcomingPayables].filter(
+    (p) => !dismissedPayableIds.includes(p.purchaseId)
+  );
+  const topUrgentPayable = urgentPayables[0] || null;
+
+  const dismissTopPayable = () => {
+    if (!topUrgentPayable) return;
+    setDismissedPayableIds((prev) => [...prev, topUrgentPayable.purchaseId]);
+    setSwipeDx(0);
+    swipeStartXRef.current = null;
+  };
+
   return (
     <div className="space-y-6">
+      {/* Single-Line Swipeable / Cross-Dismissible Payable Reminder Banner */}
+      {topUrgentPayable && (
+        <div
+          role="region"
+          aria-label="Payable payment reminder"
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest('button[data-dismiss]')) return;
+            swipeStartXRef.current = e.clientX;
+            swipedRef.current = false;
+          }}
+          onPointerMove={(e) => {
+            if (swipeStartXRef.current === null) return;
+            const dx = e.clientX - swipeStartXRef.current;
+            if (Math.abs(dx) > 8) swipedRef.current = true;
+            setSwipeDx(dx);
+          }}
+          onPointerUp={() => {
+            if (swipeStartXRef.current === null) return;
+            if (Math.abs(swipeDx) >= 72) {
+              dismissTopPayable();
+            } else {
+              setSwipeDx(0);
+              swipeStartXRef.current = null;
+            }
+          }}
+          onPointerCancel={() => {
+            setSwipeDx(0);
+            swipeStartXRef.current = null;
+          }}
+          style={{
+            transform: `translateX(${swipeDx}px)`,
+            opacity: Math.max(0.25, 1 - Math.abs(swipeDx) / 180),
+          }}
+          className={`touch-pan-y select-none transition-transform duration-150 rounded-xl border px-3.5 py-2 flex items-center justify-between gap-2 text-xs ${
+            topUrgentPayable.isOverdue
+              ? 'border-red-300 bg-red-50 text-red-900'
+              : 'border-amber-300 bg-amber-50 text-amber-950'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (!swipedRef.current) onNavigate('payables');
+            }}
+            className="flex-1 min-w-0 flex items-center gap-2 text-left truncate cursor-pointer"
+          >
+            {topUrgentPayable.isOverdue ? (
+              <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+            ) : (
+              <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+            )}
+            <span className="truncate font-medium">
+              {topUrgentPayable.isOverdue
+                ? lang === 'bn'
+                  ? `মেয়াদোত্তীর্ণ দেনা: ${topUrgentPayable.supplierName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${topUrgentPayable.expectedPaymentDate})`
+                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.supplierName} (due ${topUrgentPayable.expectedPaymentDate})`
+                : lang === 'bn'
+                ? `পেমেন্ট রিমাইন্ডার (${topUrgentPayable.expectedPaymentDate}): ${topUrgentPayable.supplierName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
+                : `Payable Reminder (Due ${topUrgentPayable.expectedPaymentDate}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.supplierName}`}
+              {urgentPayables.length > 1
+                ? lang === 'bn'
+                  ? ` (+আরও ${urgentPayables.length - 1}টি)`
+                  : ` (+${urgentPayables.length - 1} more)`
+                : ''}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-dismiss="true"
+            onClick={dismissTopPayable}
+            aria-label={lang === 'bn' ? 'রিমাইন্ডার বন্ধ করুন' : 'Dismiss payment reminder'}
+            className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-black/10 shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Context Header + Quick Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>

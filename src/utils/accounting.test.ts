@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  allocateInvoicePayments,
+  buildPartyProfileSummary,
   computeDailyTargetForMonth,
   recomputeLedgerState,
   round2,
@@ -366,4 +368,108 @@ test('safeFetchJson marks non-JSON 404 page errors as apiUnavailable=true withou
     globalThis.fetch = originalFetch;
   }
 });
+
+test('allocateInvoicePayments distributes multi-item invoice payments accurately without penny drift', () => {
+  const mfsIds = ['nagad'];
+  const totalPayment = {
+    cash: 100,
+    bank: 0,
+    bkash: 50,
+    otherMfs: { nagad: 25 },
+    credit: 125,
+  };
+  const allocations = allocateInvoicePayments(
+    [{ totalPrice: 100 }, { totalPrice: 100 }, { totalPrice: 100 }],
+    totalPayment,
+    mfsIds
+  );
+  assert.equal(allocations.length, 3);
+  assert.equal(sumPaymentAllocation(allocations[0], mfsIds), 100);
+  assert.equal(sumPaymentAllocation(allocations[1], mfsIds), 100);
+  assert.equal(sumPaymentAllocation(allocations[2], mfsIds), 100);
+
+  const totalCashSum = round2(allocations.reduce((s, a) => s + a.cash, 0));
+  const totalBkashSum = round2(allocations.reduce((s, a) => s + a.bkash, 0));
+  const totalNagadSum = round2(allocations.reduce((s, a) => s + (a.otherMfs.nagad || 0), 0));
+  const totalCreditSum = round2(allocations.reduce((s, a) => s + a.credit, 0));
+  assert.equal(totalCashSum, 100);
+  assert.equal(totalBkashSum, 50);
+  assert.equal(totalNagadSum, 25);
+  assert.equal(totalCreditSum, 125);
+});
+
+test('buildPartyProfileSummary aggregates saved metadata, phone, entity, purchases, sales, and AP/AR records', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.products = [{ id: 'p1', name: 'Basmati Rice', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' }];
+  ledger.savedSuppliers = [
+    {
+      id: 'sup1',
+      role: 'supplier',
+      name: 'Karim Traders',
+      entityName: 'Karim Agro Ltd.',
+      phone: '01711002233',
+      updatedAt: '2026-11-02T09:00:00Z',
+    },
+  ];
+  ledger.purchases = [
+    {
+      id: 'pur_k1',
+      supplierName: 'Karim Traders',
+      supplierEntity: 'Karim Agro Ltd.',
+      phone: '01711002233',
+      date: '2026-11-03',
+      productId: 'p1',
+      quantity: 20,
+      totalPrice: 2000,
+      payments: { cash: 500, bank: 0, bkash: 0, otherMfs: {}, credit: 1500 },
+      expectedPaymentDate: '2026-11-28',
+      createdAt: '2026-11-03T10:00:00Z',
+      updatedAt: '2026-11-03T10:00:00Z',
+    },
+  ];
+  const state = recomputeLedgerState(ledger, '2026-11-29');
+  const profile = buildPartyProfileSummary(ledger, state, 'supplier', 'karim traders');
+  assert.equal(profile.name, 'Karim Traders');
+  assert.equal(profile.entityName, 'Karim Agro Ltd.');
+  assert.equal(profile.phone, '01711002233');
+  assert.equal(profile.totalPurchases, 2000);
+  assert.equal(profile.outstandingPayable, 1500);
+  assert.ok(profile.records.some((r) => r.kind === 'purchase' && r.productName === 'Basmati Rice'));
+  assert.ok(profile.records.some((r) => r.kind === 'payable' && r.status === 'Unpaid'));
+});
+
+test('Recomputed AP/AR due date extension and credit amount adjustment update outstanding and due urgency flags', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.products = [{ id: 'p1', name: 'Flour', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' }];
+  ledger.purchases = [
+    {
+      id: 'pur_ap',
+      supplierName: 'Dhaka Mills',
+      date: '2026-11-10',
+      productId: 'p1',
+      quantity: 100,
+      totalPrice: 5000,
+      payments: { cash: 2000, bank: 0, bkash: 0, otherMfs: {}, credit: 3000 },
+      expectedPaymentDate: '2026-11-25', // Overdue as of 2026-11-29
+      createdAt: '2026-11-10T10:00:00Z',
+      updatedAt: '2026-11-10T10:00:00Z',
+    },
+  ];
+
+  const before = recomputeLedgerState(ledger, '2026-11-29');
+  assert.equal(before.payables[0].isOverdue, true);
+  assert.equal(before.payables[0].outstandingAmount, 3000);
+
+  // Simulate due date extension + reduced credit adjustment
+  ledger.purchases[0].expectedPaymentDate = '2026-12-05';
+  ledger.purchases[0].payments.credit = 2000;
+  ledger.purchases[0].payments.cash = 3000;
+  const after = recomputeLedgerState(ledger, '2026-11-29');
+  assert.equal(after.payables[0].isOverdue, false);
+  assert.equal(after.payables[0].isDueIn3Days, false);
+  assert.equal(after.payables[0].outstandingAmount, 2000);
+});
+
 
