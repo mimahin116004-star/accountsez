@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { AppShell } from './components/AppShell';
-import { AuthScreen } from './components/AuthScreen';
+import { AuthCompletedPayload, AuthScreen } from './components/AuthScreen';
 import { BusinessSetupWizard } from './components/BusinessSetupWizard';
 import { CashBalanceView } from './components/CashBalanceView';
 import { DailyTargetView } from './components/DailyTargetView';
@@ -11,6 +12,7 @@ import { PurchasesView } from './components/PurchasesView';
 import { ReportsView } from './components/ReportsView';
 import { SalesView } from './components/SalesView';
 import { SettingsView } from './components/SettingsView';
+import { auth } from './firebase';
 import { useOnlineStatus } from './hooks/usePWAInstall';
 import type {
   BalanceAdjustment,
@@ -18,6 +20,8 @@ import type {
   BusinessWorkspaceSummary,
   ExpenseCategory,
   ExpenseRecord,
+  FontSizeId,
+  FontStyleId,
   Language,
   LedgerData,
   ModuleId,
@@ -34,7 +38,18 @@ import type {
   UserAccount,
 } from './types/ledger';
 import { recomputeLedgerState, round2, sumPaymentCashMethods } from './utils/accounting';
-import { safeFetchJson } from './utils/api';
+import {
+  applyDocumentTypography,
+  normalizeFontSize,
+  normalizeFontStyle,
+} from './utils/typography';
+import {
+  createCloudBusiness,
+  ensureUserCloudBootstrap,
+  saveCloudBusinessWorkspace,
+  subscribeUserBusinesses,
+  switchCloudActiveBusiness,
+} from './utils/cloudLedger';
 import { getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
 import { DEFAULT_MFS_ACCOUNTS } from './utils/demoSeed';
 import {
@@ -147,6 +162,7 @@ export default function App() {
   const isOnline = useOnlineStatus();
   const [booting, setBooting] = useState(true);
   const [token, setToken] = useState<string>('');
+  const [isDemo, setIsDemo] = useState(false);
   const [user, setUser] = useState<UserAccount | null>(null);
   const [ledger, setLedger] = useState<LedgerData | null>(null);
   const [deletedIds, setDeletedIds] = useState<Record<string, string>>({});
@@ -155,23 +171,45 @@ export default function App() {
   const [ledgersByBusiness, setLedgersByBusiness] = useState<Record<string, LedgerData>>({});
   const [deletedIdsByBusiness, setDeletedIdsByBusiness] = useState<Record<string, Record<string, string>>>({});
   const [addingBusiness, setAddingBusiness] = useState(false);
+  const [migrationBanner, setMigrationBanner] = useState(false);
 
   const [hasPendingSync, setHasPendingSync] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
 
   const [authLang, setAuthLang] = useState<Language>('en');
   const [previewTheme, setPreviewTheme] = useState<ThemeId>('emerald');
+  const [previewFontSize, setPreviewFontSize] = useState<FontSizeId | null>(null);
+  const [previewFontStyle, setPreviewFontStyle] = useState<FontStyleId | null>(null);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [dhakaToday, setDhakaToday] = useState<string>(() => getDhakaToday());
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getDhakaMonthKey());
 
   const activeTheme: ThemeId = ledger?.profile?.theme || previewTheme;
   const activeLang: Language = ledger?.profile?.language || authLang;
+  const activeFontSize: FontSizeId = normalizeFontSize(
+    activeModule === 'settings' && previewFontSize ? previewFontSize : ledger?.profile?.fontSize
+  );
+  const activeFontStyle: FontStyleId = normalizeFontStyle(
+    activeModule === 'settings' && previewFontStyle ? previewFontStyle : ledger?.profile?.fontStyle
+  );
 
   // Apply theme attribute on <html>
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', activeTheme);
   }, [activeTheme]);
+
+  // Apply font size & font style attributes on <html>
+  useEffect(() => {
+    applyDocumentTypography(activeFontSize, activeFontStyle);
+  }, [activeFontSize, activeFontStyle]);
+
+  const handlePreviewTypography = useCallback(
+    (fontSize: FontSizeId | null, fontStyle: FontStyleId | null) => {
+      setPreviewFontSize(fontSize);
+      setPreviewFontStyle(fontStyle);
+    },
+    []
+  );
 
   // Midnight (12:00 AM Asia/Dhaka) automatic refresh check every 30s
   useEffect(() => {
@@ -185,23 +223,24 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [dhakaToday]);
 
-  // Sync function (idempotent merge on server, or local IndexedDB persistence in static/offline mode)
-  const syncWithServer = useCallback(
+  // Cloud Firestore sync (or local IndexedDB persistence in Demo mode)
+  const syncWithCloud = useCallback(
     async (
       targetLedger: LedgerData,
       targetDeleted: Record<string, string>,
-      currentToken: string,
+      demoMode: boolean,
       activeUser: UserAccount,
       targetBizId: string,
       currentBusinesses: BusinessWorkspaceSummary[],
       currentLedgersMap: Record<string, LedgerData>,
-      currentDeletedMap: Record<string, Record<string, string>>
+      currentDeletedMap: Record<string, Record<string, string>>,
+      mergeWithServerFirst = false
     ) => {
       const nextLedgersMap = { ...currentLedgersMap, [targetBizId]: targetLedger };
       const nextDeletedMap = { ...currentDeletedMap, [targetBizId]: targetDeleted };
       const nextBusinesses = upsertBusinessSummaryList(currentBusinesses, targetBizId, targetLedger);
 
-      if (currentToken === LOCAL_OFFLINE_TOKEN) {
+      if (demoMode) {
         try {
           await localSaveUserLedger(activeUser.id, targetLedger, targetBizId);
           await saveOfflineEnvelope({
@@ -221,68 +260,47 @@ export default function App() {
         }
         return;
       }
-      if (!navigator.onLine) {
+
+      if (!navigator.onLine || !auth.currentUser || auth.currentUser.uid !== activeUser.id) {
         setHasPendingSync(true);
         return;
       }
+
       setIsSyncing(true);
       try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'AccountsEZ',
-        };
-        if (currentToken) {
-          headers.Authorization = `Bearer ${currentToken}`;
-        }
-        const res = await safeFetchJson<{
-          activeBusinessId?: string;
-          businesses?: BusinessWorkspaceSummary[];
-          ledger?: LedgerData;
-          deletedIds?: Record<string, string>;
-          syncedAt?: string;
-        }>('/api/ledger/sync', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            businessId: targetBizId,
-            ledger: targetLedger,
-            deletedIds: targetDeleted,
-          }),
-        });
-        if (!res.ok || !res.data?.ledger) {
-          if (res.apiUnavailable) {
-            await localSaveUserLedger(activeUser.id, targetLedger, targetBizId).catch(() => {});
-          }
-          setHasPendingSync(true);
-          return;
-        }
-        const data = res.data;
-        if (data.ledger) {
-          const resolvedBizId = data.activeBusinessId || targetBizId;
-          const resolvedDeleted = data.deletedIds || targetDeleted;
-          const resolvedBusinesses =
-            data.businesses || upsertBusinessSummaryList(nextBusinesses, resolvedBizId, data.ledger);
-          const mergedMap = { ...nextLedgersMap, [resolvedBizId]: data.ledger };
-          const mergedDelMap = { ...nextDeletedMap, [resolvedBizId]: resolvedDeleted };
+        const result = await saveCloudBusinessWorkspace(
+          activeUser.id,
+          targetBizId,
+          targetLedger,
+          targetDeleted,
+          mergeWithServerFirst
+        );
+        const resolvedBusinesses = upsertBusinessSummaryList(
+          currentBusinesses,
+          targetBizId,
+          result.ledger
+        );
+        const mergedMap = { ...nextLedgersMap, [targetBizId]: result.ledger };
+        const mergedDelMap = { ...nextDeletedMap, [targetBizId]: result.deletedIds };
 
-          setLedger(data.ledger);
-          setDeletedIds(resolvedDeleted);
-          setBusinesses(resolvedBusinesses);
-          setLedgersByBusiness(mergedMap);
-          setDeletedIdsByBusiness(mergedDelMap);
-          setHasPendingSync(false);
-          await saveOfflineEnvelope({
-            user: activeUser,
-            ledger: data.ledger,
-            deletedIds: resolvedDeleted,
-            activeBusinessId: resolvedBizId,
-            businesses: resolvedBusinesses,
-            ledgersByBusiness: mergedMap,
-            deletedIdsByBusiness: mergedDelMap,
-            hasPendingSync: false,
-            lastSyncedAt: data.syncedAt || new Date().toISOString(),
-          });
-        }
+        setLedger(result.ledger);
+        setDeletedIds(result.deletedIds);
+        setBusinesses(resolvedBusinesses);
+        setLedgersByBusiness(mergedMap);
+        setDeletedIdsByBusiness(mergedDelMap);
+        setHasPendingSync(false);
+
+        await saveOfflineEnvelope({
+          user: activeUser,
+          ledger: result.ledger,
+          deletedIds: result.deletedIds,
+          activeBusinessId: targetBizId,
+          businesses: resolvedBusinesses,
+          ledgersByBusiness: mergedMap,
+          deletedIdsByBusiness: mergedDelMap,
+          hasPendingSync: false,
+          lastSyncedAt: new Date().toISOString(),
+        });
       } catch {
         setHasPendingSync(true);
       } finally {
@@ -292,159 +310,12 @@ export default function App() {
     []
   );
 
-  // Initial bootstrap: IndexedDB offline cache first, then server session check (or ?autostart=1 demo)
-  useEffect(() => {
-    let cancelled = false;
-    async function boot() {
-      const params = new URLSearchParams(window.location.search);
-      const autostart = params.get('autostart') === '1';
-
-      const offlineEnv = await loadOfflineEnvelope();
-      if (!cancelled && offlineEnv && !autostart) {
-        const bizId = offlineEnv.activeBusinessId || 'biz_default';
-        const bizList =
-          offlineEnv.businesses && offlineEnv.businesses.length > 0
-            ? offlineEnv.businesses
-            : [buildBusinessSummary(bizId, offlineEnv.ledger)];
-        setUser(offlineEnv.user);
-        setLedger(offlineEnv.ledger);
-        setDeletedIds(offlineEnv.deletedIds || {});
-        setActiveBusinessId(bizId);
-        setBusinesses(bizList);
-        setLedgersByBusiness(offlineEnv.ledgersByBusiness || { [bizId]: offlineEnv.ledger });
-        setDeletedIdsByBusiness(offlineEnv.deletedIdsByBusiness || { [bizId]: offlineEnv.deletedIds || {} });
-        setHasPendingSync(offlineEnv.hasPendingSync);
-      }
-
-      if (autostart) {
-        try {
-          const demoRes = navigator.onLine
-            ? await safeFetchJson<{
-                token: string;
-                user: UserAccount;
-                activeBusinessId?: string;
-                businesses?: BusinessWorkspaceSummary[];
-                ledger: LedgerData;
-              }>('/api/auth/demo', {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'AccountsEZ' },
-              })
-            : { ok: false, status: 0, data: null, error: null, apiUnavailable: true };
-
-          const payload =
-            demoRes.ok && demoRes.data?.user
-              ? demoRes.data
-              : demoRes.apiUnavailable
-              ? await localDemoAuth()
-              : null;
-
-          if (payload && !cancelled) {
-            const bizId = payload.activeBusinessId || 'biz_default';
-            const bizList =
-              payload.businesses && payload.businesses.length > 0
-                ? payload.businesses
-                : [buildBusinessSummary(bizId, payload.ledger)];
-            const map = { [bizId]: payload.ledger };
-            const delMap = { [bizId]: {} };
-            setToken(payload.token);
-            setUser(payload.user);
-            setActiveBusinessId(bizId);
-            setBusinesses(bizList);
-            setLedger(payload.ledger);
-            setDeletedIds({});
-            setLedgersByBusiness(map);
-            setDeletedIdsByBusiness(delMap);
-            setHasPendingSync(false);
-            await saveOfflineEnvelope({
-              user: payload.user,
-              ledger: payload.ledger,
-              deletedIds: {},
-              activeBusinessId: bizId,
-              businesses: bizList,
-              ledgersByBusiness: map,
-              deletedIdsByBusiness: delMap,
-              hasPendingSync: false,
-              lastSyncedAt: new Date().toISOString(),
-            });
-          }
-        } catch {
-          // ignore
-        }
-      } else if (navigator.onLine) {
-        try {
-          const meRes = await safeFetchJson<{
-            authenticated: boolean;
-            token?: string;
-            user: UserAccount | null;
-            activeBusinessId?: string;
-            businesses?: BusinessWorkspaceSummary[];
-            ledger?: LedgerData;
-          }>('/api/auth/session');
-          if (meRes.ok && meRes.data) {
-            const data = meRes.data;
-            if (!cancelled && data.authenticated && data.user && data.ledger) {
-              const bizId = data.activeBusinessId || 'biz_default';
-              const bizList =
-                data.businesses && data.businesses.length > 0
-                  ? data.businesses
-                  : [buildBusinessSummary(bizId, data.ledger)];
-              if (data.token) setToken(data.token);
-              setUser(data.user);
-              setActiveBusinessId(bizId);
-              setBusinesses(bizList);
-
-              if (offlineEnv && offlineEnv.hasPendingSync && offlineEnv.user.id === data.user.id) {
-                const offlineBizId = offlineEnv.activeBusinessId || bizId;
-                await syncWithServer(
-                  offlineEnv.ledger,
-                  offlineEnv.deletedIds || {},
-                  data.token || '',
-                  data.user,
-                  offlineBizId,
-                  bizList,
-                  offlineEnv.ledgersByBusiness || { [offlineBizId]: offlineEnv.ledger },
-                  offlineEnv.deletedIdsByBusiness || { [offlineBizId]: offlineEnv.deletedIds || {} }
-                );
-              } else {
-                const map = { ...(offlineEnv?.ledgersByBusiness || {}), [bizId]: data.ledger };
-                const delMap = { ...(offlineEnv?.deletedIdsByBusiness || {}), [bizId]: {} };
-                setLedger(data.ledger);
-                setLedgersByBusiness(map);
-                setDeletedIdsByBusiness(delMap);
-                await saveOfflineEnvelope({
-                  user: data.user,
-                  ledger: data.ledger,
-                  deletedIds: {},
-                  activeBusinessId: bizId,
-                  businesses: bizList,
-                  ledgersByBusiness: map,
-                  deletedIdsByBusiness: delMap,
-                  hasPendingSync: false,
-                  lastSyncedAt: new Date().toISOString(),
-                });
-              }
-            }
-          } else if (meRes.apiUnavailable && offlineEnv && !cancelled) {
-            setToken(LOCAL_OFFLINE_TOKEN);
-            setHasPendingSync(false);
-          }
-        } catch {
-          // Offline fallback already loaded from IndexedDB
-        }
-      }
-      if (!cancelled) setBooting(false);
-    }
-    boot();
-    return () => {
-      cancelled = true;
-    };
-  }, [syncWithServer]);
-
-  // Automatically sync pending offline changes when internet returns
+  // Track latest state in refs for async listeners
   const latestRef = useRef({
     ledger,
     deletedIds,
     token,
+    isDemo,
     user,
     hasPendingSync,
     activeBusinessId,
@@ -456,6 +327,7 @@ export default function App() {
     ledger,
     deletedIds,
     token,
+    isDemo,
     user,
     hasPendingSync,
     activeBusinessId,
@@ -464,22 +336,231 @@ export default function App() {
     deletedIdsByBusiness,
   };
 
+  // Initial bootstrap: ?autostart=1 Demo OR Firebase Auth persistent session + IndexedDB offline cache
   useEffect(() => {
-    if (isOnline && latestRef.current.hasPendingSync && latestRef.current.ledger && latestRef.current.user) {
-      syncWithServer(
+    let cancelled = false;
+    let unsubscribeAuth: (() => void) | undefined;
+
+    async function boot() {
+      const params = new URLSearchParams(window.location.search);
+      const autostart = params.get('autostart') === '1';
+
+      if (autostart) {
+        try {
+          const payload = await localDemoAuth();
+          if (!cancelled) {
+            const bizId = payload.activeBusinessId || 'biz_default';
+            const map = { [bizId]: payload.ledger };
+            const delMap = { [bizId]: {} };
+            setToken(LOCAL_OFFLINE_TOKEN);
+            setIsDemo(true);
+            setUser(payload.user);
+            setActiveBusinessId(bizId);
+            setBusinesses(payload.businesses);
+            setLedger(payload.ledger);
+            setDeletedIds({});
+            setLedgersByBusiness(map);
+            setDeletedIdsByBusiness(delMap);
+            setHasPendingSync(false);
+            await saveOfflineEnvelope({
+              user: payload.user,
+              ledger: payload.ledger,
+              deletedIds: {},
+              activeBusinessId: bizId,
+              businesses: payload.businesses,
+              ledgersByBusiness: map,
+              deletedIdsByBusiness: delMap,
+              hasPendingSync: false,
+              lastSyncedAt: new Date().toISOString(),
+            });
+          }
+        } finally {
+          if (!cancelled) setBooting(false);
+        }
+        return;
+      }
+
+      const offlineEnv = await loadOfflineEnvelope();
+      if (!cancelled && offlineEnv) {
+        const bizId = offlineEnv.activeBusinessId || 'biz_default';
+        const bizList =
+          offlineEnv.businesses && offlineEnv.businesses.length > 0
+            ? offlineEnv.businesses
+            : [buildBusinessSummary(bizId, offlineEnv.ledger)];
+        const cachedDemo = offlineEnv.user.id === 'usr_demo_bismillah';
+        setToken(cachedDemo ? LOCAL_OFFLINE_TOKEN : 'firebase-cloud-session');
+        setIsDemo(cachedDemo);
+        setUser(offlineEnv.user);
+        setLedger(offlineEnv.ledger);
+        setDeletedIds(offlineEnv.deletedIds || {});
+        setActiveBusinessId(bizId);
+        setBusinesses(bizList);
+        setLedgersByBusiness(offlineEnv.ledgersByBusiness || { [bizId]: offlineEnv.ledger });
+        setDeletedIdsByBusiness(offlineEnv.deletedIdsByBusiness || { [bizId]: offlineEnv.deletedIds || {} });
+        setHasPendingSync(offlineEnv.hasPendingSync);
+      }
+
+      unsubscribeAuth = onAuthStateChanged(auth, async (fbUser) => {
+        if (cancelled) return;
+
+        // Keep explicit local demo mode untouched unless user explicitly signs in
+        if (!fbUser) {
+          if (latestRef.current.isDemo) {
+            setBooting(false);
+            return;
+          }
+          // If offline with a cached session, keep the offline workspace accessible
+          if (!navigator.onLine && latestRef.current.user && latestRef.current.ledger) {
+            setBooting(false);
+            return;
+          }
+          // Online and signed out in Firebase -> clear stale cloud envelope
+          if (offlineEnv && offlineEnv.user.id !== 'usr_demo_bismillah') {
+            await clearOfflineEnvelope();
+            if (!cancelled) {
+              setToken('');
+              setIsDemo(false);
+              setUser(null);
+              setLedger(null);
+              setDeletedIds({});
+              setBusinesses([]);
+              setLedgersByBusiness({});
+              setDeletedIdsByBusiness({});
+              setHasPendingSync(false);
+            }
+          }
+          if (!cancelled) setBooting(false);
+          return;
+        }
+
+        try {
+          const bootData = await ensureUserCloudBootstrap(fbUser);
+          if (cancelled) return;
+
+          const curOffline = await loadOfflineEnvelope();
+          const hasOfflineMutationsForUser =
+            !!curOffline && curOffline.hasPendingSync && curOffline.user.id === fbUser.uid;
+
+          setToken('firebase-cloud-session');
+          setIsDemo(false);
+          setUser(bootData.user);
+          if (bootData.migratedLocalData) {
+            setMigrationBanner(true);
+          }
+
+          if (hasOfflineMutationsForUser && curOffline) {
+            const offlineBizId = curOffline.activeBusinessId || bootData.activeBusinessId;
+            setActiveBusinessId(offlineBizId);
+            await syncWithCloud(
+              curOffline.ledger,
+              curOffline.deletedIds || {},
+              false,
+              bootData.user,
+              offlineBizId,
+              bootData.businesses,
+              bootData.ledgersByBusiness,
+              bootData.deletedIdsByBusiness,
+              true
+            );
+          } else {
+            const activeId = bootData.activeBusinessId;
+            const activeLedger = bootData.ledgersByBusiness[activeId];
+            const activeDeleted = bootData.deletedIdsByBusiness[activeId] || {};
+            setActiveBusinessId(activeId);
+            setBusinesses(bootData.businesses);
+            setLedgersByBusiness(bootData.ledgersByBusiness);
+            setDeletedIdsByBusiness(bootData.deletedIdsByBusiness);
+            setLedger(activeLedger);
+            setDeletedIds(activeDeleted);
+            setHasPendingSync(false);
+            await saveOfflineEnvelope({
+              user: bootData.user,
+              ledger: activeLedger,
+              deletedIds: activeDeleted,
+              activeBusinessId: activeId,
+              businesses: bootData.businesses,
+              ledgersByBusiness: bootData.ledgersByBusiness,
+              deletedIdsByBusiness: bootData.deletedIdsByBusiness,
+              hasPendingSync: false,
+              lastSyncedAt: new Date().toISOString(),
+            });
+          }
+        } catch {
+          // Offline or transient error: retain IndexedDB fallback if present
+        } finally {
+          if (!cancelled) setBooting(false);
+        }
+      });
+    }
+
+    void boot();
+    return () => {
+      cancelled = true;
+      if (unsubscribeAuth) unsubscribeAuth();
+    };
+  }, [syncWithCloud]);
+
+  // Real-time Cloud Firestore listener for multi-device / cross-browser updates
+  useEffect(() => {
+    if (isDemo || !user?.id || !isOnline) return;
+    if (!auth.currentUser || auth.currentUser.uid !== user.id) return;
+
+    const unsub = subscribeUserBusinesses(user.id, (payload) => {
+      const cur = latestRef.current;
+      if (cur.isDemo || cur.user?.id !== user.id) return;
+
+      setBusinesses(payload.businesses);
+      setLedgersByBusiness(payload.ledgersByBusiness);
+      setDeletedIdsByBusiness(payload.deletedIdsByBusiness);
+
+      const cloudActive = payload.ledgersByBusiness[cur.activeBusinessId];
+      const cloudDeleted = payload.deletedIdsByBusiness[cur.activeBusinessId] || {};
+      if (cloudActive && !cur.hasPendingSync) {
+        if (cloudActive.lastModifiedAt !== cur.ledger?.lastModifiedAt) {
+          setLedger(cloudActive);
+          setDeletedIds(cloudDeleted);
+          void saveOfflineEnvelope({
+            user: cur.user,
+            ledger: cloudActive,
+            deletedIds: cloudDeleted,
+            activeBusinessId: cur.activeBusinessId,
+            businesses: payload.businesses,
+            ledgersByBusiness: payload.ledgersByBusiness,
+            deletedIdsByBusiness: payload.deletedIdsByBusiness,
+            hasPendingSync: false,
+            lastSyncedAt: new Date().toISOString(),
+          });
+        }
+      }
+    });
+
+    return () => unsub();
+  }, [isDemo, user?.id, isOnline]);
+
+  // Automatically flush queued offline changes with merge-first protection when internet returns
+  useEffect(() => {
+    if (
+      isOnline &&
+      !latestRef.current.isDemo &&
+      latestRef.current.hasPendingSync &&
+      latestRef.current.ledger &&
+      latestRef.current.user
+    ) {
+      void syncWithCloud(
         latestRef.current.ledger,
         latestRef.current.deletedIds,
-        latestRef.current.token,
+        false,
         latestRef.current.user,
         latestRef.current.activeBusinessId,
         latestRef.current.businesses,
         latestRef.current.ledgersByBusiness,
-        latestRef.current.deletedIdsByBusiness
+        latestRef.current.deletedIdsByBusiness,
+        true
       );
     }
-  }, [isOnline, syncWithServer]);
+  }, [isOnline, syncWithCloud]);
 
-  // Unified ledger mutation helper: updates state, saves immediately to IndexedDB, and syncs if online
+  // Unified ledger mutation helper: updates state, saves immediately to IndexedDB, and syncs to Firestore if online
   const mutateLedger = useCallback(
     (updater: (prev: LedgerData) => LedgerData, newlyDeletedIds?: string | string[]) => {
       if (!ledger || !user) return;
@@ -520,16 +601,17 @@ export default function App() {
         hasPendingSync: true,
         lastSyncedAt: null,
       }).then(() => {
-        if (navigator.onLine) {
-          void syncWithServer(
+        if (isDemo || navigator.onLine) {
+          void syncWithCloud(
             updated,
             nextDeleted,
-            token,
+            isDemo,
             user,
             activeBusinessId,
             nextBusinesses,
             nextLedgersMap,
-            nextDeletedMap
+            nextDeletedMap,
+            false
           );
         }
       });
@@ -538,12 +620,12 @@ export default function App() {
       ledger,
       user,
       deletedIds,
-      token,
+      isDemo,
       activeBusinessId,
       businesses,
       ledgersByBusiness,
       deletedIdsByBusiness,
-      syncWithServer,
+      syncWithCloud,
     ]
   );
 
@@ -559,37 +641,34 @@ export default function App() {
     }
   }, [ledgerState, selectedMonth]);
 
-  const handleAuthenticated = async (payload: {
-    token: string;
-    user: UserAccount;
-    ledger: LedgerData;
-    activeBusinessId?: string;
-    businesses?: BusinessWorkspaceSummary[];
-  }) => {
+  const handleAuthenticated = async (payload: AuthCompletedPayload) => {
     const bizId = payload.activeBusinessId || 'biz_default';
     const bizList =
       payload.businesses && payload.businesses.length > 0
         ? payload.businesses
         : [buildBusinessSummary(bizId, payload.ledger)];
-    const map = { [bizId]: payload.ledger };
-    const delMap = { [bizId]: {} };
+    const map = payload.ledgersByBusiness || { [bizId]: payload.ledger };
+    const delMap = payload.deletedIdsByBusiness || { [bizId]: {} };
+    const activeDel = delMap[bizId] || {};
 
     setToken(payload.token);
+    setIsDemo(!!payload.isDemo);
     setUser(payload.user);
     setActiveBusinessId(bizId);
     setBusinesses(bizList);
     setLedger(payload.ledger);
-    setDeletedIds({});
+    setDeletedIds(activeDel);
     setLedgersByBusiness(map);
     setDeletedIdsByBusiness(delMap);
     setHasPendingSync(false);
     setAddingBusiness(false);
+    setMigrationBanner(!!payload.migratedLocalData);
     setActiveModule('dashboard');
     setSelectedMonth(getDhakaMonthKey());
     await saveOfflineEnvelope({
       user: payload.user,
       ledger: payload.ledger,
-      deletedIds: {},
+      deletedIds: activeDel,
       activeBusinessId: bizId,
       businesses: bizList,
       ledgersByBusiness: map,
@@ -605,121 +684,71 @@ export default function App() {
     const currentMap = { ...ledgersByBusiness, [activeBusinessId]: ledger };
     const currentDelMap = { ...deletedIdsByBusiness, [activeBusinessId]: deletedIds };
 
-    if (token === LOCAL_OFFLINE_TOKEN || !navigator.onLine) {
-      if (token === LOCAL_OFFLINE_TOKEN) {
-        const res = await localSwitchBusiness(user.id, targetBizId);
-        if (res.ok) {
-          const nextMap = { ...currentMap, [res.activeBusinessId]: res.ledger };
-          setActiveBusinessId(res.activeBusinessId);
-          setBusinesses(res.businesses);
-          setLedger(res.ledger);
-          setDeletedIds(currentDelMap[res.activeBusinessId] || {});
-          setLedgersByBusiness(nextMap);
-          setDeletedIdsByBusiness(currentDelMap);
-          setActiveModule('dashboard');
-          setSelectedMonth(getDhakaMonthKey());
-          await saveOfflineEnvelope({
-            user,
-            ledger: res.ledger,
-            deletedIds: currentDelMap[res.activeBusinessId] || {},
-            activeBusinessId: res.activeBusinessId,
-            businesses: res.businesses,
-            ledgersByBusiness: nextMap,
-            deletedIdsByBusiness: currentDelMap,
-            hasPendingSync: false,
-            lastSyncedAt: new Date().toISOString(),
-          });
-          return;
-        }
-      }
-      const cachedTarget = currentMap[targetBizId];
-      if (cachedTarget) {
-        const cachedDel = currentDelMap[targetBizId] || {};
-        setActiveBusinessId(targetBizId);
-        setLedger(cachedTarget);
-        setDeletedIds(cachedDel);
+    if (isDemo || token === LOCAL_OFFLINE_TOKEN) {
+      const res = await localSwitchBusiness(user.id, targetBizId);
+      if (res.ok) {
+        const nextMap = { ...currentMap, [res.activeBusinessId]: res.ledger };
+        setActiveBusinessId(res.activeBusinessId);
+        setBusinesses(res.businesses);
+        setLedger(res.ledger);
+        setDeletedIds(currentDelMap[res.activeBusinessId] || {});
+        setLedgersByBusiness(nextMap);
+        setDeletedIdsByBusiness(currentDelMap);
         setActiveModule('dashboard');
         setSelectedMonth(getDhakaMonthKey());
         await saveOfflineEnvelope({
           user,
-          ledger: cachedTarget,
-          deletedIds: cachedDel,
-          activeBusinessId: targetBizId,
-          businesses,
-          ledgersByBusiness: currentMap,
+          ledger: res.ledger,
+          deletedIds: currentDelMap[res.activeBusinessId] || {},
+          activeBusinessId: res.activeBusinessId,
+          businesses: res.businesses,
+          ledgersByBusiness: nextMap,
           deletedIdsByBusiness: currentDelMap,
-          hasPendingSync,
-          lastSyncedAt: null,
+          hasPendingSync: false,
+          lastSyncedAt: new Date().toISOString(),
         });
       }
       return;
     }
 
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'AccountsEZ',
-      };
-      if (token) headers.Authorization = `Bearer ${token}`;
+    const cachedTarget = currentMap[targetBizId];
+    if (!cachedTarget) return;
 
-      const res = await safeFetchJson<{
-        activeBusinessId: string;
-        businesses: BusinessWorkspaceSummary[];
-        ledger: LedgerData;
-        deletedIds?: Record<string, string>;
-      }>('/api/businesses/switch', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ businessId: targetBizId }),
-      });
-
-      if (res.ok && res.data?.ledger) {
-        const nextBizId = res.data.activeBusinessId;
-        const nextDel = res.data.deletedIds || {};
-        const nextMap = { ...currentMap, [nextBizId]: res.data.ledger };
-        const nextDelMap = { ...currentDelMap, [nextBizId]: nextDel };
-        setActiveBusinessId(nextBizId);
-        setBusinesses(res.data.businesses);
-        setLedger(res.data.ledger);
-        setDeletedIds(nextDel);
-        setLedgersByBusiness(nextMap);
-        setDeletedIdsByBusiness(nextDelMap);
-        setHasPendingSync(false);
-        setActiveModule('dashboard');
-        setSelectedMonth(getDhakaMonthKey());
-        await saveOfflineEnvelope({
-          user,
-          ledger: res.data.ledger,
-          deletedIds: nextDel,
-          activeBusinessId: nextBizId,
-          businesses: res.data.businesses,
-          ledgersByBusiness: nextMap,
-          deletedIdsByBusiness: nextDelMap,
-          hasPendingSync: false,
-          lastSyncedAt: new Date().toISOString(),
-        });
-      } else if (res.apiUnavailable) {
-        const localRes = await localSwitchBusiness(user.id, targetBizId);
-        if (localRes.ok) {
-          const nextMap = { ...currentMap, [localRes.activeBusinessId]: localRes.ledger };
-          setActiveBusinessId(localRes.activeBusinessId);
-          setBusinesses(localRes.businesses);
-          setLedger(localRes.ledger);
-          setDeletedIds({});
-          setLedgersByBusiness(nextMap);
-          setActiveModule('dashboard');
-        }
-      }
-    } catch {
-      // Fallback to locally cached business if network request fails
-      const cachedTarget = currentMap[targetBizId];
-      if (cachedTarget) {
-        setActiveBusinessId(targetBizId);
-        setLedger(cachedTarget);
-        setDeletedIds(currentDelMap[targetBizId] || {});
-        setActiveModule('dashboard');
-      }
+    if (hasPendingSync && navigator.onLine) {
+      await syncWithCloud(
+        ledger,
+        deletedIds,
+        false,
+        user,
+        activeBusinessId,
+        businesses,
+        currentMap,
+        currentDelMap,
+        true
+      );
     }
+
+    if (navigator.onLine) {
+      await switchCloudActiveBusiness(user.id, targetBizId).catch(() => {});
+    }
+
+    const cachedDel = currentDelMap[targetBizId] || {};
+    setActiveBusinessId(targetBizId);
+    setLedger(cachedTarget);
+    setDeletedIds(cachedDel);
+    setActiveModule('dashboard');
+    setSelectedMonth(getDhakaMonthKey());
+    await saveOfflineEnvelope({
+      user,
+      ledger: cachedTarget,
+      deletedIds: cachedDel,
+      activeBusinessId: targetBizId,
+      businesses,
+      ledgersByBusiness: currentMap,
+      deletedIdsByBusiness: currentDelMap,
+      hasPendingSync: false,
+      lastSyncedAt: new Date().toISOString(),
+    });
   };
 
   const handleCreateBusiness = async (profile: BusinessProfile) => {
@@ -757,51 +786,35 @@ export default function App() {
       });
     };
 
-    if (token === LOCAL_OFFLINE_TOKEN || !navigator.onLine) {
+    if (isDemo || token === LOCAL_OFFLINE_TOKEN) {
       const created = await localCreateBusiness(user.id, profile);
       await applyCreated(created.activeBusinessId, created.businesses, created.ledger);
       return;
     }
 
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'AccountsEZ',
-      };
-      if (token) headers.Authorization = `Bearer ${token}`;
-
-      const res = await safeFetchJson<{
-        activeBusinessId: string;
-        businesses: BusinessWorkspaceSummary[];
-        ledger: LedgerData;
-      }>('/api/businesses', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ profile }),
-      });
-
-      if (res.ok && res.data?.ledger) {
-        await applyCreated(res.data.activeBusinessId, res.data.businesses, res.data.ledger);
-      } else if (res.apiUnavailable) {
-        const created = await localCreateBusiness(user.id, profile);
-        await applyCreated(created.activeBusinessId, created.businesses, created.ledger);
-      }
-    } catch {
-      const created = await localCreateBusiness(user.id, profile);
-      await applyCreated(created.activeBusinessId, created.businesses, created.ledger);
-    }
+    const created = await createCloudBusiness(user.id, profile);
+    const nextBusinesses = upsertBusinessSummaryList(businesses, created.activeBusinessId, created.ledger);
+    await applyCreated(created.activeBusinessId, nextBusinesses, created.ledger);
   };
 
   const handleLogout = async () => {
-    if (navigator.onLine && token !== LOCAL_OFFLINE_TOKEN) {
+    if (!isDemo && navigator.onLine && user && ledger && hasPendingSync) {
       try {
-        await fetch('/api/auth/logout', { method: 'POST' });
+        await saveCloudBusinessWorkspace(user.id, activeBusinessId, ledger, deletedIds, true);
+      } catch {
+        // Proceed with logout even if final flush fails
+      }
+    }
+    if (!isDemo) {
+      try {
+        await signOut(auth);
       } catch {
         // ignore
       }
     }
     await clearOfflineEnvelope();
     setToken('');
+    setIsDemo(false);
     setUser(null);
     setLedger(null);
     setDeletedIds({});
@@ -810,6 +823,8 @@ export default function App() {
     setLedgersByBusiness({});
     setDeletedIdsByBusiness({});
     setAddingBusiness(false);
+    setMigrationBanner(false);
+    setHasPendingSync(false);
     setActiveModule('dashboard');
   };
 
@@ -990,20 +1005,42 @@ export default function App() {
       isSyncing={isSyncing}
       onManualSync={() => {
         if (ledger && user) {
-          void syncWithServer(
+          void syncWithCloud(
             ledger,
             deletedIds,
-            token,
+            isDemo,
             user,
             activeBusinessId,
             businesses,
             ledgersByBusiness,
-            deletedIdsByBusiness
+            deletedIdsByBusiness,
+            true
           );
         }
       }}
       onLogout={handleLogout}
     >
+      {migrationBanner && (
+        <div
+          role="status"
+          className="no-print mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 flex items-center justify-between gap-3 text-xs font-medium text-emerald-900"
+        >
+          <span>
+            {activeLang === 'bn'
+              ? 'এই ব্রাউজারে আগে সংরক্ষিত ব্যবসার হিসাবগুলো আপনার ক্লাউড অ্যাকাউন্টে নিরাপদে যুক্ত হয়েছে।'
+              : 'Existing local records from this browser were safely synced to your cloud account.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setMigrationBanner(false)}
+            aria-label={activeLang === 'bn' ? 'বিজ্ঞপ্তি বন্ধ করুন' : 'Dismiss migration notice'}
+            className="min-w-[28px] min-h-[28px] rounded hover:bg-emerald-100 inline-flex items-center justify-center font-bold cursor-pointer shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {activeModule === 'dashboard' && (
         <DashboardView
           businessName={ledger.profile.businessName}
@@ -1497,11 +1534,15 @@ export default function App() {
 
       {activeModule === 'settings' && (
         <SettingsView
+          key={activeBusinessId}
           token={token}
           user={user}
           ledger={ledger}
           lang={activeLang}
+          onPreviewTypography={handlePreviewTypography}
           onUpdateProfile={(profile: BusinessProfile) => {
+            setPreviewFontSize(null);
+            setPreviewFontStyle(null);
             mutateLedger((prev) => ({ ...prev, profile }));
           }}
           onImportBackup={(imported: LedgerData) => {

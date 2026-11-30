@@ -1,52 +1,41 @@
-import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, KeyRound, Languages, Mail, ShieldCheck } from 'lucide-react';
-import type { BusinessWorkspaceSummary, Language, LedgerData, UserAccount } from '../types/ledger';
-import { safeFetchJson } from '../utils/api';
+import React, { useState } from 'react';
 import {
-  localDemoAuth,
-  localForgotPassword,
-  localLogin,
-  localRegister,
-  localResetPassword,
-} from '../utils/localAuthFallback';
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  updateProfile,
+} from 'firebase/auth';
+import { ExternalLink, Eye, EyeOff, KeyRound, Languages, ShieldCheck } from 'lucide-react';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { auth, googleProvider } from '../firebase';
+import type { BusinessWorkspaceSummary, Language, LedgerData, UserAccount } from '../types/ledger';
+import {
+  ensureUserCloudBootstrap,
+  formatFirebaseAuthError,
+  registerPendingDisplayName,
+} from '../utils/cloudLedger';
+import { localDemoAuth } from '../utils/localAuthFallback';
 
-interface Props {
-  lang: Language;
-  onToggleLang: () => void;
-  onAuthenticated: (payload: {
-    token: string;
-    user: UserAccount;
-    ledger: LedgerData;
-    activeBusinessId?: string;
-    businesses?: BusinessWorkspaceSummary[];
-  }) => void;
-}
-
-type AuthMode = 'login' | 'register' | 'forgot' | 'reset';
-
-interface AuthApiPayload {
+export interface AuthCompletedPayload {
   token: string;
   user: UserAccount;
   ledger: LedgerData;
   activeBusinessId?: string;
   businesses?: BusinessWorkspaceSummary[];
+  ledgersByBusiness?: Record<string, LedgerData>;
+  deletedIdsByBusiness?: Record<string, Record<string, string>>;
+  isDemo?: boolean;
+  migratedLocalData?: boolean;
 }
 
-interface ForgotApiPayload {
-  ok: boolean;
-  deliveryMode?: 'email' | 'preview';
-  previewEmail?: {
-    to: string;
-    code: string;
-    resetUrl: string;
-  };
-  message?: string;
+interface Props {
+  lang: Language;
+  onToggleLang: () => void;
+  onAuthenticated: (payload: AuthCompletedPayload) => void;
 }
 
-interface ResetApiPayload {
-  ok: boolean;
-  message?: string;
-}
+type AuthMode = 'login' | 'register' | 'forgot';
 
 export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticated }) => {
   const [mode, setMode] = useState<AuthMode>('login');
@@ -54,50 +43,57 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [resetCode, setResetCode] = useState('');
-  const [resetToken, setResetToken] = useState('');
-  const [previewEmail, setPreviewEmail] = useState<ForgotApiPayload['previewEmail'] | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [needsEmailEnableHelp, setNeedsEmailEnableHelp] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Support clicking a password renewal link (?resetToken=...&email=...) directly from email
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const urlToken = params.get('resetToken');
-    const urlEmail = params.get('email');
-    if (urlToken && urlEmail) {
-      setEmail(urlEmail);
-      setResetToken(urlToken);
-      setMode('reset');
-      setSuccessMsg(
-        lang === 'bn'
-          ? 'ইমেইল রিসেট লিংক যাচাই হয়েছে। এখন নতুন পাসওয়ার্ড দিন।'
-          : 'Reset link loaded. Please enter your new password below.'
-      );
-    }
-  }, [lang]);
+  const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
     setError('');
+    setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
-    if (next !== 'reset') {
-      setResetToken('');
-    }
-    if (next === 'login' || next === 'register') {
-      setPreviewEmail(null);
-      setResetCode('');
+  };
+
+  const handleGoogleSignIn = async () => {
+    setError('');
+    setNeedsEmailEnableHelp(false);
+    setSuccessMsg('');
+    setLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const boot = await ensureUserCloudBootstrap(cred.user);
+      const activeId = boot.activeBusinessId;
+      onAuthenticated({
+        token: 'firebase-cloud-session',
+        user: boot.user,
+        ledger: boot.ledgersByBusiness[activeId],
+        activeBusinessId: activeId,
+        businesses: boot.businesses,
+        ledgersByBusiness: boot.ledgersByBusiness,
+        deletedIdsByBusiness: boot.deletedIdsByBusiness,
+        isDemo: false,
+        migratedLocalData: boot.migratedLocalData,
+      });
+    } catch (err) {
+      const formatted = formatFirebaseAuthError(err, lang);
+      setError(formatted.message);
+      setNeedsEmailEnableHelp(!!formatted.needsEmailProviderEnable);
+    } finally {
+      setLoading(false);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
 
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError(lang === 'bn' ? 'সঠিক ইমেইল দিন।' : 'Please enter a valid email address.');
       return;
@@ -118,149 +114,60 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
       }
     }
 
-    if (mode === 'reset') {
-      if (!resetToken && !resetCode.trim()) {
-        setError(lang === 'bn' ? 'ইমেইলে পাঠানো ৬ সংখ্যার কোড দিন।' : 'Please enter the 6-digit reset code from your email.');
-        return;
-      }
-      if (password.length < 8) {
-        setError(lang === 'bn' ? 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।' : 'New password must be at least 8 characters.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError(lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
-        return;
-      }
-    }
-
     setLoading(true);
     try {
       if (mode === 'login') {
-        const res = await safeFetchJson<AuthApiPayload>('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
-          body: JSON.stringify({ email: cleanEmail, password }),
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        const boot = await ensureUserCloudBootstrap(cred.user);
+        const activeId = boot.activeBusinessId;
+        onAuthenticated({
+          token: 'firebase-cloud-session',
+          user: boot.user,
+          ledger: boot.ledgersByBusiness[activeId],
+          activeBusinessId: activeId,
+          businesses: boot.businesses,
+          ledgersByBusiness: boot.ledgersByBusiness,
+          deletedIdsByBusiness: boot.deletedIdsByBusiness,
+          isDemo: false,
+          migratedLocalData: boot.migratedLocalData,
         });
-        if (res.apiUnavailable) {
-          const localRes = await localLogin({ email: cleanEmail, password });
-          if (!localRes.ok) {
-            setError(localRes.error);
-            return;
-          }
-          onAuthenticated(localRes.data);
-          return;
-        }
-        if (!res.ok || !res.data?.user) {
-          setError(res.error || 'Login failed');
-          return;
-        }
-        onAuthenticated(res.data);
       } else if (mode === 'register') {
-        const res = await safeFetchJson<AuthApiPayload>('/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
-          body: JSON.stringify({
-            fullName: fullName.trim(),
-            email: cleanEmail,
-            password,
-            confirmPassword,
-          }),
+        const cleanName = fullName.trim();
+        registerPendingDisplayName(cleanEmail, cleanName);
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+        await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+        const boot = await ensureUserCloudBootstrap(cred.user, cleanName);
+        const activeId = boot.activeBusinessId;
+        onAuthenticated({
+          token: 'firebase-cloud-session',
+          user: boot.user,
+          ledger: boot.ledgersByBusiness[activeId],
+          activeBusinessId: activeId,
+          businesses: boot.businesses,
+          ledgersByBusiness: boot.ledgersByBusiness,
+          deletedIdsByBusiness: boot.deletedIdsByBusiness,
+          isDemo: false,
+          migratedLocalData: boot.migratedLocalData,
         });
-        if (res.apiUnavailable) {
-          const localRes = await localRegister({
-            fullName: fullName.trim(),
-            email: cleanEmail,
-            password,
-            confirmPassword,
-          });
-          if (!localRes.ok) {
-            setError(localRes.error);
-            return;
-          }
-          onAuthenticated(localRes.data);
-          return;
-        }
-        if (!res.ok || !res.data?.user) {
-          setError(res.error || 'Registration failed');
-          return;
-        }
-        onAuthenticated(res.data);
-      } else if (mode === 'forgot') {
-        const res = await safeFetchJson<ForgotApiPayload>('/api/auth/forgot-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
-          body: JSON.stringify({ email: cleanEmail }),
-        });
-        let forgotData = res.data;
-        if (res.apiUnavailable) {
-          const localRes = await localForgotPassword(cleanEmail);
-          if (!localRes.ok) {
-            setError(localRes.error);
-            return;
-          }
-          forgotData = localRes.data;
-        } else if (!res.ok || !res.data?.ok) {
-          setError(res.error || 'Unable to send reset email');
-          return;
-        }
-        setPreviewEmail(forgotData?.previewEmail || null);
-        setPassword('');
-        setConfirmPassword('');
-        setResetCode('');
-        setResetToken('');
-        setMode('reset');
-        setSuccessMsg(
-          forgotData?.deliveryMode === 'email'
-            ? lang === 'bn'
-              ? `${cleanEmail} ঠিকানায় পাসওয়ার্ড রিসেট কোড ও লিংক পাঠানো হয়েছে। ইনবক্স দেখুন।`
-              : `Password reset code & link sent to ${cleanEmail}. Please check your email inbox.`
-            : lang === 'bn'
-            ? `${cleanEmail}-এর জন্য পাসওয়ার্ড রিসেট কোড তৈরি হয়েছে (নিচে দেখুন)।`
-            : `Password reset code prepared for ${cleanEmail}.`
-        );
       } else {
-        const res = await safeFetchJson<ResetApiPayload>('/api/auth/reset-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'AccountsEZ' },
-          body: JSON.stringify({
-            email: cleanEmail,
-            code: resetCode.trim() || undefined,
-            resetToken: resetToken || undefined,
-            newPassword: password,
-            confirmPassword,
-          }),
-        });
-        if (res.apiUnavailable) {
-          const localRes = await localResetPassword({
-            email: cleanEmail,
-            code: resetCode.trim(),
-            newPassword: password,
-            confirmPassword,
-          });
-          if (!localRes.ok) {
-            setError(localRes.error);
-            return;
-          }
-        } else if (!res.ok || !res.data?.ok) {
-          setError(res.error || 'Password reset failed');
-          return;
-        }
-        // Clean URL query if user arrived via resetToken link
-        if (window.location.search.includes('resetToken')) {
-          window.history.replaceState({}, '', window.location.pathname);
-        }
+        auth.languageCode = lang === 'bn' ? 'bn' : 'en';
+        await sendPasswordResetEmail(auth, cleanEmail);
         setSuccessMsg(
           lang === 'bn'
-            ? 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে। এখন নতুন পাসওয়ার্ড দিয়ে লগইন করুন।'
-            : 'Password renewed successfully. You can now log in with your new password.'
+            ? `${cleanEmail} ঠিকানায় পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে। অনুগ্রহ করে ইনবক্স (বা স্প্যাম ফোল্ডার) দেখুন।`
+            : `Password reset link sent to ${cleanEmail}. Check your inbox (and spam folder), click the link to set a new password, then log in.`
         );
-        setPassword('');
-        setConfirmPassword('');
-        setResetCode('');
-        setResetToken('');
-        setPreviewEmail(null);
         setMode('login');
+        setPassword('');
       }
+    } catch (err) {
+      const formatted = formatFirebaseAuthError(
+        err,
+        lang,
+        mode === 'forgot' ? 'reset' : 'auth'
+      );
+      setError(formatted.message);
+      setNeedsEmailEnableHelp(!!formatted.needsEmailProviderEnable);
     } finally {
       setLoading(false);
     }
@@ -268,23 +175,15 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
 
   const handleDemoStart = async () => {
     setError('');
+    setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
     setLoading(true);
     try {
-      const res = await safeFetchJson<AuthApiPayload>('/api/auth/demo', {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'AccountsEZ' },
+      const localDemo = await localDemoAuth();
+      onAuthenticated({
+        ...localDemo,
+        isDemo: true,
       });
-      if (res.apiUnavailable) {
-        const localDemo = await localDemoAuth();
-        onAuthenticated(localDemo);
-        return;
-      }
-      if (!res.ok || !res.data?.user) {
-        setError(res.error || 'Failed to load demo workspace');
-        return;
-      }
-      onAuthenticated(res.data);
     } finally {
       setLoading(false);
     }
@@ -315,8 +214,8 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
         <div className="lg:col-span-6 space-y-6">
           <p className="text-xs font-medium text-[var(--accent-ink)]">
             {lang === 'bn'
-              ? 'দৈনন্দিন ব্যবসার হিসাব · অফলাইন-সক্ষম · বিডিটি (৳)'
-              : 'Daily Business Ledger · Offline Ready · BDT (৳)'}
+              ? 'ক্লাউড সিঙ্ক · অফলাইন-সক্ষম · বিডিটি (৳)'
+              : 'Cloud Synced · Offline Ready · BDT (৳)'}
           </p>
           <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] [text-wrap:balance]">
             {lang === 'bn'
@@ -325,29 +224,29 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
           </h1>
           <p className="text-base text-[var(--text-secondary)] max-w-xl leading-relaxed">
             {lang === 'bn'
-              ? 'প্রতিদিনের বিক্রয়, ক্রয়, চলমান গড় মজুদ মূল্য, নগদ-ব্যাংক-বিকাশ ব্যালেন্স, দেনা-পাওনা এবং মাসিক প্রিন্টযোগ্য রিপোর্ট রাখুন কোনো জটিলতা ছাড়াই।'
-              : 'Record sales and purchases in seconds, track moving-average inventory, manage Cash, Bank and MFS balances, follow up on receivables and payables, and print A4 monthly reports.'}
+              ? 'যেকোনো ব্রাউজার বা মোবাইল থেকে আপনার একাউন্টে প্রবেশ করুন। প্রতিদিনের বিক্রয়, ক্রয়, চলমান গড় মজুদ মূল্য, নগদ-ব্যাংক-বিকাশ ব্যালেন্স ও মাসিক রিপোর্ট স্বয়ংক্রিয়ভাবে ক্লাউডে সুরক্ষিত থাকে।'
+              : 'Access your business from any browser, laptop, or phone. Record sales and purchases, track moving-average inventory, manage Cash, Bank and MFS balances, and sync continuously across devices.'}
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[var(--border-hairline)]">
             <div className="space-y-1">
               <div className="text-sm font-semibold text-[var(--text-primary)]">
-                {lang === 'bn' ? 'অফলাইন ও স্বয়ংক্রিয় সিঙ্ক' : 'Offline Recording & Sync'}
+                {lang === 'bn' ? 'যেকোনো ডিভাইস থেকে সিঙ্ক' : 'Cross-Device Cloud Sync'}
               </div>
               <p className="text-xs text-[var(--text-secondary)]">
                 {lang === 'bn'
-                  ? 'ইন্টারনেট ছাড়াও হিসাব রাখুন; নেট ফিরলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে।'
-                  : 'Keep recording even when connectivity drops; syncs automatically when back online.'}
+                  ? 'একই ইমেইল দিয়ে যেকোনো ফোন বা পিসিতে লগইন করে সাথে সাথে সব হিসাব দেখুন।'
+                  : 'Sign in on any browser or mobile phone to access the same live business records.'}
               </p>
             </div>
             <div className="space-y-1">
               <div className="text-sm font-semibold text-[var(--text-primary)]">
-                {lang === 'bn' ? 'ধারাবাহিক মাসিক জের' : 'Continuous Monthly Carry-Forward'}
+                {lang === 'bn' ? 'অফলাইন ও ধারাবাহিক মাসিক জের' : 'Offline Recording & Carry-Forward'}
               </div>
               <p className="text-xs text-[var(--text-secondary)]">
                 {lang === 'bn'
-                  ? 'মাস শেষ হলে নগদ ও মজুদের জের পরের মাসে স্বয়ংক্রিয়ভাবে যুক্ত হয়।'
-                  : 'Closing cash, MFS, and inventory balances roll into the next month automatically.'}
+                  ? 'নেট না থাকলেও হিসাব রাখুন; ইন্টারনেট ফিরলে স্বয়ংক্রিয়ভাবে ক্লাউডে সিঙ্ক হবে।'
+                  : 'Keep recording offline; changes merge automatically with cloud records once back online.'}
               </p>
             </div>
           </div>
@@ -399,38 +298,32 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
             {error && (
               <div
                 role="alert"
-                className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 space-y-2"
               >
-                {error}
+                <div>{error}</div>
+                {needsEmailEnableHelp && (
+                  <a
+                    href={firebaseProvidersUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-900 underline"
+                  >
+                    <span>
+                      {lang === 'bn'
+                        ? 'Firebase Console-এ Email/Password চালু করুন'
+                        : 'Open Firebase Console Sign-in Providers'}
+                    </span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
               </div>
             )}
             {successMsg && (
-              <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+              <div
+                role="status"
+                className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
+              >
                 {successMsg}
-              </div>
-            )}
-
-            {mode === 'reset' && previewEmail && (
-              <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 space-y-2 text-xs text-amber-950">
-                <div className="flex items-center justify-between gap-2 font-semibold">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-amber-700" />
-                    {lang === 'bn' ? 'ইমেইল প্রিভিউ (ডেভ মোড)' : 'Reset Mail Preview (Dev Mode)'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setResetCode(previewEmail.code)}
-                    className="px-2 py-0.5 rounded bg-amber-200/70 hover:bg-amber-200 text-amber-950 font-semibold cursor-pointer"
-                  >
-                    {lang === 'bn' ? 'কোড বসান' : 'Use Code'}
-                  </button>
-                </div>
-                <p className="text-[11px] text-amber-900">
-                  {lang === 'bn'
-                    ? `SMTP/Resend কনফিগার না থাকায় কোডটি এখানে দেখানো হচ্ছে। আপনার কোড: `
-                    : `No SMTP/Resend mail key configured yet. 6-digit code for ${previewEmail.to}: `}
-                  <strong className="font-mono-num tracking-wider text-sm">{previewEmail.code}</strong>
-                </p>
               </div>
             )}
 
@@ -470,44 +363,15 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
               {mode === 'forgot' && (
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                   {lang === 'bn'
-                    ? 'আপনার নিবন্ধিত ইমেইলে ৬ সংখ্যার কোড ও পাসওয়ার্ড পরিবর্তনের লিংক পাঠানো হবে।'
-                    : 'Enter your registered email address and we will send a 6-digit renewal code and link to your inbox.'}
+                    ? 'আপনার নিবন্ধিত ইমেইলে পাসওয়ার্ড পরিবর্তনের লিংক পাঠানো হবে।'
+                    : 'Enter your registered email address and we will send a password reset link directly to your inbox.'}
                 </p>
-              )}
-
-              {mode === 'reset' && !resetToken && (
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="auth-reset-code" className="block text-xs font-medium text-[var(--text-secondary)]">
-                      {lang === 'bn' ? 'ইমেইলে প্রাপ্ত ৬ সংখ্যার কোড *' : '6-Digit Code from Email *'}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => switchMode('forgot')}
-                      className="text-[11px] font-medium text-[var(--accent-ink)] hover:underline cursor-pointer"
-                    >
-                      {lang === 'bn' ? 'পুনরায় কোড পাঠান' : 'Resend email'}
-                    </button>
-                  </div>
-                  <input
-                    id="auth-reset-code"
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    value={resetCode}
-                    onChange={(e) => setResetCode(e.target.value)}
-                    placeholder="123456"
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num tracking-widest text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                  />
-                </div>
               )}
 
               {mode !== 'forgot' && (
                 <div>
                   <label htmlFor="auth-password" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    {mode === 'reset'
-                      ? lang === 'bn' ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর) *' : 'New Password (min 8 chars) *'
-                      : lang === 'bn' ? 'পাসওয়ার্ড *' : 'Password *'}
+                    {lang === 'bn' ? 'পাসওয়ার্ড *' : 'Password *'}
                   </label>
                   <div className="relative">
                     <input
@@ -532,12 +396,10 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                 </div>
               )}
 
-              {(mode === 'register' || mode === 'reset') && (
+              {mode === 'register' && (
                 <div>
                   <label htmlFor="auth-confirm" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                    {mode === 'reset'
-                      ? lang === 'bn' ? 'নতুন পাসওয়ার্ড নিশ্চিত করুন *' : 'Confirm New Password *'
-                      : lang === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন *' : 'Confirm Password *'}
+                    {lang === 'bn' ? 'পাসওয়ার্ড নিশ্চিত করুন *' : 'Confirm Password *'}
                   </label>
                   <input
                     id="auth-confirm"
@@ -563,14 +425,48 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                   ? lang === 'bn' ? 'লগইন করুন' : 'Log In'
                   : mode === 'register'
                   ? lang === 'bn' ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create Account'
-                  : mode === 'forgot'
-                  ? lang === 'bn' ? 'ইমেইলে রিসেট কোড পাঠান' : 'Send Password Reset Email'
-                  : lang === 'bn' ? 'নতুন পাসওয়ার্ড সংরক্ষণ করুন' : 'Renew Password'}
+                  : lang === 'bn' ? 'রিসেট লিংক পাঠান' : 'Send Password Reset Email'}
               </button>
             </form>
 
+            {mode !== 'forgot' && (
+              <>
+                <div className="my-4 flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                  <span className="h-px flex-1 bg-[var(--border-hairline)]" />
+                  <span>{lang === 'bn' ? 'অথবা' : 'OR'}</span>
+                  <span className="h-px flex-1 bg-[var(--border-hairline)]" />
+                </div>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleGoogleSignIn}
+                  className="w-full min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                  <span>{lang === 'bn' ? 'Google দিয়ে প্রবেশ করুন' : 'Continue with Google'}</span>
+                </button>
+              </>
+            )}
+
             <div className="mt-4 pt-4 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs">
-              {mode !== 'forgot' && mode !== 'reset' ? (
+              {mode !== 'forgot' ? (
                 <button
                   type="button"
                   onClick={() => switchMode('forgot')}

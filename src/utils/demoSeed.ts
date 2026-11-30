@@ -1,4 +1,4 @@
-import type { ExpenseCategory, LedgerData, MfsAccount } from '../types/ledger.ts';
+import type { ExpenseCategory, FontSizeId, FontStyleId, LedgerData, MfsAccount } from '../types/ledger.ts';
 import { addMonths, formatDateISO, getDhakaMonthKey, getDhakaToday } from './dateDhaka.ts';
 
 export const DEFAULT_MFS_ACCOUNTS: MfsAccount[] = [
@@ -21,6 +21,8 @@ export function createEmptyLedger(params?: {
   mfsAccounts?: MfsAccount[];
   language?: 'en' | 'bn';
   theme?: 'emerald' | 'indigo' | 'amber' | 'slate';
+  fontSize?: FontSizeId;
+  fontStyle?: FontStyleId;
   setupCompleted?: boolean;
 }): LedgerData {
   const today = getDhakaToday();
@@ -32,6 +34,8 @@ export function createEmptyLedger(params?: {
       mfsAccounts: params?.mfsAccounts || DEFAULT_MFS_ACCOUNTS.map((m) => ({ ...m })),
       language: params?.language || 'en',
       theme: params?.theme || 'emerald',
+      fontSize: params?.fontSize || 'medium',
+      fontStyle: params?.fontStyle || 'modern',
       setupCompleted: params?.setupCompleted ?? false,
       initialMonthKey: currentMonth,
       customHolidays: {},
@@ -39,7 +43,8 @@ export function createEmptyLedger(params?: {
       expenseCategories: DEFAULT_EXPENSE_CATEGORIES.map((c) => ({ ...c })),
     },
     products: [],
-    savedParties: [],
+    savedCustomers: [],
+    savedSuppliers: [],
     openingBalances: {
       monthKey: currentMonth,
       cash: 0,
@@ -99,6 +104,8 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
       ],
       language: 'en',
       theme: 'emerald',
+      fontSize: 'medium',
+      fontStyle: 'modern',
       setupCompleted: true,
       initialMonthKey: prevMonth,
       customHolidays: {},
@@ -111,51 +118,48 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
       { id: 'prod-cement', name: 'Portland Cement Bag', unit: 'Piece', createdAt: `${dPrev(1)}T08:02:00Z` },
       { id: 'prod-sugar', name: 'Refined Sugar', unit: 'KG', createdAt: `${dPrev(1)}T08:03:00Z` },
     ],
-    savedParties: [
-      {
-        id: 'sup-karim',
-        role: 'supplier',
-        name: 'Karim Agro Mills',
-        entity: 'Karim Enterprise',
-        phone: '+880 1812-334455',
-        createdAt: `${dPrev(6)}T10:00:00Z`,
-        updatedAt: `${dPrev(6)}T10:00:00Z`,
-      },
-      {
-        id: 'sup-meghna',
-        role: 'supplier',
-        name: 'Meghna Edible Oil Co.',
-        entity: 'Meghna Distributors',
-        phone: '+880 1911-778899',
-        createdAt: `${dCurr(1)}T09:30:00Z`,
-        updatedAt: `${dCurr(1)}T09:30:00Z`,
-      },
-      {
-        id: 'sup-padma',
-        role: 'supplier',
-        name: 'Padma Sugar Refinery',
-        entity: 'Padma Trading',
-        phone: '+880 1755-667788',
-        createdAt: `${dPrev(15)}T11:00:00Z`,
-        updatedAt: `${dPrev(15)}T11:00:00Z`,
-      },
+    savedCustomers: [
       {
         id: 'cust-hasan',
         role: 'customer',
         name: 'Hasan Store',
-        entity: 'Hasan General Store',
+        entityName: 'Hasan General Store',
         phone: '+880 1611-998877',
-        createdAt: `${dPrev(12)}T14:00:00Z`,
         updatedAt: `${dPrev(12)}T14:00:00Z`,
       },
       {
         id: 'cust-nadia',
         role: 'customer',
         name: 'Nadia Traders',
-        entity: 'Nadia Mart',
+        entityName: 'Nadia Mart',
         phone: '+880 1722-112233',
-        createdAt: `${dCurr(Math.max(1, todayDay - 2))}T12:00:00Z`,
         updatedAt: `${dCurr(Math.max(1, todayDay - 2))}T12:00:00Z`,
+      },
+    ],
+    savedSuppliers: [
+      {
+        id: 'sup-karim',
+        role: 'supplier',
+        name: 'Karim Agro Mills',
+        entityName: 'Karim Enterprise',
+        phone: '+880 1812-334455',
+        updatedAt: `${dPrev(6)}T10:00:00Z`,
+      },
+      {
+        id: 'sup-meghna',
+        role: 'supplier',
+        name: 'Meghna Edible Oil Co.',
+        entityName: 'Meghna Distributors',
+        phone: '+880 1911-778899',
+        updatedAt: `${dCurr(1)}T09:30:00Z`,
+      },
+      {
+        id: 'sup-padma',
+        role: 'supplier',
+        name: 'Padma Sugar Refinery',
+        entityName: 'Padma Trading',
+        phone: '+880 1755-667788',
+        updatedAt: `${dPrev(15)}T11:00:00Z`,
       },
     ],
     openingBalances: {
@@ -246,7 +250,6 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
         customerName: 'Hasan Store',
         customerEntity: 'Hasan General Store',
         phone: '+880 1611-998877',
-        isFrequentCustomer: true,
         date: dPrev(12),
         productId: 'prod-rice',
         quantity: 350,
@@ -261,7 +264,6 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
         customerName: 'Nadia Traders',
         customerEntity: 'Nadia Mart',
         phone: '+880 1722-112233',
-        isFrequentCustomer: true,
         date: dCurr(Math.max(1, todayDay - 2)),
         productId: 'prod-oil',
         quantity: 35,

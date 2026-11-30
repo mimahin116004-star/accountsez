@@ -973,7 +973,12 @@ export const CashBalanceView: React.FC<Props> = ({
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">{t('openingBalances', lang)}</h3>
-              <button type="button" onClick={() => setEditingOpening(false)} className="p-1">
+              <button
+                type="button"
+                onClick={() => setEditingOpening(false)}
+                aria-label={lang === 'bn' ? 'প্রারম্ভিক ব্যালেন্স বন্ধ করুন' : 'Close opening balances'}
+                className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>

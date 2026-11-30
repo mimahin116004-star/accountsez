@@ -1,0 +1,140 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account metadata and active business pointer stored per Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "description": "User's full name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User's registered email address.",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "activeBusinessId": {
+          "type": "string",
+          "description": "Currently selected business workspace ID for this user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "activeBusinessId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessWorkspace": {
+      "title": "BusinessWorkspace",
+      "description": "Per-user isolated business entity containing profile settings, continuous accounting ledger, and delete tombstones.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessId": {
+          "type": "string",
+          "description": "Workspace document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessName": {
+          "type": "string",
+          "description": "Business display name.",
+          "maxLength": 160
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["emerald", "indigo", "amber", "slate"],
+          "description": "Selected UI color palette."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "bn"],
+          "description": "Selected UI language."
+        },
+        "setupCompleted": {
+          "type": "boolean",
+          "description": "Whether initial business setup wizard has been completed."
+        },
+        "ledger": {
+          "type": "object",
+          "description": "Complete business ledger map (profile, products, openingBalances, openingInventory, sales, purchases, settlements, expenses, transfers, balanceAdjustments, dailyTargetAdjustments, savedCustomers, savedSuppliers, auditLog, lastModifiedAt)."
+        },
+        "deletedIds": {
+          "type": "object",
+          "description": "Map of deleted entity IDs to ISO deletion timestamps for safe cross-device sync."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "businessId",
+        "businessName",
+        "theme",
+        "language",
+        "setupCompleted",
+        "ledger",
+        "deletedIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user account profile isolated strictly to the owning Firebase UID."
+    },
+    "/users/{userId}/businesses/{businessId}": {
+      "schema": {
+        "$ref": "#/entities/BusinessWorkspace"
+      },
+      "description": "Business entity workspace and accounting ledger strictly owned by userId."
+    }
+  }
+}

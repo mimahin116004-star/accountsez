@@ -179,7 +179,7 @@ export const AppShell: React.FC<Props> = ({
       </aside>
 
       {/* Main Column */}
-      <div className="print-main flex-1 lg:pl-64 flex flex-col min-w-0 pb-16 lg:pb-0">
+      <div className="print-main flex-1 lg:pl-64 flex flex-col min-w-0 pb-[72px] lg:pb-0">
         {/* Top Bar (compact <=52px on mobile) */}
         <header className="no-print sticky top-0 z-20 h-[52px] lg:h-16 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -275,7 +275,7 @@ export const AppShell: React.FC<Props> = ({
       {/* Mobile Fixed Bottom Navigation Bar (height 56px -> total sticky height 108px <= 13% of 844px) */}
       <nav
         aria-label="Mobile Navigation"
-        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-5 items-center"
+        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[58px] bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-5 items-center"
       >
         {[
           { id: 'dashboard' as ModuleId, label: lang === 'bn' ? 'হোম' : 'Home', icon: <LayoutDashboard className="w-5 h-5" /> },

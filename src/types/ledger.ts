@@ -1,5 +1,7 @@
 export type ThemeId = 'emerald' | 'indigo' | 'amber' | 'slate';
 export type Language = 'en' | 'bn';
+export type FontSizeId = 'small' | 'medium' | 'large' | 'xlarge';
+export type FontStyleId = 'modern' | 'clean' | 'classic' | 'rounded';
 export type UnitType = string;
 
 export type ModuleId =
@@ -174,6 +176,8 @@ export interface BusinessProfile {
   mfsAccounts: MfsAccount[];
   language: Language;
   theme: ThemeId;
+  fontSize?: FontSizeId;
+  fontStyle?: FontStyleId;
   setupCompleted: boolean;
   initialMonthKey: string;
   customHolidays: Record<string, string[]>; // monthKey -> YYYY-MM-DD[]

@@ -61,9 +61,47 @@
   --accent-border: #BAE6FD;
 }
 
+:root {
+  --app-font-family: 'Plus Jakarta Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+  --app-font-size: 16px;
+}
+
+[data-font-style="modern"] {
+  --app-font-family: 'Plus Jakarta Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+}
+
+[data-font-style="clean"] {
+  --app-font-family: 'DM Sans', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
+}
+
+[data-font-style="classic"] {
+  --app-font-family: 'Lora', 'Noto Serif Bengali', Georgia, serif;
+}
+
+[data-font-style="rounded"] {
+  --app-font-family: 'Outfit', 'Baloo Da 2', system-ui, -apple-system, sans-serif;
+}
+
+[data-font-size="small"] {
+  --app-font-size: 14px;
+}
+
+[data-font-size="medium"] {
+  --app-font-size: 16px;
+}
+
+[data-font-size="large"] {
+  --app-font-size: 18px;
+}
+
+[data-font-size="xlarge"] {
+  --app-font-size: 20px;
+}
+
 @layer base {
   html {
-    font-family: 'Plus Jakarta Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+    font-family: var(--app-font-family);
+    font-size: var(--app-font-size);
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     -webkit-tap-highlight-color: transparent;

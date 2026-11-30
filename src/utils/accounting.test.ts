@@ -11,6 +11,15 @@ import {
 } from './accounting';
 import { safeFetchJson } from './api';
 import { createDemoLedger, createEmptyLedger } from './demoSeed';
+import { mergeLedgers, sanitizeLedgerForCloud } from './ledgerMerge';
+import {
+  FONT_SIZE_OPTIONS,
+  FONT_STYLE_OPTIONS,
+  getFontSizeBasePx,
+  getFontStyleStack,
+  normalizeFontSize,
+  normalizeFontStyle,
+} from './typography';
 
 test('Moving Weighted Average Cost & COGS calculate accurately across purchases and sales', () => {
   const ledger = createEmptyLedger({ setupCompleted: true });
@@ -81,6 +90,7 @@ test('Prevents overselling inventory via validateSaleStock', () => {
   const checkOk = validateSaleStock(ledger, 'p1', '2026-11-05', 20);
   assert.equal(checkOk.valid, true);
   assert.equal(checkOk.availableQty, 20);
+  assert.equal(checkOk.currentAvgCost, 800);
 
   const checkOver = validateSaleStock(ledger, 'p1', '2026-11-05', 21);
   assert.equal(checkOver.valid, false);
@@ -472,4 +482,128 @@ test('Recomputed AP/AR due date extension and credit amount adjustment update ou
   assert.equal(after.payables[0].outstandingAmount, 2000);
 });
 
+test('mergeLedgers merges transactions across two browsers without overwriting newer data and honors deletions', () => {
+  const cloudLedger = createEmptyLedger({
+    setupCompleted: true,
+    businessName: 'Cloud Updated Shop',
+  });
+  cloudLedger.lastModifiedAt = '2026-11-29T12:00:00Z';
+  cloudLedger.sales = [
+    {
+      id: 'sale_browser_b',
+      customerName: 'Browser B Customer',
+      date: '2026-11-29',
+      productId: 'p1',
+      quantity: 2,
+      totalPrice: 500,
+      payments: { cash: 500, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-11-29T11:55:00Z',
+      updatedAt: '2026-11-29T11:55:00Z',
+    },
+    {
+      id: 'sale_deleted_offline',
+      customerName: 'Deleted Sale',
+      date: '2026-11-29',
+      productId: 'p1',
+      quantity: 1,
+      totalPrice: 200,
+      payments: { cash: 200, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-11-29T09:00:00Z',
+      updatedAt: '2026-11-29T09:00:00Z',
+    },
+  ];
 
+  const offlineClientLedger = createEmptyLedger({
+    setupCompleted: true,
+    businessName: 'Older Offline Name',
+  });
+  offlineClientLedger.lastModifiedAt = '2026-11-29T10:30:00Z';
+  offlineClientLedger.sales = [
+    {
+      id: 'sale_offline_a',
+      customerName: 'Offline Device A Customer',
+      date: '2026-11-29',
+      productId: 'p1',
+      quantity: 3,
+      totalPrice: 900,
+      payments: { cash: 900, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-11-29T10:25:00Z',
+      updatedAt: '2026-11-29T10:25:00Z',
+    },
+  ];
+
+  const merged = mergeLedgers(cloudLedger, offlineClientLedger, {
+    sale_deleted_offline: '2026-11-29T10:28:00Z',
+  });
+
+  // Newer cloud profile name wins, while offline sale from Browser A AND cloud sale from Browser B are both kept
+  assert.equal(merged.profile.businessName, 'Cloud Updated Shop');
+  assert.equal(merged.lastModifiedAt, '2026-11-29T12:00:00Z');
+  assert.ok(merged.sales.some((s) => s.id === 'sale_browser_b'));
+  assert.ok(merged.sales.some((s) => s.id === 'sale_offline_a'));
+  assert.equal(
+    merged.sales.some((s) => s.id === 'sale_deleted_offline'),
+    false
+  );
+});
+
+test('sanitizeLedgerForCloud strips undefined properties deeply and bounds auditLog', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.savedCustomers = [
+    {
+      id: 'c1',
+      role: 'customer',
+      name: 'Nabil',
+      entityName: undefined,
+      phone: undefined,
+      updatedAt: '2026-11-29T10:00:00Z',
+    },
+  ];
+  ledger.auditLog = Array.from({ length: 300 }, (_, i) => ({
+    id: `aud_${i}`,
+    timestamp: '2026-11-29T10:00:00Z',
+    action: 'create',
+    entityType: 'Sale',
+    summary: `Entry ${i}`,
+  }));
+
+  const clean = sanitizeLedgerForCloud(ledger);
+  assert.equal('entityName' in clean.savedCustomers![0], false);
+  assert.equal('phone' in clean.savedCustomers![0], false);
+  assert.equal(clean.auditLog.length, 250);
+  assert.equal(clean.auditLog[0].id, 'aud_50');
+  assert.equal(clean.profile.fontSize, 'medium');
+  assert.equal(clean.profile.fontStyle, 'modern');
+});
+
+test('typography helpers normalize presets, return valid px scales, and support English & Bangla font stacks', () => {
+  assert.equal(normalizeFontSize(undefined), 'medium');
+  assert.equal(normalizeFontSize('huge'), 'medium');
+  assert.equal(normalizeFontSize('xlarge'), 'xlarge');
+
+  assert.equal(normalizeFontStyle(undefined), 'modern');
+  assert.equal(normalizeFontStyle('comic'), 'modern');
+  assert.equal(normalizeFontStyle('classic'), 'classic');
+
+  assert.equal(FONT_SIZE_OPTIONS.length, 4);
+  assert.equal(getFontSizeBasePx('small'), 14);
+  assert.equal(getFontSizeBasePx('medium'), 16);
+  assert.equal(getFontSizeBasePx('large'), 18);
+  assert.equal(getFontSizeBasePx('xlarge'), 20);
+
+  assert.equal(FONT_STYLE_OPTIONS.length, 4);
+  assert.ok(getFontStyleStack('classic').includes('Lora'));
+  assert.ok(getFontStyleStack('classic').includes('Noto Serif Bengali'));
+  assert.ok(getFontStyleStack('rounded').includes('Baloo Da 2'));
+});
+
+test('sanitizeLedgerForCloud preserves valid custom fontSize and fontStyle across sync', () => {
+  const ledger = createEmptyLedger({
+    setupCompleted: true,
+    fontSize: 'large',
+    fontStyle: 'classic',
+  });
+  const clean = sanitizeLedgerForCloud(ledger);
+  assert.equal(clean.profile.fontSize, 'large');
+  assert.equal(clean.profile.fontStyle, 'classic');
+});

@@ -1,0 +1,191 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'activeBusinessId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'activeBusinessId', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.fullName is string
+        && data.fullName.size() >= 1
+        && data.fullName.size() <= 120
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 200
+        && isValidId(data.activeBusinessId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerPayload(ledger) {
+      return ledger is map
+        && ledger.keys().hasAll([
+          'profile',
+          'products',
+          'openingBalances',
+          'openingInventory',
+          'sales',
+          'purchases',
+          'settlements',
+          'expenses',
+          'transfers',
+          'balanceAdjustments',
+          'dailyTargetAdjustments',
+          'auditLog',
+          'lastModifiedAt'
+        ])
+        && ledger.profile is map
+        && ledger.openingBalances is map
+        && ledger.products is list
+        && ledger.products.size() <= 2000
+        && ledger.openingInventory is list
+        && ledger.openingInventory.size() <= 2000
+        && ledger.sales is list
+        && ledger.sales.size() <= 5000
+        && ledger.purchases is list
+        && ledger.purchases.size() <= 5000
+        && ledger.settlements is list
+        && ledger.settlements.size() <= 5000
+        && ledger.expenses is list
+        && ledger.expenses.size() <= 3000
+        && ledger.transfers is list
+        && ledger.transfers.size() <= 3000
+        && ledger.balanceAdjustments is list
+        && ledger.balanceAdjustments.size() <= 2000
+        && ledger.dailyTargetAdjustments is list
+        && ledger.dailyTargetAdjustments.size() <= 1000
+        && ledger.auditLog is list
+        && ledger.auditLog.size() <= 300
+        && ledger.lastModifiedAt is string
+        && ledger.lastModifiedAt.size() <= 64;
+    }
+
+    function isValidBusinessWorkspace(data, userId, businessId) {
+      return data.keys().hasAll([
+          'uid',
+          'businessId',
+          'businessName',
+          'theme',
+          'language',
+          'setupCompleted',
+          'ledger',
+          'deletedIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'businessId',
+          'businessName',
+          'theme',
+          'language',
+          'setupCompleted',
+          'ledger',
+          'deletedIds',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && data.businessName is string
+        && data.businessName.size() <= 160
+        && data.theme in ['emerald', 'indigo', 'amber', 'slate']
+        && data.language in ['en', 'bn']
+        && data.setupCompleted is bool
+        && isValidLedgerPayload(data.ledger)
+        && data.deletedIds is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function ownsParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeBusinessId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'activeBusinessId', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'activeBusinessId', 'updatedAt'])
+        );
+      allow delete: if false;
+
+      match /businesses/{businessId} {
+        allow get: if isValidId(userId) && isValidId(businessId) && isOwner(userId) && ownsParentUser(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(businessId)
+          && isOwner(userId)
+          && isValidBusinessWorkspace(incoming(), userId, businessId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && ownsParentUser(userId);
+        allow update: if isValidId(userId)
+          && isValidId(businessId)
+          && isOwner(userId)
+          && isValidBusinessWorkspace(incoming(), userId, businessId)
+          && incoming().uid == existing().uid
+          && incoming().businessId == existing().businessId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'businessName',
+            'theme',
+            'language',
+            'setupCompleted',
+            'ledger',
+            'deletedIds',
+            'updatedAt'
+          ])
+          && ownsParentUser(userId);
+        allow delete: if isValidId(userId) && isValidId(businessId) && isOwner(userId) && ownsParentUser(userId);
+      }
+    }
+  }
+}

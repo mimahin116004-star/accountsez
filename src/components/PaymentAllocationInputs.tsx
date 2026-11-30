@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import type { Language, MfsAccount, PaymentAllocation } from '../types/ledger';
 import { round2, sumPaymentAllocation } from '../utils/accounting';
 import { formatBDT } from '../utils/i18n';
@@ -32,6 +32,7 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
   paidVerb,
   lang,
 }) => {
+  const uid = useId();
   const otherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
   const otherMfsIds = otherMfs.map((m) => m.id);
   const allocated = sumPaymentAllocation(value, otherMfsIds);
@@ -109,10 +110,11 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <div>
-          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+          <label htmlFor={`${uid}-cash`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
             {cashLabel}
           </label>
           <input
+            id={`${uid}-cash`}
             type="number"
             min="0"
             step="any"
@@ -124,10 +126,11 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+          <label htmlFor={`${uid}-bank`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
             {bankLabel}
           </label>
           <input
+            id={`${uid}-bank`}
             type="number"
             min="0"
             step="any"
@@ -139,10 +142,11 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+          <label htmlFor={`${uid}-bkash`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
             {bkashLabel}
           </label>
           <input
+            id={`${uid}-bkash`}
             type="number"
             min="0"
             step="any"
@@ -155,10 +159,11 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
 
         {otherMfs.map((m) => (
           <div key={m.id}>
-            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+            <label htmlFor={`${uid}-mfs-${m.id}`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               {lang === 'bn' && m.nameBn ? `${m.nameBn} ${paidVerb}` : `${m.name} ${paidVerb}`}
             </label>
             <input
+              id={`${uid}-mfs-${m.id}`}
               type="number"
               min="0"
               step="any"
@@ -171,10 +176,11 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
         ))}
 
         <div>
-          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+          <label htmlFor={`${uid}-credit`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
             {creditLabel}
           </label>
           <input
+            id={`${uid}-credit`}
             type="number"
             min="0"
             step="any"

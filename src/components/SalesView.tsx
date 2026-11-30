@@ -118,6 +118,7 @@ export const SalesView: React.FC<Props> = ({
         availableForLine,
         stockValid: line.productId ? qtyNum <= availableForLine + 0.0001 : false,
         unitSellingPrice,
+        avgCost,
         cogs,
         remainingQty,
         remainingValue,
@@ -546,18 +547,32 @@ export const SalesView: React.FC<Props> = ({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                      <div className="text-[11px] text-[var(--text-muted)]">
+                      <div
+                        data-testid={`sale-item-meta-${idx}`}
+                        className="text-xs text-[var(--text-muted)] leading-relaxed"
+                      >
                         {prod && (
                           <span>
                             {lang === 'bn' ? 'মজুদ আছে' : 'Available'}:{' '}
                             <strong className="font-mono-num text-[var(--text-primary)]">
                               {formatNumber(availableForLine, lang)} {prod.unit}
                             </strong>
+                            {' · '}
+                            {lang === 'bn' ? 'একক ক্রয়মূল্য' : 'Unit Cost'}:{' '}
+                            <strong className="font-mono-num text-[var(--text-primary)]">
+                              {formatBDT(comp.avgCost, lang)}
+                            </strong>
                             {comp.totalNum > 0 && (
                               <>
                                 {' · '}
                                 {lang === 'bn' ? 'লাভ' : 'GP'}:{' '}
-                                <strong className="font-mono-num text-[var(--accent-ink)]">
+                                <strong
+                                  className={`font-mono-num ${
+                                    comp.totalGrossProfit < 0
+                                      ? 'text-red-700'
+                                      : 'text-[var(--accent-ink)]'
+                                  }`}
+                                >
                                   {formatBDT(comp.totalGrossProfit, lang)}
                                 </strong>
                               </>
