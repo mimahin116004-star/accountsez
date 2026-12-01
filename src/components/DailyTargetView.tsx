@@ -4,6 +4,7 @@ import type { Language } from '../types/ledger';
 import { MonthSnapshot, round2 } from '../utils/accounting';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, t } from '../utils/i18n';
+import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 
 interface Props {
   monthSnapshot: MonthSnapshot;
@@ -43,6 +44,7 @@ export const DailyTargetView: React.FC<Props> = ({
             : 'Conservative Daily Target · Deficits increase future targets, surpluses never reduce base target'}
         </p>
         <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('dailyTarget', lang)}</h2>
+        <PageHeaderBrush />
       </div>
 
       {/* Primary KPI Cards (with simple live calculation lines below Target & Actual GP) */}
@@ -109,8 +111,9 @@ export const DailyTargetView: React.FC<Props> = ({
 
       {/* Merged Monthly Opening Base Target + Formula Calculation + Manual GP Adjustment & Holiday Calendar */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-5 rounded-2xl bg-gradient-to-br from-[var(--accent)] to-[var(--accent-hover)] text-white p-5 sm:p-6 shadow-md ring-2 ring-[var(--accent-border)]/70 space-y-4">
-          <div className="flex items-start justify-between gap-2">
+        <div className="aez-card-decorated lg:col-span-5 rounded-2xl bg-gradient-to-br from-[var(--accent)] to-[var(--accent-hover)] text-white p-5 sm:p-6 shadow-md ring-2 ring-[var(--accent-border)]/70 space-y-4">
+          <CardBrushAccents corners="tr-bl" tone="on-accent" />
+          <div className="relative z-10 flex items-start justify-between gap-2">
             <div>
               <span className="text-xs font-semibold uppercase tracking-wider text-white/85">
                 {t('monthlyBaseTarget', lang)}

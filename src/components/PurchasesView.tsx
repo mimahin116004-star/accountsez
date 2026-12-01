@@ -15,6 +15,7 @@ import {
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
 import { formatBDT, formatDeficitSummary, formatNumber, t } from '../utils/i18n';
 import { DateInput } from './DateInput';
+import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 import { UnitSelector } from './UnitSelector';
@@ -476,14 +477,18 @@ export const PurchasesView: React.FC<Props> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <form
           onSubmit={handleSubmit}
-          className="xl:col-span-8 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5"
+          className="aez-card-decorated xl:col-span-8 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5"
         >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-[var(--text-primary)]">
-              {editingId
-                ? lang === 'bn' ? 'ক্রয় সম্পাদনা' : 'Edit Purchase'
-                : t('purchases', lang)}
-            </h2>
+          <CardBrushAccents corners="tr" tone="subtle" />
+          <div className="relative z-10 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                {editingId
+                  ? lang === 'bn' ? 'ক্রয় সম্পাদনা' : 'Edit Purchase'
+                  : t('purchases', lang)}
+              </h2>
+              <PageHeaderBrush />
+            </div>
             {editingId && (
               <button
                 type="button"
@@ -809,7 +814,7 @@ export const PurchasesView: React.FC<Props> = ({
 
           <button
             type="submit"
-            className="w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold cursor-pointer"
+            className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold cursor-pointer"
           >
             {editingId ? t('updatePurchase', lang) : t('recordPurchase', lang)}
           </button>

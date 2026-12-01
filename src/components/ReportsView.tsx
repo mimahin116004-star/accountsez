@@ -11,6 +11,7 @@ import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
 import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
+import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { DateInput } from './DateInput';
 
 interface Props {
@@ -289,11 +290,13 @@ export const ReportsView: React.FC<Props> = ({
   return (
     <div className="space-y-6">
       {/* Controls (Hidden when printing) */}
-      <div className="no-print rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="no-print aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+        <CardBrushAccents corners="tr" tone="subtle" />
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('reports', lang)}</h2>
-            <p className="text-xs text-[var(--text-muted)]">
+            <PageHeaderBrush />
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
               {lang === 'bn'
                 ? 'A4 প্রিন্ট ও PDF ডাউনলোডের জন্য উপযুক্ত সম্পূর্ণ ১৪-অংশের ব্যবসার রিপোর্ট'
                 : 'Complete 14-section A4 printable financial report & PDF export'}
@@ -304,7 +307,7 @@ export const ReportsView: React.FC<Props> = ({
               type="button"
               disabled={exportingPdf}
               onClick={handleSavePdf}
-              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-75"
+              className="aez-btn-brush min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-75"
             >
               {exportingPdf ? (
                 <AccountsEZLoader
@@ -458,6 +461,10 @@ export const ReportsView: React.FC<Props> = ({
               <p className="text-xs text-[var(--text-secondary)]">
                 {ledger.profile.phone} · {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
               </p>
+              <BrandBrushstroke
+                variant="section-arc"
+                className="w-32 h-2.5 text-[var(--accent)]/70 mt-1"
+              />
             </div>
           </div>
           <div className="text-left sm:text-right text-xs">

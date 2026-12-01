@@ -25,6 +25,7 @@ import { formatMonthLabel } from '../utils/dateDhaka';
 import { t } from '../utils/i18n';
 import { AccountsEZSquareIcon, AccountsEZWordmarkLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
+import { BrandBrushstroke, CardBrushAccents } from './BrandDecoration';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
@@ -94,8 +95,9 @@ export const AppShell: React.FC<Props> = ({
     <div className="print-shell min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] z-30">
-        <div className="px-4 py-4 border-b border-[var(--border-hairline)] space-y-3">
-          <div className="flex items-center gap-3">
+        <div className="relative overflow-hidden px-4 py-4 border-b border-[var(--border-hairline)] space-y-3">
+          <CardBrushAccents corners="tr" tone="subtle" />
+          <div className="relative z-10 flex items-center gap-3">
             <AccountsEZSquareIcon
               size={38}
               alt="Accounts EZ"
@@ -185,24 +187,32 @@ export const AppShell: React.FC<Props> = ({
       {/* Main Column */}
       <div className="print-main flex-1 lg:pl-64 flex flex-col min-w-0 pb-[72px] lg:pb-0">
         {/* Upper Ribbon */}
-        <header className="no-print sticky top-0 z-20 bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 py-2 lg:py-0 lg:h-16 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-4">
+        <header className="no-print sticky top-0 z-20 relative overflow-hidden bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 py-2 lg:py-0 lg:h-16 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-4">
+          <BrandBrushstroke
+            variant="header-swoosh"
+            className="hidden lg:block absolute right-6 -bottom-1 w-80 h-7 text-[var(--accent)] opacity-15"
+          />
           {/* Line 1: Logo + Active Page Title (e.g. Dashboard) */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="relative flex items-center gap-2.5 min-w-0">
+            <BrandBrushstroke
+              variant="header-swoosh"
+              className="lg:hidden absolute -right-4 -bottom-2 w-44 sm:w-60 h-6 text-[var(--accent)] opacity-90"
+            />
             <button
               type="button"
               onClick={() => onNavigate('dashboard')}
-              className="rounded-xl flex items-center justify-center shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className="relative z-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               aria-label={`Accounts EZ — ${t('dashboard', lang)}`}
             >
               <AccountsEZWordmarkLogo height={38} alt="Accounts EZ" />
             </button>
-            <h1 className="text-base sm:text-lg font-bold text-[var(--text-primary)] tracking-tight truncate">
+            <h1 className="relative z-10 text-base sm:text-lg font-bold text-[var(--text-primary)] tracking-tight truncate">
               {navItems.find((n) => n.id === activeModule)?.label || t('appName', lang)}
             </h1>
           </div>
 
           {/* Line 2 (mobile/tablet) / Right group (desktop): Month, Sync Status, Language */}
-          <div className="flex items-center justify-between lg:justify-end gap-2 sm:gap-3 pt-1.5 lg:pt-0 border-t lg:border-t-0 border-[var(--border-hairline)]/70 shrink-0">
+          <div className="relative z-10 flex items-center justify-between lg:justify-end gap-2 sm:gap-3 pt-1.5 lg:pt-0 border-t lg:border-t-0 border-[var(--border-hairline)]/70 shrink-0">
             {/* Month Selector */}
             <div className="flex-1 sm:flex-initial min-w-0">
               <label htmlFor="global-month-select" className="sr-only">
@@ -270,7 +280,7 @@ export const AppShell: React.FC<Props> = ({
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
+        <main className="aez-main-backdrop flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
           {!isOnline && (
             <div className="no-print sm:hidden mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 flex items-center justify-between text-xs font-medium text-amber-800">
               <span className="inline-flex items-center gap-1.5">

@@ -28,6 +28,7 @@ import {
 import { addMonths, formatDateDDMMYYYY, formatMonthLabel, getDhakaToday } from '../utils/dateDhaka';
 import { formatBDT, formatDeficitSummary, getAccountDisplayName, t } from '../utils/i18n';
 import { DateInput } from './DateInput';
+import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 
 interface Props {
@@ -349,6 +350,7 @@ export const CashBalanceView: React.FC<Props> = ({
               : lang === 'bn' ? 'পূর্ববর্তী মাস থেকে স্বয়ংক্রিয়ভাবে আনিত জের' : 'Opening balances carried forward automatically'}
           </p>
           <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('cashBalance', lang)}</h2>
+          <PageHeaderBrush />
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -374,8 +376,9 @@ export const CashBalanceView: React.FC<Props> = ({
       </div>
 
       {/* Account Movement Ledger Table (A, B, C, D, E, F) */}
-      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+      <div className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+        <CardBrushAccents corners="tr" tone="subtle" />
+        <div className="relative z-10 px-5 py-3.5 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
             {lang === 'bn' ? 'অ্যাকাউন্ট ভিত্তিক নগদ প্রবাহ সারসংক্ষেপ' : 'Cash, Bank & MFS Summary'}
           </h3>

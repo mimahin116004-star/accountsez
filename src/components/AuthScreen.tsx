@@ -18,6 +18,7 @@ import {
 import { localDemoAuth } from '../utils/localAuthFallback';
 import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
+import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 
 export interface AuthCompletedPayload {
   token: string;
@@ -193,9 +194,13 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col">
-      <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+    <div className="aez-main-backdrop min-h-screen bg-[var(--bg-canvas)] flex flex-col">
+      <header className="relative overflow-hidden w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+        <BrandBrushstroke
+          variant="header-swoosh"
+          className="hidden sm:block absolute right-24 bottom-0 w-72 h-7 text-[var(--accent)] opacity-15"
+        />
+        <div className="relative z-10 flex items-center gap-3">
           <AccountsEZWordmarkLogo height={44} alt="Accounts EZ" />
           <div>
             <span className="block text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap leading-tight">
@@ -209,7 +214,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
         <button
           type="button"
           onClick={onToggleLang}
-          className="inline-flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
+          className="relative z-10 inline-flex items-center gap-2 min-h-[44px] px-3.5 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap"
         >
           <Languages className="w-4 h-4" />
           <span>{lang === 'en' ? 'বাংলা' : 'English'}</span>
@@ -228,6 +233,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
               ? 'ক্ষুদ্র ও মাঝারি ব্যবসার সহজ, নির্ভরযোগ্য হিসাব খাতা'
               : 'Simple, continuous business recording built for shop owners'}
           </h1>
+          <PageHeaderBrush className="!mt-2 w-40 sm:w-48" />
           <p className="text-base text-[var(--text-secondary)] max-w-xl leading-relaxed">
             {lang === 'bn'
               ? 'যেকোনো ব্রাউজার বা মোবাইল থেকে আপনার একাউন্টে প্রবেশ করুন। প্রতিদিনের বিক্রয়, ক্রয়, চলমান গড় মজুদ মূল্য, নগদ-ব্যাংক-বিকাশ ব্যালেন্স ও মাসিক রিপোর্ট স্বয়ংক্রিয়ভাবে ক্লাউডে সুরক্ষিত থাকে।'
@@ -285,8 +291,9 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
         </div>
 
         <div className="lg:col-span-6">
-          <div className="w-full max-w-md mx-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-sm">
-            <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-subtle)] mb-6">
+          <div className="aez-card-decorated w-full max-w-md mx-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-sm">
+            <CardBrushAccents corners="tr-bl" tone="accent" />
+            <div className="relative z-10 flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-subtle)] mb-6">
               <button
                 type="button"
                 onClick={() => switchMode('login')}
@@ -433,7 +440,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
               <button
                 type="submit"
                 disabled={loading}
-                className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
+                className="aez-btn-brush w-full min-h-[46px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
               >
                 {loadingAction === 'submit' ? (
                   <AccountsEZLoader

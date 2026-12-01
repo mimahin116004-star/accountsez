@@ -17,6 +17,7 @@ import {
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
 import { formatBDT, formatDeficitSummary, formatNumber, getAccountDisplayName, t } from '../utils/i18n';
 import { DateInput } from './DateInput';
+import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { PartyProfileModal } from './PartyProfileModal';
 
 export interface CreditRecordPatch {
@@ -257,7 +258,8 @@ export const PayablesReceivablesView: React.FC<Props> = ({
         <h2 className="text-xl font-bold text-[var(--text-primary)]">
           {isAP ? t('payablesCard', lang) : t('receivablesCard', lang)}
         </h2>
-        <p className="text-xs text-[var(--text-muted)]">
+        <PageHeaderBrush />
+        <p className="mt-1 text-xs text-[var(--text-muted)]">
           {isAP
             ? lang === 'bn'
               ? 'ক্রয় এন্ট্রির বাকি অংশ থেকে স্বয়ংক্রিয়ভাবে তৈরি দেনার হিসাব'
@@ -357,7 +359,8 @@ export const PayablesReceivablesView: React.FC<Props> = ({
       </div>
 
       {/* Records Table */}
-      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+      <div className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+        <CardBrushAccents corners="tr" tone="subtle" />
         {filteredRows.length === 0 ? (
           <p className="p-6 text-sm text-[var(--text-muted)] text-center">
             {lang === 'bn' ? 'কোনো রেকর্ড পাওয়া যায়নি।' : 'No matching records found.'}
@@ -761,7 +764,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 )}
                 <button
                   type="submit"
-                  className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                  className="aez-btn-brush w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
                 >
                   {isAP ? t('makePayment', lang) : t('collectPayment', lang)}
                 </button>

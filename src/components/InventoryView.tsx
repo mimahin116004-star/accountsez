@@ -5,6 +5,7 @@ import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { round2 } from '../utils/accounting';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { UnitSelector } from './UnitSelector';
 
 interface Props {
@@ -235,6 +236,7 @@ export const InventoryView: React.FC<Props> = ({
             {lang === 'bn' ? 'চলমান গড় ক্রয়মূল্য পদ্ধতি (Moving Weighted Average)' : 'Moving Weighted Average Cost Method'}
           </p>
           <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('inventory', lang)}</h2>
+          <PageHeaderBrush />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -242,7 +244,7 @@ export const InventoryView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setShowOpeningModal(true)}
-              className="min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+              className="aez-btn-brush min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{t('openingBalance', lang)}</span>
@@ -275,7 +277,8 @@ export const InventoryView: React.FC<Props> = ({
             {formatBDT(monthSnapshot.totalOpeningInventoryValue, lang)}
           </div>
         </div>
-        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+        <div className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
+          <CardBrushAccents corners="tr" tone="subtle" />
           <div className="text-xs text-[var(--text-muted)]">
             {lang === 'bn' ? 'মাস শেষের / বর্তমান মজুদ মূল্য' : 'Closing / Current Inventory Value'}
           </div>

@@ -42,6 +42,7 @@ import {
 } from '../utils/typography';
 import { THEME_PALETTES } from './BusinessSetupWizard';
 import { AccountsEZLoader } from './AccountsEZLoader';
+import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
@@ -348,7 +349,8 @@ export const SettingsView: React.FC<Props> = ({
     <div className="space-y-6 max-w-4xl">
       <div>
         <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('settings', lang)}</h2>
-        <p className="text-xs text-[var(--text-muted)]">
+        <PageHeaderBrush />
+        <p className="mt-1 text-xs text-[var(--text-muted)]">
           {user.fullName} · {user.email}
         </p>
       </div>
@@ -364,9 +366,10 @@ export const SettingsView: React.FC<Props> = ({
 
       <form
         onSubmit={handleSaveProfile}
-        className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-6"
+        className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-6"
       >
-        <h3 className="text-base font-bold text-[var(--text-primary)]">
+        <CardBrushAccents corners="tr" tone="subtle" />
+        <h3 className="relative z-10 text-base font-bold text-[var(--text-primary)]">
           {lang === 'bn' ? 'ব্যবসা ও পছন্দসমূহ' : 'Business & Preferences'}
         </h3>
 
@@ -761,7 +764,7 @@ export const SettingsView: React.FC<Props> = ({
 
         <button
           type="submit"
-          className="min-h-[44px] px-6 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+          className="aez-btn-brush min-h-[44px] px-6 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
         >
           {t('save', lang)}
         </button>
@@ -908,7 +911,7 @@ export const SettingsView: React.FC<Props> = ({
             <button
               type="submit"
               disabled={credSubmitting}
-              className="min-h-[42px] px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center justify-center hover:opacity-95 disabled:opacity-60 cursor-pointer"
+              className="aez-btn-brush min-h-[42px] px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center justify-center hover:opacity-95 disabled:opacity-60 cursor-pointer"
             >
               {credSubmitting ? (
                 <AccountsEZLoader

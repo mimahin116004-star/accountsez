@@ -4,6 +4,7 @@ import type { BusinessProfile, Language, MfsAccount, ThemeId } from '../types/le
 import { DEFAULT_MFS_ACCOUNTS } from '../utils/demoSeed';
 import { AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
+import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 
 export const THEME_PALETTES: Array<{
   id: ThemeId;
@@ -110,9 +111,10 @@ export const BusinessSetupWizard: React.FC<Props> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] py-8 px-4 sm:px-6 flex items-center justify-center">
-      <div className="w-full max-w-xl rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-sm">
-        <div className="mb-6 flex items-start justify-between gap-3">
+    <div className="aez-main-backdrop min-h-screen bg-[var(--bg-canvas)] py-8 px-4 sm:px-6 flex items-center justify-center">
+      <div className="aez-card-decorated w-full max-w-xl rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 shadow-sm">
+        <CardBrushAccents corners="tr-bl" tone="accent" />
+        <div className="relative z-10 mb-6 flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <AccountsEZSquareIcon
               size={42}
@@ -130,6 +132,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
                   ? language === 'bn' ? 'নতুন ব্যবসার তথ্য দিন' : 'Create a new business ledger'
                   : language === 'bn' ? 'আপনার ব্যবসার তথ্য দিন' : 'Set up your business profile'}
               </h1>
+              <PageHeaderBrush />
               <p className="mt-1 text-sm text-[var(--text-secondary)]">
                 {language === 'bn'
                   ? 'এই তথ্যগুলো পরবর্তীতে যেকোনো সময় সেটিংস থেকে পরিবর্তন করা যাবে।'
@@ -303,7 +306,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
           <button
             type="submit"
             disabled={submitting}
-            className="w-full min-h-[48px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
+            className="aez-btn-brush w-full min-h-[48px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
           >
             {submitting ? (
               <AccountsEZLoader
