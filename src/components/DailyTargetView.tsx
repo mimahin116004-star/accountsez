@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { CalendarDays, SlidersHorizontal } from 'lucide-react';
 import type { Language } from '../types/ledger';
 import { MonthSnapshot, round2 } from '../utils/accounting';
-import { formatMonthLabel } from '../utils/dateDhaka';
+import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, t } from '../utils/i18n';
 
 interface Props {
@@ -84,7 +84,7 @@ export const DailyTargetView: React.FC<Props> = ({
               </>
             )}
           </div>
-          <div className="mt-0.5 text-[11px] text-[var(--text-muted)] font-mono-num">{dt.asOfDate}</div>
+          <div className="mt-0.5 text-[11px] text-[var(--text-muted)] font-mono-num">{formatDateDDMMYYYY(dt.asOfDate)}</div>
         </div>
 
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
@@ -172,8 +172,8 @@ export const DailyTargetView: React.FC<Props> = ({
           <form onSubmit={handleAdjSubmit} className="pt-3 border-t border-white/20 space-y-2.5">
             <label htmlFor="daily-manual-adj" className="block text-xs font-medium text-white/90">
               {lang === 'bn'
-                ? `আজকের (${dt.asOfDate}) মোট মুনাফায় ম্যানুয়াল সমন্বয়`
-                : `Manual Gross Profit Adjustment for ${dt.asOfDate}`}
+                ? `আজকের (${formatDateDDMMYYYY(dt.asOfDate)}) মোট মুনাফায় ম্যানুয়াল সমন্বয়`
+                : `Manual Gross Profit Adjustment for ${formatDateDDMMYYYY(dt.asOfDate)}`}
             </label>
             <div className="flex gap-2">
               <input
@@ -220,8 +220,8 @@ export const DailyTargetView: React.FC<Props> = ({
                   onClick={() => onToggleHoliday(selectedMonth, row.date, !row.isWorkingDay)}
                   title={
                     row.isWorkingDay
-                      ? `${row.date}: Working Day (Target ${formatBDT(row.adjustedTarget, lang)})`
-                      : `${row.date}: ${row.holidayNameEn || 'Holiday'}`
+                      ? `${formatDateDDMMYYYY(row.date)}: Working Day (Target ${formatBDT(row.adjustedTarget, lang)})`
+                      : `${formatDateDDMMYYYY(row.date)}: ${row.holidayNameEn || 'Holiday'}`
                   }
                   className={`min-h-[48px] p-1.5 rounded-lg border flex flex-col items-center justify-center cursor-pointer transition-colors ${
                     !row.isWorkingDay

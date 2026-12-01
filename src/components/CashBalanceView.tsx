@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ArrowRightLeft, Edit2, Plus, Scale, Trash2, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRightLeft, Edit2, Plus, Scale, Trash2, X } from 'lucide-react';
 import type {
   BalanceAdjustment,
   ExpenseCategory,
@@ -13,19 +13,26 @@ import type {
   TransferRecord,
 } from '../types/ledger';
 import {
+  addBackPaymentAllocation,
+  ComputedLedgerState,
   emptyPaymentAllocation,
+  findPaymentBalanceDeficits,
+  findSingleAccountDeficit,
   getAccountBalance,
+  getClosingBalancesAsOfDate,
   MonthSnapshot,
   round2,
   sumAllAccountBalances,
   sumPaymentAllocation,
 } from '../utils/accounting';
-import { addMonths, formatMonthLabel, getDhakaToday } from '../utils/dateDhaka';
-import { formatBDT, t } from '../utils/i18n';
+import { addMonths, formatDateDDMMYYYY, formatMonthLabel, getDhakaToday } from '../utils/dateDhaka';
+import { formatBDT, formatDeficitSummary, getAccountDisplayName, t } from '../utils/i18n';
+import { DateInput } from './DateInput';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 
 interface Props {
   ledger: LedgerData;
+  ledgerState: ComputedLedgerState;
   monthSnapshot: MonthSnapshot;
   selectedMonth: string;
   lang: Language;
@@ -44,6 +51,7 @@ interface Props {
 
 export const CashBalanceView: React.FC<Props> = ({
   ledger,
+  ledgerState,
   monthSnapshot,
   selectedMonth,
   lang,
@@ -115,6 +123,7 @@ export const CashBalanceView: React.FC<Props> = ({
   const [settleAmt, setSettleAmt] = useState('');
   const [settleAccount, setSettleAccount] = useState('cash');
   const [settleDate, setSettleDate] = useState(getDhakaToday());
+  const [settleError, setSettleError] = useState('');
 
   // Previous month recurring suggestions
   const prevMonthKey = addMonths(selectedMonth, -1);
@@ -178,6 +187,28 @@ export const CashBalanceView: React.FC<Props> = ({
   };
 
   const expTotalNum = Math.max(0, Number(expTotal) || 0);
+  const editingExpOrig = editingExpId ? ledger.expenses.find((x) => x.id === editingExpId) : undefined;
+
+  const expAvailableBalances = useMemo(() => {
+    const base = getClosingBalancesAsOfDate(ledgerState, expDate);
+    if (
+      editingExpOrig &&
+      editingExpOrig.date.slice(0, 7) <= (expDate.slice(0, 7) || ledgerState.currentMonthKey)
+    ) {
+      return addBackPaymentAllocation(base, editingExpOrig.payments, otherMfsIds);
+    }
+    return base;
+  }, [ledgerState, expDate, editingExpOrig, otherMfsIds]);
+
+  const settleAvailableBalances = useMemo(
+    () => getClosingBalancesAsOfDate(ledgerState, settleDate),
+    [ledgerState, settleDate]
+  );
+
+  const settleDeficit = useMemo(
+    () => findSingleAccountDeficit(settleAccount, Number(settleAmt) || 0, settleAvailableBalances),
+    [settleAccount, settleAmt, settleAvailableBalances]
+  );
 
   const handleExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -186,6 +217,11 @@ export const CashBalanceView: React.FC<Props> = ({
     if (!cat) return;
     if (expTotalNum <= 0) {
       setExpError(lang === 'bn' ? 'খরচের পরিমাণ ০-এর বেশি হতে হবে।' : 'Expense amount must be greater than zero.');
+      return;
+    }
+    const deficits = findPaymentBalanceDeficits(expPayments, expAvailableBalances, otherMfsIds);
+    if (deficits.length > 0) {
+      setExpError(formatDeficitSummary(deficits, mfsAccounts, lang));
       return;
     }
     const allocated = sumPaymentAllocation(expPayments, otherMfsIds);
@@ -225,8 +261,14 @@ export const CashBalanceView: React.FC<Props> = ({
   const handleSettleExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!settleExpense) return;
+    setSettleError('');
     const amt = Number(settleAmt) || 0;
     if (amt <= 0) return;
+    const deficit = findSingleAccountDeficit(settleAccount, amt, settleAvailableBalances);
+    if (deficit) {
+      setSettleError(formatDeficitSummary([deficit], mfsAccounts, lang));
+      return;
+    }
     onAddSettlement({
       id: `set_${Date.now()}`,
       kind: 'expense',
@@ -239,6 +281,7 @@ export const CashBalanceView: React.FC<Props> = ({
     });
     setSettleExpense(null);
     setSettleAmt('');
+    setSettleError('');
   };
 
   const handleAddCategory = (e: React.FormEvent) => {
@@ -540,12 +583,11 @@ export const CashBalanceView: React.FC<Props> = ({
               <label htmlFor="exp-date" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 {t('date', lang)}
               </label>
-              <input
+              <DateInput
                 id="exp-date"
-                type="date"
                 required
                 value={expDate}
-                onChange={(e) => setExpDate(e.target.value)}
+                onChange={setExpDate}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
               />
             </div>
@@ -597,7 +639,10 @@ export const CashBalanceView: React.FC<Props> = ({
           <PaymentAllocationInputs
             totalAmount={expTotalNum}
             value={expPayments}
-            onChange={setExpPayments}
+            onChange={(next) => {
+              setExpPayments(next);
+              if (expError) setExpError('');
+            }}
             mfsAccounts={mfsAccounts}
             cashLabel={t('cashPaid', lang)}
             bankLabel={t('bankPaid', lang)}
@@ -607,6 +652,7 @@ export const CashBalanceView: React.FC<Props> = ({
             putBalanceCreditLabel={t('putBalancePayLater', lang)}
             paidVerb={lang === 'bn' ? 'প্রদান' : 'Paid'}
             lang={lang}
+            availableBalances={expAvailableBalances}
           />
 
           <input
@@ -630,6 +676,8 @@ export const CashBalanceView: React.FC<Props> = ({
                 onClick={() => {
                   setEditingExpId(null);
                   setExpTotal('');
+                  setExpPayments(emptyPaymentAllocation(mfsAccounts));
+                  setExpError('');
                 }}
                 className="min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] text-sm cursor-pointer"
               >
@@ -708,11 +756,11 @@ export const CashBalanceView: React.FC<Props> = ({
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('date', lang)}
                 </label>
-                <input
-                  type="date"
+                <DateInput
                   required
+                  ariaLabel={t('date', lang)}
                   value={trDate}
-                  onChange={(e) => setTrDate(e.target.value)}
+                  onChange={setTrDate}
                   className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
                 />
               </div>
@@ -729,7 +777,7 @@ export const CashBalanceView: React.FC<Props> = ({
                 {monthSnapshot.transfers.map((tr) => (
                   <div key={tr.id} className="flex items-center justify-between gap-2 py-1">
                     <span>
-                      {tr.date} · {accountOptions.find((a) => a.id === tr.fromAccount)?.label} →{' '}
+                      {formatDateDDMMYYYY(tr.date)} · {accountOptions.find((a) => a.id === tr.fromAccount)?.label} →{' '}
                       {accountOptions.find((a) => a.id === tr.toAccount)?.label}
                     </span>
                     <div className="flex items-center gap-2">
@@ -791,7 +839,7 @@ export const CashBalanceView: React.FC<Props> = ({
                           {adj.reason}
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)]">
-                          {adj.date} · {accLabel}
+                          {formatDateDDMMYYYY(adj.date)} · {accLabel}
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -857,7 +905,7 @@ export const CashBalanceView: React.FC<Props> = ({
                   const fullExp = ledger.expenses.find((e) => e.id === item.expenseId);
                   return (
                     <tr key={`${item.expenseId}-${selectedMonth}`}>
-                      <td className="py-2.5 px-4 font-mono-num">{item.date}</td>
+                      <td className="py-2.5 px-4 font-mono-num">{formatDateDDMMYYYY(item.date)}</td>
                       <td className="py-2.5 px-4 font-medium">
                         {item.categoryName}
                         {item.isAdvancePortion && (
@@ -882,6 +930,7 @@ export const CashBalanceView: React.FC<Props> = ({
                             onClick={() => {
                               setSettleExpense(fullExp);
                               setSettleAmt(String(item.unpaidAmount));
+                              setSettleError('');
                             }}
                             className="mr-2 px-2.5 py-1 rounded-md bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold cursor-pointer"
                           >
@@ -943,7 +992,7 @@ export const CashBalanceView: React.FC<Props> = ({
                         {parentExp?.categoryName || st.note || (lang === 'bn' ? 'ব্যয় পরিশোধ' : 'Expense Settlement')}
                       </span>
                       <span className="text-[var(--text-muted)] ml-2">
-                        {st.date} · {accLabel}
+                        {formatDateDDMMYYYY(st.date)} · {accLabel}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1106,11 +1155,11 @@ export const CashBalanceView: React.FC<Props> = ({
                 placeholder={lang === 'bn' ? 'সমন্বয় পরিমাণ (+ বা -)' : 'Amount (+ to add, - to deduct)'}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
               />
-              <input
-                type="date"
+              <DateInput
                 required
+                ariaLabel={t('date', lang)}
                 value={adjDate}
-                onChange={(e) => setAdjDate(e.target.value)}
+                onChange={setAdjDate}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
               />
               <input
@@ -1188,38 +1237,114 @@ export const CashBalanceView: React.FC<Props> = ({
           <div className="w-full max-w-sm rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">{t('makePayment', lang)} · {settleExpense.categoryName}</h3>
-              <button type="button" onClick={() => setSettleExpense(null)} className="p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSettleExpense(null);
+                  setSettleError('');
+                }}
+                aria-label="Close"
+                className="p-1 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSettleExpenseSubmit} className="space-y-3">
-              <input
-                type="number"
-                min="0.01"
-                step="any"
-                required
-                value={settleAmt}
-                onChange={(e) => setSettleAmt(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
-              />
-              <select
-                value={settleAccount}
-                onChange={(e) => setSettleAccount(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+            {settleError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
               >
-                {accountOptions.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="date"
-                required
-                value={settleDate}
-                onChange={(e) => setSettleDate(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
-              />
+                {settleError}
+              </div>
+            )}
+            <form onSubmit={handleSettleExpenseSubmit} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  {lang === 'bn' ? 'পরিমাণ' : 'Amount'} *
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  required
+                  value={settleAmt}
+                  onChange={(e) => {
+                    setSettleAmt(e.target.value);
+                    if (settleError) setSettleError('');
+                  }}
+                  className={`w-full min-h-[44px] px-3 rounded-lg border font-mono-num text-sm ${
+                    settleDeficit ? 'border-red-400' : 'border-[var(--border-hairline)]'
+                  }`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  {lang === 'bn' ? 'অ্যাকাউন্ট' : 'Account'}
+                </label>
+                <select
+                  value={settleAccount}
+                  onChange={(e) => {
+                    setSettleAccount(e.target.value);
+                    if (settleError) setSettleError('');
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                >
+                  {accountOptions.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label} ({lang === 'bn' ? 'আছে' : 'Available'}:{' '}
+                      {formatBDT(getAccountBalance(settleAvailableBalances, a.id), lang)})
+                    </option>
+                  ))}
+                </select>
+                <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  {lang === 'bn' ? 'বর্তমান ব্যালেন্স' : 'Available Balance'}:{' '}
+                  <strong className="font-mono-num text-[var(--text-primary)]">
+                    {formatBDT(getAccountBalance(settleAvailableBalances, settleAccount), lang)}
+                  </strong>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">{t('date', lang)}</label>
+                <DateInput
+                  required
+                  ariaLabel={t('date', lang)}
+                  value={settleDate}
+                  onChange={(nextIso) => {
+                    setSettleDate(nextIso);
+                    if (settleError) setSettleError('');
+                  }}
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                />
+              </div>
+              {settleDeficit && (
+                <div
+                  role="alert"
+                  data-testid="settle-expense-deficit-alert"
+                  className="rounded-lg border border-red-300 bg-red-50 px-3 py-2.5 text-xs text-red-900 space-y-1"
+                >
+                  <div className="flex items-center gap-1.5 font-bold text-red-800">
+                    <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                    <span>
+                      {lang === 'bn'
+                        ? 'অ্যাকাউন্টে পর্যাপ্ত ব্যালেন্স নেই'
+                        : 'Insufficient account balance'}
+                    </span>
+                  </div>
+                  <div>
+                    {getAccountDisplayName(settleDeficit.accountId, mfsAccounts, lang)}:{' '}
+                    <strong className="font-mono-num text-red-800">
+                      {lang === 'bn' ? 'ঘাটতি পরিমাণ' : 'Deficit Amount'}:{' '}
+                      {formatBDT(settleDeficit.deficit, lang)}
+                    </strong>{' '}
+                    <span className="font-mono-num text-red-800/80">
+                      ({lang === 'bn' ? 'আছে' : 'Available'}:{' '}
+                      {formatBDT(settleDeficit.available, lang)},{' '}
+                      {lang === 'bn' ? 'প্রদান' : 'Paying'}:{' '}
+                      {formatBDT(settleDeficit.paying, lang)})
+                    </span>
+                  </div>
+                </div>
+              )}
               <button
                 type="submit"
                 className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"

@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addBackPaymentAllocation,
   allocateGroupCreditEdit,
   allocateInvoicePayments,
   buildGroupSettlements,
   buildPartyProfileSummary,
   computeDailyTargetForMonth,
+  findPaymentBalanceDeficits,
+  findSingleAccountDeficit,
+  getClosingBalancesAsOfDate,
   getOutOfStockProducts,
   getSaleAvailabilityMap,
   getSellableProducts,
@@ -17,6 +21,7 @@ import {
   validateSaleStock,
 } from './accounting';
 import { safeFetchJson } from './api';
+import { formatDateDDMMYYYY, parseDDMMYYYYToISO } from './dateDhaka';
 import { createDemoLedger, createEmptyLedger } from './demoSeed';
 import { mergeLedgers, sanitizeLedgerForCloud } from './ledgerMerge';
 import { formatFirebaseAuthError } from './cloudLedger';
@@ -963,5 +968,103 @@ test('getOutOfStockProducts excludes dismissed product IDs and sanitizeLedgerFor
   assert.deepEqual(sanitized.profile.dismissedOutOfStockIds, ['p1']);
 });
 
+test('Payment balance deficit helpers flag insufficient cash/bank/MFS accounts with exact deficit and pass once adjusted', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.openingBalances = {
+    monthKey: '2026-11',
+    cash: 2000,
+    bank: 5000,
+    bkash: 500,
+    otherMfs: { nagad: { amount: 300 } },
+  };
+  ledger.profile.mfsAccounts = [
+    { id: 'bkash', name: 'bKash', nameBn: 'বিকাশ', enabled: true },
+    { id: 'nagad', name: 'Nagad', nameBn: 'নগদ (MFS)', enabled: true },
+  ];
 
+  const state = recomputeLedgerState(ledger, '2026-11-15');
+  // Current month and carried-forward future month return accurate balances
+  const novBal = getClosingBalancesAsOfDate(state, '2026-11-15');
+  assert.equal(novBal.cash, 2000);
+  assert.equal(novBal.bank, 5000);
+  assert.equal(novBal.bkash, 500);
+  assert.equal(novBal.otherMfs.nagad, 300);
 
+  const futureBal = getClosingBalancesAsOfDate(state, '2026-12-01');
+  assert.equal(futureBal.cash, 2000);
+  assert.equal(futureBal.otherMfs.nagad, 300);
+
+  // Insufficient Cash (paying 3500 vs 2000 -> deficit 1500) + Nagad (paying 800 vs 300 -> deficit 500), Bank ok, credit ignored
+  const deficits = findPaymentBalanceDeficits(
+    { cash: 3500, bank: 4000, bkash: 0, otherMfs: { nagad: 800 }, credit: 99999 },
+    novBal,
+    ['nagad']
+  );
+  assert.deepEqual(deficits, [
+    { accountId: 'cash', available: 2000, paying: 3500, deficit: 1500 },
+    { accountId: 'nagad', available: 300, paying: 800, deficit: 500 },
+  ]);
+
+  // Adjust payment within available balances (putting excess on credit / Pay Later) -> 0 deficits
+  const adjustedDeficits = findPaymentBalanceDeficits(
+    { cash: 2000, bank: 4000, bkash: 0, otherMfs: { nagad: 300 }, credit: 2000 },
+    novBal,
+    ['nagad']
+  );
+  assert.equal(adjustedDeficits.length, 0);
+
+  // Edit mode: addBackPaymentAllocation lets existing payment re-save without false self-deficit
+  const existingPay = { cash: 2000, bank: 0, bkash: 0, otherMfs: {}, credit: 0 };
+  ledger.expenses = [
+    {
+      id: 'exp1',
+      categoryId: 'rent',
+      categoryName: 'Rent',
+      monthKey: '2026-11',
+      date: '2026-11-10',
+      totalAmount: 2000,
+      isAdvanceRent: false,
+      advanceMonths: 1,
+      payments: existingPay,
+      createdAt: '2026-11-10T09:00:00Z',
+      updatedAt: '2026-11-10T09:00:00Z',
+    },
+  ];
+  const stateAfterExp = recomputeLedgerState(ledger, '2026-11-15');
+  const afterClosing = getClosingBalancesAsOfDate(stateAfterExp, '2026-11-10');
+  assert.equal(afterClosing.cash, 0);
+  const editBalances = addBackPaymentAllocation(afterClosing, existingPay, ['nagad']);
+  assert.equal(editBalances.cash, 2000);
+  assert.equal(findPaymentBalanceDeficits(existingPay, editBalances, ['nagad']).length, 0);
+
+  // Single-account settlement deficit (Payables / Unpaid Expense)
+  const singleDeficit = findSingleAccountDeficit('bkash', 1250, novBal);
+  assert.deepEqual(singleDeficit, {
+    accountId: 'bkash',
+    available: 500,
+    paying: 1250,
+    deficit: 750,
+  });
+  assert.equal(findSingleAccountDeficit('bkash', 500, novBal), null);
+});
+
+test('dd/mm/yyyy date formatter and parser convert cleanly and reject invalid calendar dates', () => {
+  assert.equal(formatDateDDMMYYYY('2026-12-01'), '01/12/2026');
+  assert.equal(formatDateDDMMYYYY('2026-11-28T10:30:00.000Z'), '28/11/2026');
+  assert.equal(formatDateDDMMYYYY('1/2/2026'), '01/02/2026');
+  assert.equal(formatDateDDMMYYYY(''), '');
+  assert.equal(formatDateDDMMYYYY(undefined), '');
+  assert.equal(formatDateDDMMYYYY(null), '');
+
+  assert.equal(parseDDMMYYYYToISO('01/12/2026'), '2026-12-01');
+  assert.equal(parseDDMMYYYYToISO('1/2/2026'), '2026-02-01');
+  assert.equal(parseDDMMYYYYToISO('05-11-2026'), '2026-11-05');
+  assert.equal(parseDDMMYYYYToISO('01122026'), '2026-12-01');
+  assert.equal(parseDDMMYYYYToISO('29/02/2024'), '2024-02-29'); // leap year
+  assert.equal(parseDDMMYYYYToISO('29/02/2026'), null); // non-leap year
+  assert.equal(parseDDMMYYYYToISO('31/02/2026'), null);
+  assert.equal(parseDDMMYYYYToISO('32/13/2026'), null);
+  assert.equal(parseDDMMYYYYToISO('01/12'), null);
+  assert.equal(parseDDMMYYYYToISO(''), null);
+});

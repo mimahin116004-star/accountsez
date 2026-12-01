@@ -85,6 +85,65 @@ export function formatMonthLabel(monthKey: string, lang: 'en' | 'bn'): string {
   }).format(d);
 }
 
+/**
+ * Formats an ISO YYYY-MM-DD string (or ISO timestamp starting with YYYY-MM-DD)
+ * into dd/mm/yyyy for UI display.
+ */
+export function formatDateDDMMYYYY(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const trimmed = String(isoDate).trim();
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  if (isoMatch) {
+    return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+  }
+  const ddmmyyyyMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
+  if (ddmmyyyyMatch) {
+    return `${ddmmyyyyMatch[1].padStart(2, '0')}/${ddmmyyyyMatch[2].padStart(2, '0')}/${ddmmyyyyMatch[3]}`;
+  }
+  return trimmed;
+}
+
+/**
+ * Parses a dd/mm/yyyy (or d/m/yyyy, dd-mm-yyyy, ddmmyyyy) string into canonical YYYY-MM-DD.
+ * Returns null if the input is incomplete or not a valid calendar date.
+ */
+export function parseDDMMYYYYToISO(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  let day: number;
+  let month: number;
+  let year: number;
+
+  const slashMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
+  if (slashMatch) {
+    day = Number(slashMatch[1]);
+    month = Number(slashMatch[2]);
+    year = Number(slashMatch[3]);
+  } else {
+    const compactMatch = /^(\d{2})(\d{2})(\d{4})$/.exec(trimmed);
+    if (!compactMatch) return null;
+    day = Number(compactMatch[1]);
+    month = Number(compactMatch[2]);
+    year = Number(compactMatch[3]);
+  }
+
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return formatDateISO(year, month, day);
+}
+
 export interface HolidayInfo {
   date: string;
   nameEn: string;

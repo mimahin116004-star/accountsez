@@ -10,8 +10,9 @@ import {
   round2,
   sumPaymentAllocation,
 } from '../utils/accounting';
-import { getDhakaToday } from '../utils/dateDhaka';
+import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { DateInput } from './DateInput';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 
@@ -461,13 +462,11 @@ export const SalesView: React.FC<Props> = ({
                 <label htmlFor="sale-date" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('date', lang)}
                 </label>
-                <input
+                <DateInput
                   id="sale-date"
-                  type="date"
                   required
                   value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                  onChange={setDate}
                 />
               </div>
             </div>
@@ -690,12 +689,10 @@ export const SalesView: React.FC<Props> = ({
                 <label htmlFor="sale-due-date" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('expectedCollectionDate', lang)}
                 </label>
-                <input
+                <DateInput
                   id="sale-due-date"
-                  type="date"
                   value={expectedCollectionDate}
-                  onChange={(e) => setExpectedCollectionDate(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                  onChange={setExpectedCollectionDate}
                 />
               </div>
             )}
@@ -850,7 +847,7 @@ export const SalesView: React.FC<Props> = ({
                   const prod = ledger.products.find((p) => p.id === s.productId);
                   return (
                     <tr key={s.id} className="hover:bg-[var(--bg-subtle)]/40">
-                      <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{s.date}</td>
+                      <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(s.date)}</td>
                       <td className="py-2.5 px-4">
                         <button
                           type="button"

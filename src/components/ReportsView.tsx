@@ -7,10 +7,11 @@ import {
   round2,
   sumAllAccountBalances,
 } from '../utils/accounting';
-import { formatMonthLabel } from '../utils/dateDhaka';
+import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
 import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
+import { DateInput } from './DateInput';
 
 interface Props {
   ledger: LedgerData;
@@ -78,7 +79,7 @@ export const ReportsView: React.FC<Props> = ({
       const tm = tDate.slice(0, 7);
       targetMonths = ordered.filter((mk) => mk >= fm && mk <= tm);
       if (targetMonths.length === 0) targetMonths = [selectedMonth];
-      periodLabel = `${f} – ${tDate}`;
+      periodLabel = `${formatDateDDMMYYYY(f)} – ${formatDateDDMMYYYY(tDate)}`;
     }
 
     const firstSnap = ledgerState.months[targetMonths[0]];
@@ -412,18 +413,20 @@ export const ReportsView: React.FC<Props> = ({
 
         {mode === 'custom' && (
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <input
-              type="date"
+            <DateInput
+              ariaLabel={lang === 'bn' ? 'শুরুর তারিখ' : 'Start Date'}
               value={customStartDate}
-              onChange={(e) => setCustomStartDate(e.target.value)}
-              className="min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num"
+              onChange={setCustomStartDate}
+              wrapperClassName="relative flex items-center w-44"
+              className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-num"
             />
             <span>→</span>
-            <input
-              type="date"
+            <DateInput
+              ariaLabel={lang === 'bn' ? 'শেষের তারিখ' : 'End Date'}
               value={customEndDate}
-              onChange={(e) => setCustomEndDate(e.target.value)}
-              className="min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num"
+              onChange={setCustomEndDate}
+              wrapperClassName="relative flex items-center w-44"
+              className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-num"
             />
           </div>
         )}
@@ -460,7 +463,7 @@ export const ReportsView: React.FC<Props> = ({
           <div className="text-left sm:text-right text-xs">
             <div className="font-semibold text-[var(--text-primary)]">{reportData.periodLabel}</div>
             <div className="text-[var(--text-muted)]">
-              {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {ledgerState.asOfDate}
+              {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {formatDateDDMMYYYY(ledgerState.asOfDate)}
             </div>
           </div>
         </div>
@@ -527,7 +530,7 @@ export const ReportsView: React.FC<Props> = ({
                     const p = ledger.products.find((pr) => pr.id === s.productId);
                     return (
                       <tr key={s.id}>
-                        <td className="py-1.5 px-2 font-mono-num">{s.date}</td>
+                        <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(s.date)}</td>
                         <td className="py-1.5 px-2">{s.customerName}</td>
                         <td className="py-1.5 px-2">{p?.name || '—'}</td>
                         <td className="py-1.5 px-2 text-right font-mono-num">
@@ -582,7 +585,7 @@ export const ReportsView: React.FC<Props> = ({
                     const pr = ledger.products.find((x) => x.id === p.productId);
                     return (
                       <tr key={p.id}>
-                        <td className="py-1.5 px-2 font-mono-num">{p.date}</td>
+                        <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date)}</td>
                         <td className="py-1.5 px-2">{p.supplierName}</td>
                         <td className="py-1.5 px-2">{pr?.name || '—'}</td>
                         <td className="py-1.5 px-2 text-right font-mono-num">
@@ -676,7 +679,7 @@ export const ReportsView: React.FC<Props> = ({
                 ) : (
                   reportData.movements.map((m) => (
                     <tr key={m.id}>
-                      <td className="py-1.5 px-2 font-mono-num">{m.date}</td>
+                      <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(m.date)}</td>
                       <td className="py-1.5 px-2">{m.productName}</td>
                       <td className="py-1.5 px-2 capitalize">{m.type} · {m.partyName}</td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{m.qtyAdded > 0 ? formatNumber(m.qtyAdded, lang) : '—'}</td>

@@ -4,6 +4,9 @@ import type { Language, LedgerData, MfsAccount, SettlementRecord } from '../type
 import {
   buildGroupSettlements,
   ComputedLedgerState,
+  findSingleAccountDeficit,
+  getAccountBalance,
+  getClosingBalancesAsOfDate,
   GroupedCreditRecord,
   groupPayablesByPartyDate,
   groupReceivablesByPartyDate,
@@ -11,8 +14,9 @@ import {
   ReceivableRecord,
   round2,
 } from '../utils/accounting';
-import { getDhakaToday } from '../utils/dateDhaka';
-import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
+import { formatBDT, formatDeficitSummary, formatNumber, getAccountDisplayName, t } from '../utils/i18n';
+import { DateInput } from './DateInput';
 import { PartyProfileModal } from './PartyProfileModal';
 
 export interface CreditRecordPatch {
@@ -52,6 +56,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const [payAccount, setPayAccount] = useState('cash');
   const [payDate, setPayDate] = useState(getDhakaToday());
   const [payNote, setPayNote] = useState('');
+  const [payError, setPayError] = useState('');
 
   // Edit modal state (for due date extension / bill or credit readjustment)
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
@@ -139,6 +144,19 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const activeRecord = rows.find((r) => r.id === selectedId) || null;
   const editingRecord = rows.find((r) => r.id === editingRowId) || null;
 
+  const apAvailableBalances = useMemo(
+    () => (isAP ? getClosingBalancesAsOfDate(ledgerState, payDate) : null),
+    [isAP, ledgerState, payDate]
+  );
+
+  const apDeficit = useMemo(
+    () =>
+      isAP && apAvailableBalances
+        ? findSingleAccountDeficit(payAccount, Number(payAmount) || 0, apAvailableBalances)
+        : null,
+    [isAP, apAvailableBalances, payAccount, payAmount]
+  );
+
   const openEditModal = (r: (typeof rows)[number]) => {
     setEditingRowId(r.id);
     setEditDueDate(r.dueDate || '');
@@ -176,6 +194,23 @@ export const PayablesReceivablesView: React.FC<Props> = ({
       return;
     }
 
+    if (isAP) {
+      const oldPaidAtPurchase = round2(editingRecord.totalAmount - editingRecord.creditInitial);
+      const newPaidAtPurchase = round2(newTotal - newCredit);
+      const extraCash = round2(newPaidAtPurchase - oldPaidAtPurchase);
+      if (extraCash > 0.005) {
+        const cashDeficit = findSingleAccountDeficit(
+          'cash',
+          extraCash,
+          getClosingBalancesAsOfDate(ledgerState, editingRecord.date)
+        );
+        if (cashDeficit) {
+          setEditError(formatDeficitSummary([cashDeficit], mfsAccounts, lang));
+          return;
+        }
+      }
+    }
+
     onUpdateGroupRecord(editingRecord.group, {
       dueDate: editDueDate || undefined,
       totalAmount: newTotal,
@@ -188,8 +223,17 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const handleSettlementSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeRecord) return;
+    setPayError('');
     const amt = Number(payAmount) || 0;
     if (amt <= 0 || amt > activeRecord.outstanding + 0.01) return;
+
+    if (isAP && apAvailableBalances) {
+      const deficit = findSingleAccountDeficit(payAccount, amt, apAvailableBalances);
+      if (deficit) {
+        setPayError(formatDeficitSummary([deficit], mfsAccounts, lang));
+        return;
+      }
+    }
 
     const settlements = buildGroupSettlements({
       group: activeRecord.group,
@@ -204,6 +248,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     setSelectedId(null);
     setPayAmount('');
     setPayNote('');
+    setPayError('');
   };
 
   return (
@@ -248,6 +293,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 onClick={() => {
                   setSelectedId(r.id);
                   setPayAmount(String(r.outstanding));
+                  setPayError('');
                 }}
                 className="px-3 py-1.5 rounded-lg bg-amber-700 text-white font-semibold cursor-pointer"
               >
@@ -265,7 +311,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
                 <span>
                   {lang === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'Overdue'}: {r.partyName} ·{' '}
-                  {formatBDT(r.outstanding, lang)} ({r.dueDate})
+                  {formatBDT(r.outstanding, lang)} ({formatDateDDMMYYYY(r.dueDate)})
                 </span>
               </span>
               <button
@@ -273,6 +319,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 onClick={() => {
                   setSelectedId(r.id);
                   setPayAmount(String(r.outstanding));
+                  setPayError('');
                 }}
                 className="px-3 py-1.5 rounded-lg bg-red-700 text-white font-semibold cursor-pointer"
               >
@@ -364,7 +411,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                         '—'
                       )}
                     </td>
-                    <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{r.date}</td>
+                    <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(r.date)}</td>
                     <td className="py-2.5 px-4 text-right font-mono-num">{formatBDT(r.totalAmount, lang)}</td>
                     <td className="py-2.5 px-4 text-right font-mono-num text-emerald-700">
                       {formatBDT(r.settledSoFar, lang)}
@@ -372,7 +419,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                     <td className="py-2.5 px-4 text-right font-mono-num font-bold">
                       {formatBDT(r.outstanding, lang)}
                     </td>
-                    <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{r.dueDate || '—'}</td>
+                    <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{r.dueDate ? formatDateDDMMYYYY(r.dueDate) : '—'}</td>
                     <td className="py-2.5 px-4 text-xs font-medium">
                       <span
                         className={
@@ -402,6 +449,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                           onClick={() => {
                             setSelectedId(r.id);
                             setPayAmount(r.outstanding > 0 ? String(r.outstanding) : '');
+                            setPayError('');
                           }}
                           className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold cursor-pointer"
                         >
@@ -468,11 +516,10 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 <label htmlFor="edit-ap-due" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {lang === 'bn' ? 'নির্ধারিত তারিখ (মেয়াদ বাড়ান বা পরিবর্তন করুন)' : 'Due Date (Extend or adjust)'}
                 </label>
-                <input
+                <DateInput
                   id="edit-ap-due"
-                  type="date"
                   value={editDueDate}
-                  onChange={(e) => setEditDueDate(e.target.value)}
+                  onChange={setEditDueDate}
                   className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
                 />
               </div>
@@ -575,7 +622,15 @@ export const PayablesReceivablesView: React.FC<Props> = ({
               <h3 className="text-base font-bold">
                 {isAP ? t('makePayment', lang) : t('collectPayment', lang)} · {activeRecord.partyName}
               </h3>
-              <button type="button" onClick={() => setSelectedId(null)} aria-label="Close" className="p-1 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedId(null);
+                  setPayError('');
+                }}
+                aria-label="Close"
+                className="p-1 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -593,44 +648,78 @@ export const PayablesReceivablesView: React.FC<Props> = ({
 
             {activeRecord.outstanding > 0.005 && (
               <form onSubmit={handleSettlementSubmit} className="space-y-3">
+                {payError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                  >
+                    {payError}
+                  </div>
+                )}
                 <div>
-                  <label className="block text-xs font-medium mb-1">
+                  <label htmlFor="ap-ar-pay-amount" className="block text-xs font-medium mb-1">
                     {lang === 'bn' ? 'পরিমাণ' : 'Amount'} *
                   </label>
                   <input
+                    id="ap-ar-pay-amount"
                     type="number"
                     min="0.01"
                     max={activeRecord.outstanding}
                     step="any"
                     required
                     value={payAmount}
-                    onChange={(e) => setPayAmount(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                    onChange={(e) => {
+                      setPayAmount(e.target.value);
+                      if (payError) setPayError('');
+                    }}
+                    className={`w-full min-h-[44px] px-3 rounded-lg border font-mono-num text-sm ${
+                      apDeficit ? 'border-red-400' : 'border-[var(--border-hairline)]'
+                    }`}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">
+                  <label htmlFor="ap-ar-pay-account" className="block text-xs font-medium mb-1">
                     {lang === 'bn' ? 'অ্যাকাউন্ট' : 'Account'}
                   </label>
                   <select
+                    id="ap-ar-pay-account"
                     value={payAccount}
-                    onChange={(e) => setPayAccount(e.target.value)}
+                    onChange={(e) => {
+                      setPayAccount(e.target.value);
+                      if (payError) setPayError('');
+                    }}
                     className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
                   >
                     {accountOptions.map((a) => (
                       <option key={a.id} value={a.id}>
-                        {a.label}
+                        {isAP && apAvailableBalances
+                          ? `${a.label} (${lang === 'bn' ? 'আছে' : 'Available'}: ${formatBDT(
+                              getAccountBalance(apAvailableBalances, a.id),
+                              lang
+                            )})`
+                          : a.label}
                       </option>
                     ))}
                   </select>
+                  {isAP && apAvailableBalances && (
+                    <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                      {lang === 'bn' ? 'বর্তমান ব্যালেন্স' : 'Available Balance'}:{' '}
+                      <strong className="font-mono-num text-[var(--text-primary)]">
+                        {formatBDT(getAccountBalance(apAvailableBalances, payAccount), lang)}
+                      </strong>
+                    </div>
+                  )}
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">{t('date', lang)}</label>
-                  <input
-                    type="date"
+                  <label htmlFor="ap-ar-pay-date" className="block text-xs font-medium mb-1">{t('date', lang)}</label>
+                  <DateInput
+                    id="ap-ar-pay-date"
                     required
                     value={payDate}
-                    onChange={(e) => setPayDate(e.target.value)}
+                    onChange={(nextIso) => {
+                      setPayDate(nextIso);
+                      if (payError) setPayError('');
+                    }}
                     className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
                   />
                 </div>
@@ -641,6 +730,35 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                   placeholder={lang === 'bn' ? 'নোট (ঐচ্ছিক)' : 'Note (optional)'}
                   className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
                 />
+                {apDeficit && (
+                  <div
+                    role="alert"
+                    data-testid="ap-payment-deficit-alert"
+                    className="rounded-lg border border-red-300 bg-red-50 px-3 py-2.5 text-xs text-red-900 space-y-1"
+                  >
+                    <div className="flex items-center gap-1.5 font-bold text-red-800">
+                      <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                      <span>
+                        {lang === 'bn'
+                          ? 'অ্যাকাউন্টে পর্যাপ্ত ব্যালেন্স নেই — পেমেন্ট করা যাবে না'
+                          : 'Insufficient balance — payment cannot be completed'}
+                      </span>
+                    </div>
+                    <div>
+                      {getAccountDisplayName(apDeficit.accountId, mfsAccounts, lang)}:{' '}
+                      <strong className="font-mono-num text-red-800">
+                        {lang === 'bn' ? 'ঘাটতি পরিমাণ' : 'Deficit Amount'}:{' '}
+                        {formatBDT(apDeficit.deficit, lang)}
+                      </strong>{' '}
+                      <span className="font-mono-num text-red-800/80">
+                        ({lang === 'bn' ? 'আছে' : 'Available'}:{' '}
+                        {formatBDT(apDeficit.available, lang)},{' '}
+                        {lang === 'bn' ? 'প্রদান' : 'Paying'}:{' '}
+                        {formatBDT(apDeficit.paying, lang)})
+                      </span>
+                    </div>
+                  </div>
+                )}
                 <button
                   type="submit"
                   className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
@@ -675,7 +793,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 ).map((st) => (
                   <div key={st.key} className="flex justify-between py-1">
                     <span>
-                      {st.date} · {accountOptions.find((a) => a.id === st.accountId)?.label || st.accountId}
+                      {formatDateDDMMYYYY(st.date)} · {accountOptions.find((a) => a.id === st.accountId)?.label || st.accountId}
                     </span>
                     <strong className="font-mono-num">{formatBDT(st.amount, lang)}</strong>
                   </div>

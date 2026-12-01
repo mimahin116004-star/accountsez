@@ -1,4 +1,5 @@
-import { Language } from '../types/ledger';
+import type { Language, MfsAccount } from '../types/ledger';
+import type { PaymentBalanceDeficit } from './accounting';
 
 export const CURRENCY_SYMBOL = '৳';
 
@@ -310,3 +311,34 @@ export type TranslationKey = keyof typeof dict.en;
 export function t(key: TranslationKey, lang: Language): string {
   return dict[lang]?.[key] ?? dict.en[key];
 }
+
+export function getAccountDisplayName(
+  accountId: string,
+  mfsAccounts: MfsAccount[],
+  lang: Language
+): string {
+  if (accountId === 'cash') return t('cash', lang);
+  if (accountId === 'bank') return t('bank', lang);
+  if (accountId === 'bkash') return t('bkash', lang);
+  const m = mfsAccounts.find((acc) => acc.id === accountId);
+  if (m) return lang === 'bn' && m.nameBn ? m.nameBn : m.name;
+  return accountId;
+}
+
+export function formatDeficitSummary(
+  deficits: PaymentBalanceDeficit[],
+  mfsAccounts: MfsAccount[],
+  lang: Language
+): string {
+  if (deficits.length === 0) return '';
+  const parts = deficits.map((d) => {
+    const label = getAccountDisplayName(d.accountId, mfsAccounts, lang);
+    return lang === 'bn'
+      ? `${label}: ঘাটতি ${formatBDT(d.deficit, lang)} (আছে ${formatBDT(d.available, lang)}, প্রদান ${formatBDT(d.paying, lang)})`
+      : `${label}: Deficit ${formatBDT(d.deficit, lang)} (Available ${formatBDT(d.available, lang)}, Paying ${formatBDT(d.paying, lang)})`;
+  });
+  return lang === 'bn'
+    ? `পর্যাপ্ত ব্যালেন্স নেই — ${parts.join(' · ')}। ব্যালেন্স অনুযায়ী পরিমাণ সমন্বয় করে আবার চেষ্টা করুন।`
+    : `Insufficient balance — ${parts.join(' · ')}. Adjust payment amounts within available balances to proceed.`;
+}
+

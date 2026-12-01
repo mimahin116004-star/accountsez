@@ -57,7 +57,7 @@ import {
   subscribeUserBusinesses,
   switchCloudActiveBusiness,
 } from './utils/cloudLedger';
-import { getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
+import { formatDateDDMMYYYY, getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
 import { DEFAULT_MFS_ACCOUNTS } from './utils/demoSeed';
 import {
   LOCAL_OFFLINE_TOKEN,
@@ -972,7 +972,7 @@ export default function App() {
               timestamp: nowIso,
               action: 'edit',
               entityType: 'Payable',
-              summary: `Updated payable for ${group.partyName} (${group.date} · Bill: ${patch.totalAmount}, Payable: ${patch.creditAmount})`,
+              summary: `Updated payable for ${group.partyName} (${formatDateDDMMYYYY(group.date)} · Bill: ${patch.totalAmount}, Payable: ${patch.creditAmount})`,
             },
           ],
         };
@@ -1005,7 +1005,7 @@ export default function App() {
             timestamp: nowIso,
             action: 'edit',
             entityType: 'Receivable',
-            summary: `Updated receivable for ${group.partyName} (${group.date} · Bill: ${patch.totalAmount}, Receivable: ${patch.creditAmount})`,
+            summary: `Updated receivable for ${group.partyName} (${formatDateDDMMYYYY(group.date)} · Bill: ${patch.totalAmount}, Receivable: ${patch.creditAmount})`,
           },
         ],
       };
@@ -1366,6 +1366,7 @@ export default function App() {
       {activeModule === 'cash' && (
         <CashBalanceView
           ledger={ledger}
+          ledgerState={ledgerState}
           monthSnapshot={monthSnapshot}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}

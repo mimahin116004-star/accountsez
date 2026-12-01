@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Building2, Phone, User, X } from 'lucide-react';
 import type { Language, LedgerData } from '../types/ledger';
 import { buildPartyProfileSummary, ComputedLedgerState } from '../utils/accounting';
+import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
 
 interface Props {
@@ -159,7 +160,7 @@ export const PartyProfileModal: React.FC<Props> = ({
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {profile.records.map((rec) => (
                     <tr key={rec.id} className="hover:bg-[var(--bg-subtle)]/40">
-                      <td className="py-2 px-3 font-mono-num whitespace-nowrap">{rec.date}</td>
+                      <td className="py-2 px-3 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(rec.date)}</td>
                       <td className={`py-2 px-3 font-semibold whitespace-nowrap ${kindColor(rec.kind)}`}>
                         {kindLabel(rec.kind)}
                       </td>
@@ -179,7 +180,7 @@ export const PartyProfileModal: React.FC<Props> = ({
                         {rec.outstandingAmount > 0.005 ? formatBDT(rec.outstandingAmount, lang) : '—'}
                       </td>
                       <td className="py-2 px-3 font-mono-num whitespace-nowrap text-[var(--text-muted)]">
-                        {rec.dueDate || '—'}
+                        {rec.dueDate ? formatDateDDMMYYYY(rec.dueDate) : '—'}
                       </td>
                     </tr>
                   ))}

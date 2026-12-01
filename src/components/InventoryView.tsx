@@ -3,7 +3,7 @@ import { Edit2, History, Plus, Trash2, X } from 'lucide-react';
 import type { Language, LedgerData, OpeningInventoryItem, Product, UnitType } from '../types/ledger';
 import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { round2 } from '../utils/accounting';
-import { formatMonthLabel } from '../utils/dateDhaka';
+import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
 import { UnitSelector } from './UnitSelector';
 
@@ -408,7 +408,7 @@ export const InventoryView: React.FC<Props> = ({
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {movements.map((m) => (
                     <tr key={m.id} className="hover:bg-[var(--bg-subtle)]/40">
-                      <td className="py-2 px-3 font-mono-num whitespace-nowrap">{m.date}</td>
+                      <td className="py-2 px-3 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(m.date)}</td>
                       <td className="py-2 px-3 font-medium capitalize">{m.type}</td>
                       <td className="py-2 px-3">{m.partyName}</td>
                       <td className="py-2 px-3 text-right font-mono-num text-emerald-700">

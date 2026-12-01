@@ -1,7 +1,14 @@
-import React, { useId } from 'react';
+import React, { useId, useMemo } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import type { Language, MfsAccount, PaymentAllocation } from '../types/ledger';
-import { round2, sumPaymentAllocation } from '../utils/accounting';
-import { formatBDT } from '../utils/i18n';
+import {
+  AccountBalances,
+  findPaymentBalanceDeficits,
+  getAccountBalance,
+  round2,
+  sumPaymentAllocation,
+} from '../utils/accounting';
+import { formatBDT, getAccountDisplayName } from '../utils/i18n';
 
 interface Props {
   totalAmount: number;
@@ -16,6 +23,7 @@ interface Props {
   bkashLabel: string;
   paidVerb: string;
   lang: Language;
+  availableBalances?: AccountBalances;
 }
 
 export const PaymentAllocationInputs: React.FC<Props> = ({
@@ -31,6 +39,7 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
   bkashLabel,
   paidVerb,
   lang,
+  availableBalances,
 }) => {
   const uid = useId();
   const otherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
@@ -38,6 +47,22 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
   const allocated = sumPaymentAllocation(value, otherMfsIds);
   const diff = round2(totalAmount - allocated);
   const hasPartialAmount = allocated > 0.005 && Math.abs(diff) > 0.01;
+
+  const deficits = useMemo(
+    () =>
+      availableBalances
+        ? findPaymentBalanceDeficits(value, availableBalances, otherMfsIds)
+        : [],
+    [availableBalances, value, otherMfsIds]
+  );
+
+  const deficitByAccount = useMemo(() => {
+    const map = new Map<string, (typeof deficits)[number]>();
+    for (const d of deficits) {
+      map.set(d.accountId, d);
+    }
+    return map;
+  }, [deficits]);
 
   const setNum = (field: 'cash' | 'bank' | 'bkash' | 'credit', raw: string) => {
     const num = Math.max(0, Number(raw) || 0);
@@ -78,6 +103,36 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
       next.otherMfs[target] = round2(Math.max(0, (next.otherMfs[target] || 0) + diff));
     }
     onChange(next);
+  };
+
+  const renderBalanceHint = (accountId: string) => {
+    if (!availableBalances) return null;
+    const avail = round2(getAccountBalance(availableBalances, accountId));
+    const deficit = deficitByAccount.get(accountId);
+    return (
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px]">
+        <span className="text-[var(--text-muted)]">
+          {lang === 'bn' ? 'আছে' : 'Available'}:{' '}
+          <strong className="font-mono-num text-[var(--text-secondary)]">
+            {formatBDT(avail, lang)}
+          </strong>
+        </span>
+        {deficit && (
+          <span className="font-semibold text-red-700 font-mono-num">
+            {lang === 'bn' ? 'ঘাটতি' : 'Deficit'}: {formatBDT(deficit.deficit, lang)}
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const inputClass = (accountId?: string) => {
+    const hasDeficit = accountId ? deficitByAccount.has(accountId) : false;
+    return `w-full min-h-[44px] px-3 rounded-lg border bg-[var(--bg-surface)] text-sm font-mono-num text-[var(--text-primary)] focus:outline-none focus:ring-2 ${
+      hasDeficit
+        ? 'border-red-400 focus:ring-red-500'
+        : 'border-[var(--border-hairline)] focus:ring-[var(--accent)]'
+    }`;
   };
 
   return (
@@ -121,8 +176,9 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
             value={value.cash || ''}
             placeholder="0"
             onChange={(e) => setNum('cash', e.target.value)}
-            className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            className={inputClass('cash')}
           />
+          {renderBalanceHint('cash')}
         </div>
 
         <div>
@@ -137,8 +193,9 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
             value={value.bank || ''}
             placeholder="0"
             onChange={(e) => setNum('bank', e.target.value)}
-            className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            className={inputClass('bank')}
           />
+          {renderBalanceHint('bank')}
         </div>
 
         <div>
@@ -153,8 +210,9 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
             value={value.bkash || ''}
             placeholder="0"
             onChange={(e) => setNum('bkash', e.target.value)}
-            className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            className={inputClass('bkash')}
           />
+          {renderBalanceHint('bkash')}
         </div>
 
         {otherMfs.map((m) => (
@@ -170,8 +228,9 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
               value={value.otherMfs?.[m.id] || ''}
               placeholder="0"
               onChange={(e) => setOtherMfs(m.id, e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className={inputClass(m.id)}
             />
+            {renderBalanceHint(m.id)}
           </div>
         ))}
 
@@ -187,10 +246,49 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
             value={value.credit || ''}
             placeholder="0"
             onChange={(e) => setNum('credit', e.target.value)}
-            className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            className={inputClass()}
           />
         </div>
       </div>
+
+      {deficits.length > 0 && (
+        <div
+          role="alert"
+          data-testid="payment-deficit-alert"
+          className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 space-y-1.5"
+        >
+          <div className="flex items-center gap-1.5 font-bold text-red-800">
+            <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+            <span>
+              {lang === 'bn'
+                ? 'অ্যাকাউন্টে পর্যাপ্ত ব্যালেন্স নেই — পেমেন্ট সম্পন্ন করা যাবে না'
+                : 'Insufficient balance — payment cannot be completed'}
+            </span>
+          </div>
+          <ul className="space-y-1 pl-5 list-disc">
+            {deficits.map((d) => {
+              const label = getAccountDisplayName(d.accountId, mfsAccounts, lang);
+              return (
+                <li key={d.accountId}>
+                  <span className="font-semibold">{label}:</span>{' '}
+                  <span className="font-bold font-mono-num text-red-800">
+                    {lang === 'bn' ? 'ঘাটতি পরিমাণ' : 'Deficit Amount'}: {formatBDT(d.deficit, lang)}
+                  </span>{' '}
+                  <span className="text-red-800/80 font-mono-num">
+                    ({lang === 'bn' ? 'আছে' : 'Available'}: {formatBDT(d.available, lang)},{' '}
+                    {lang === 'bn' ? 'প্রদান' : 'Paying'}: {formatBDT(d.paying, lang)})
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="text-[11px] text-red-800">
+            {lang === 'bn'
+              ? 'পর্যাপ্ত ব্যালেন্সের মধ্যে পেমেন্ট পরিমাণ সমন্বয় করুন অথবা বাকি অংশ বকেয়ায় রাখুন।'
+              : 'Adjust the payment amounts to stay within available balances or put the remainder on credit.'}
+          </p>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)] text-xs">
         <span className="text-[var(--text-secondary)]">
@@ -214,3 +312,4 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
     </div>
   );
 };
+

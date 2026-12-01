@@ -2,15 +2,19 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Edit2, Plus, Trash2, X } from 'lucide-react';
 import type { Language, LedgerData, PaymentAllocation, Product, PurchaseTransaction, SavedParty, UnitType } from '../types/ledger';
 import {
+  addBackPaymentAllocation,
   allocateInvoicePayments,
   ComputedLedgerState,
   emptyPaymentAllocation,
+  findPaymentBalanceDeficits,
+  getClosingBalancesAsOfDate,
   getOutOfStockProducts,
   round2,
   sumPaymentAllocation,
 } from '../utils/accounting';
-import { getDhakaToday } from '../utils/dateDhaka';
-import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
+import { formatBDT, formatDeficitSummary, formatNumber, t } from '../utils/i18n';
+import { DateInput } from './DateInput';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 import { UnitSelector } from './UnitSelector';
@@ -184,6 +188,17 @@ export const PurchasesView: React.FC<Props> = ({
     [lineComputations]
   );
 
+  const availableBalances = useMemo(() => {
+    const base = getClosingBalancesAsOfDate(ledgerState, date);
+    if (
+      editingOrig &&
+      editingOrig.date.slice(0, 7) <= (date.slice(0, 7) || ledgerState.currentMonthKey)
+    ) {
+      return addBackPaymentAllocation(base, editingOrig.payments, otherMfsIds);
+    }
+    return base;
+  }, [ledgerState, date, editingOrig, otherMfsIds]);
+
   const resetForm = () => {
     setEditingId(null);
     setSupplierName('');
@@ -298,6 +313,12 @@ export const PurchasesView: React.FC<Props> = ({
         return;
       }
       resolvedProductIds.push(resolvedId);
+    }
+
+    const deficits = findPaymentBalanceDeficits(payments, availableBalances, otherMfsIds);
+    if (deficits.length > 0) {
+      setError(formatDeficitSummary(deficits, mfsAccounts, lang));
+      return;
     }
 
     const allocated = sumPaymentAllocation(payments, otherMfsIds);
@@ -534,13 +555,11 @@ export const PurchasesView: React.FC<Props> = ({
               <label htmlFor="pur-date" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 {t('date', lang)}
               </label>
-              <input
+              <DateInput
                 id="pur-date"
-                type="date"
                 required
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                onChange={setDate}
               />
             </div>
           </div>
@@ -759,7 +778,10 @@ export const PurchasesView: React.FC<Props> = ({
           <PaymentAllocationInputs
             totalAmount={grandTotal}
             value={payments}
-            onChange={setPayments}
+            onChange={(next) => {
+              setPayments(next);
+              if (error) setError('');
+            }}
             mfsAccounts={mfsAccounts}
             cashLabel={t('cashPaid', lang)}
             bankLabel={t('bankPaid', lang)}
@@ -769,6 +791,7 @@ export const PurchasesView: React.FC<Props> = ({
             putBalanceCreditLabel={t('putBalancePayable', lang)}
             paidVerb={lang === 'bn' ? 'প্রদান' : 'Paid'}
             lang={lang}
+            availableBalances={availableBalances}
           />
 
           {payments.credit > 0 && (
@@ -776,12 +799,10 @@ export const PurchasesView: React.FC<Props> = ({
               <label htmlFor="pur-due-date" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 {t('expectedPaymentDate', lang)}
               </label>
-              <input
+              <DateInput
                 id="pur-due-date"
-                type="date"
                 value={expectedPaymentDate}
-                onChange={(e) => setExpectedPaymentDate(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                onChange={setExpectedPaymentDate}
               />
             </div>
           )}
@@ -905,7 +926,7 @@ export const PurchasesView: React.FC<Props> = ({
                   const prod = ledger.products.find((pr) => pr.id === p.productId);
                   return (
                     <tr key={p.id} className="hover:bg-[var(--bg-subtle)]/40">
-                      <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{p.date}</td>
+                      <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date)}</td>
                       <td className="py-2.5 px-4">
                         <button
                           type="button"

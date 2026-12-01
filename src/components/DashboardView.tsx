@@ -20,7 +20,7 @@ import {
   groupReceivablesByPartyDate,
   MonthSnapshot,
 } from '../utils/accounting';
-import { formatMonthLabel } from '../utils/dateDhaka';
+import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
 import { AccountsEZDashboardSkeleton } from './AccountsEZLoader';
 
@@ -131,11 +131,11 @@ export const DashboardView: React.FC<Props> = ({
             <span className="truncate font-medium">
               {topUrgentPayable.isOverdue
                 ? lang === 'bn'
-                  ? `মেয়াদোত্তীর্ণ দেনা: ${topUrgentPayable.partyName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${topUrgentPayable.dueDate})`
-                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.partyName} (due ${topUrgentPayable.dueDate})`
+                  ? `মেয়াদোত্তীর্ণ দেনা: ${topUrgentPayable.partyName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${formatDateDDMMYYYY(topUrgentPayable.dueDate)})`
+                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.partyName} (due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)})`
                 : lang === 'bn'
-                ? `পেমেন্ট রিমাইন্ডার (${topUrgentPayable.dueDate}): ${topUrgentPayable.partyName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
-                : `Payable Reminder (Due ${topUrgentPayable.dueDate}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.partyName}`}
+                ? `পেমেন্ট রিমাইন্ডার (${formatDateDDMMYYYY(topUrgentPayable.dueDate)}): ${topUrgentPayable.partyName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
+                : `Payable Reminder (Due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.partyName}`}
               {urgentPayables.length > 1
                 ? lang === 'bn'
                   ? ` (+আরও ${urgentPayables.length - 1}টি)`
@@ -528,7 +528,7 @@ export const DashboardView: React.FC<Props> = ({
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
-                      {p.dueDate}
+                      {formatDateDDMMYYYY(p.dueDate)}
                     </span>
                   </button>
                 ))}
@@ -549,7 +549,7 @@ export const DashboardView: React.FC<Props> = ({
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
-                      {r.dueDate}
+                      {formatDateDDMMYYYY(r.dueDate)}
                     </span>
                   </button>
                 ))}
@@ -570,7 +570,7 @@ export const DashboardView: React.FC<Props> = ({
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-red-800 shrink-0">
-                      {p.dueDate}
+                      {formatDateDDMMYYYY(p.dueDate)}
                     </span>
                   </button>
                 ))}
@@ -591,7 +591,7 @@ export const DashboardView: React.FC<Props> = ({
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-red-800 shrink-0">
-                      {r.dueDate}
+                      {formatDateDDMMYYYY(r.dueDate)}
                     </span>
                   </button>
                 ))}

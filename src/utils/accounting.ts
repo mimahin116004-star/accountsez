@@ -1808,3 +1808,121 @@ export function buildPartyProfileSummary(
     records,
   };
 }
+
+export interface PaymentBalanceDeficit {
+  accountId: string;
+  available: number;
+  paying: number;
+  deficit: number;
+}
+
+/**
+ * Returns the closing cash/bank/MFS balances for the month of `date` (YYYY-MM-DD),
+ * carrying forward the latest available month closing balances if `date` falls after
+ * the last recorded month, or opening balances if `date` precedes the first month.
+ */
+export function getClosingBalancesAsOfDate(
+  ledgerState: ComputedLedgerState,
+  date?: string
+): AccountBalances {
+  const monthKey = date && date.length >= 7 ? date.slice(0, 7) : ledgerState.currentMonthKey;
+  if (ledgerState.months[monthKey]) {
+    return cloneAccountBalances(ledgerState.months[monthKey].closingBalances);
+  }
+  const ordered = ledgerState.orderedMonthKeys;
+  if (ordered.length === 0) {
+    return { cash: 0, bank: 0, bkash: 0, otherMfs: {} };
+  }
+  let priorKey: string | null = null;
+  for (const mk of ordered) {
+    if (mk <= monthKey) priorKey = mk;
+  }
+  if (priorKey && ledgerState.months[priorKey]) {
+    return cloneAccountBalances(ledgerState.months[priorKey].closingBalances);
+  }
+  const firstSnap = ledgerState.months[ordered[0]];
+  return firstSnap
+    ? cloneAccountBalances(firstSnap.openingBalances)
+    : { cash: 0, bank: 0, bkash: 0, otherMfs: {} };
+}
+
+/**
+ * Restores an original transaction's immediate cash/bank/MFS payments onto
+ * available balances when editing an existing record so it does not falsely
+ * trigger an insufficient-balance error against its own previous payment.
+ */
+export function addBackPaymentAllocation(
+  balances: AccountBalances,
+  payment: PaymentAllocation,
+  otherMfsIds: string[]
+): AccountBalances {
+  const next = cloneAccountBalances(balances);
+  if (payment.cash) addToAccount(next, 'cash', payment.cash);
+  if (payment.bank) addToAccount(next, 'bank', payment.bank);
+  if (payment.bkash) addToAccount(next, 'bkash', payment.bkash);
+  for (const id of otherMfsIds) {
+    const amt = payment.otherMfs?.[id] || 0;
+    if (amt) addToAccount(next, id, amt);
+  }
+  return next;
+}
+
+/**
+ * Checks each non-credit payment channel (Cash, Bank, bKash, enabled other MFS)
+ * against `availableBalances` and returns any accounts where the payment exceeds
+ * available funds along with the exact deficit amount.
+ */
+export function findPaymentBalanceDeficits(
+  payment: PaymentAllocation,
+  availableBalances: AccountBalances,
+  otherMfsIds: string[]
+): PaymentBalanceDeficit[] {
+  const deficits: PaymentBalanceDeficit[] = [];
+  const channels = ['cash', 'bank', 'bkash', ...otherMfsIds];
+  for (const accountId of channels) {
+    const paying = round2(
+      accountId === 'cash'
+        ? payment.cash || 0
+        : accountId === 'bank'
+        ? payment.bank || 0
+        : accountId === 'bkash'
+        ? payment.bkash || 0
+        : payment.otherMfs?.[accountId] || 0
+    );
+    if (paying <= 0.005) continue;
+    const available = round2(getAccountBalance(availableBalances, accountId));
+    if (paying > available + 0.005) {
+      deficits.push({
+        accountId,
+        available,
+        paying,
+        deficit: round2(paying - available),
+      });
+    }
+  }
+  return deficits;
+}
+
+/**
+ * Checks a single account payment (e.g. Payables settlement or Unpaid Expense settlement)
+ * against `availableBalances`.
+ */
+export function findSingleAccountDeficit(
+  accountId: string,
+  amount: number,
+  availableBalances: AccountBalances
+): PaymentBalanceDeficit | null {
+  const paying = round2(Number.isFinite(amount) ? amount : 0);
+  if (paying <= 0.005) return null;
+  const available = round2(getAccountBalance(availableBalances, accountId));
+  if (paying > available + 0.005) {
+    return {
+      accountId,
+      available,
+      paying,
+      deficit: round2(paying - available),
+    };
+  }
+  return null;
+}
+
