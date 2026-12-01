@@ -133,6 +133,9 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       fontSize: normalizeFontSize(clean.profile?.fontSize),
       fontStyle: normalizeFontStyle(clean.profile?.fontStyle),
       setupCompleted: !!clean.profile?.setupCompleted,
+      dismissedOutOfStockIds: Array.isArray(clean.profile?.dismissedOutOfStockIds)
+        ? clean.profile.dismissedOutOfStockIds.filter((id): id is string => typeof id === 'string').slice(-500)
+        : [],
     },
     products: (clean.products || []).slice(0, 2000),
     openingInventory: (clean.openingInventory || []).slice(0, 2000),

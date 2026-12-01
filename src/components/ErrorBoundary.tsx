@@ -39,14 +39,34 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed break-words">
               {friendly}
             </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>Reload Accounts EZ</span>
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                <span>Reload Accounts EZ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const resetFn = (
+                    window as unknown as {
+                      __aezResetAppCacheKeepLogin?: (shouldReload?: boolean) => Promise<void>;
+                    }
+                  ).__aezResetAppCacheKeepLogin;
+                  if (resetFn) {
+                    void resetFn(true);
+                  } else {
+                    window.location.reload();
+                  }
+                }}
+                className="w-full min-h-[42px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-90"
+              >
+                <span>Reset App Cache &amp; Reload (Keeps Login)</span>
+              </button>
+            </div>
           </div>
         </div>
       );

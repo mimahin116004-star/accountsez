@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Edit2, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Edit2, Plus, Trash2, X } from 'lucide-react';
 import type { Language, LedgerData, PaymentAllocation, Product, PurchaseTransaction, SavedParty, UnitType } from '../types/ledger';
 import {
   allocateInvoicePayments,
   ComputedLedgerState,
   emptyPaymentAllocation,
+  getOutOfStockProducts,
   round2,
   sumPaymentAllocation,
 } from '../utils/accounting';
@@ -37,6 +38,7 @@ interface Props {
   ) => void;
   onDeletePurchase: (purchaseId: string) => void;
   onGoToInventory: () => void;
+  onDismissOutOfStockReminder?: (productId: string) => void;
 }
 
 export const PurchasesView: React.FC<Props> = ({
@@ -46,6 +48,7 @@ export const PurchasesView: React.FC<Props> = ({
   lang,
   onSavePurchases,
   onDeletePurchase,
+  onDismissOutOfStockReminder,
 }) => {
   const mfsAccounts = ledger.profile.mfsAccounts;
   const otherMfsIds = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash').map((m) => m.id);
@@ -356,8 +359,99 @@ export const PurchasesView: React.FC<Props> = ({
     );
   }, [monthPurchases]);
 
+  const [localDismissedIds, setLocalDismissedIds] = useState<string[]>([]);
+
+  const outOfStockProducts = useMemo(
+    () =>
+      getOutOfStockProducts(ledger, ledgerState, [
+        ...(ledger.profile.dismissedOutOfStockIds || []),
+        ...localDismissedIds,
+      ]),
+    [ledger, ledgerState, localDismissedIds]
+  );
+
+  const handleDismissOutOfStock = (productId: string) => {
+    if (onDismissOutOfStockReminder) {
+      onDismissOutOfStockReminder(productId);
+    } else {
+      setLocalDismissedIds((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
+    }
+  };
+
+  const handleSelectOutOfStockForPurchase = (productId: string) => {
+    setLines((prev) => {
+      if (prev.length === 0) {
+        return [{ ...makeLine(false), productId }];
+      }
+      return prev.map((l, idx) =>
+        idx === 0 ? { ...l, isNewProduct: false, productId } : l
+      );
+    });
+    window.setTimeout(() => {
+      document.getElementById('pur-qty-0')?.focus();
+    }, 50);
+  };
+
   return (
     <div className="space-y-6">
+      {outOfStockProducts.length > 0 && (
+        <div
+          role="region"
+          aria-label={lang === 'bn' ? 'স্টক শেষ রিমাইন্ডার' : 'Out of stock restock reminder'}
+          data-testid="purchase-out-of-stock-reminder"
+          className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3.5 text-amber-950 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                {lang === 'bn'
+                  ? `স্টক শেষ রিমাইন্ডার (${formatNumber(outOfStockProducts.length, lang)}টি পণ্যের মজুদ ০)`
+                  : `Out of Stock Reminder (${outOfStockProducts.length} item${outOfStockProducts.length === 1 ? '' : 's'} at 0 units)`}
+              </span>
+            </div>
+            <span className="text-[11px] font-medium text-amber-800">
+              {lang === 'bn'
+                ? 'ক্রয় করতে পণ্যে ক্লিক করুন বা সরাতে × চাপুন'
+                : 'Click an item to restock or × to dismiss'}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {outOfStockProducts.map((p) => (
+              <div
+                key={p.id}
+                data-testid={`out-of-stock-chip-${p.id}`}
+                className="inline-flex items-stretch rounded-lg border border-amber-300 bg-white overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectOutOfStockForPurchase(p.id)}
+                  className="min-h-[36px] px-3 py-1.5 hover:bg-amber-100/70 text-xs font-semibold text-amber-950 inline-flex items-center gap-2 cursor-pointer transition-colors"
+                >
+                  <span>{p.name}</span>
+                  <span className="font-mono-num text-[11px] text-red-700 font-bold">
+                    0 {p.unit}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDismissOutOfStock(p.id)}
+                  aria-label={
+                    lang === 'bn'
+                      ? `${p.name} রিমাইন্ডার সরান`
+                      : `Dismiss ${p.name} out of stock reminder`
+                  }
+                  title={lang === 'bn' ? 'রিমাইন্ডার সরান' : 'Dismiss reminder'}
+                  className="min-w-[34px] min-h-[36px] px-2 border-l border-amber-200 text-amber-700 hover:bg-red-50 hover:text-red-700 inline-flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <form
           onSubmit={handleSubmit}

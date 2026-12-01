@@ -30,9 +30,132 @@
       href="https://fonts.googleapis.com/css2?family=Baloo+Da+2:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Lora:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var RECOVERY_KEY = 'aez_cache_reset_attempted';
+
+        function resetAppCacheOnly(shouldReload) {
+          var tasks = [];
+          try {
+            if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              tasks.push(
+                navigator.serviceWorker
+                  .getRegistrations()
+                  .then(function (regs) {
+                    return Promise.all(
+                      regs.map(function (reg) {
+                        return reg.unregister();
+                      })
+                    );
+                  })
+                  .catch(function () {})
+              );
+            }
+            if ('caches' in window && window.caches && caches.keys) {
+              tasks.push(
+                caches
+                  .keys()
+                  .then(function (keys) {
+                    return Promise.all(
+                      keys.map(function (key) {
+                        return caches.delete(key);
+                      })
+                    );
+                  })
+                  .catch(function () {})
+              );
+            }
+          } catch (_e) {}
+          return Promise.all(tasks).finally(function () {
+            if (shouldReload) {
+              window.location.reload();
+            }
+          });
+        }
+
+        window.__aezResetAppCacheKeepLogin = resetAppCacheOnly;
+
+        function showRecoveryCard(reason) {
+          var root = document.getElementById('root');
+          if (!root || window.__AEZ_MOUNTED__) return;
+          root.innerHTML =
+            '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#F8FBF9;font-family:system-ui,-apple-system,sans-serif;color:#173B2A;">' +
+            '<div style="max-width:380px;width:100%;background:#FFFFFF;border:1px solid #DCE9E1;border-radius:16px;padding:24px;text-align:center;box-shadow:0 4px 16px rgba(1,96,46,0.08);">' +
+            '<img src="/pwa-192x192.png" alt="Accounts EZ" width="56" height="56" style="border-radius:14px;margin:0 auto 12px;display:block;" />' +
+            '<h1 style="margin:0 0 8px;font-size:18px;font-weight:700;">Accounts EZ</h1>' +
+            '<p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#3E5D4E;">' +
+            (reason || 'A cached browser update prevented the app from starting. Your login and saved data are safe.') +
+            '</p>' +
+            '<button id="aez-boot-recover-btn" type="button" style="width:100%;min-height:44px;border:0;border-radius:10px;background:#01602E;color:#FFFFFF;font-size:14px;font-weight:600;cursor:pointer;">Reset App Cache &amp; Reload</button>' +
+            '</div></div>';
+          var btn = document.getElementById('aez-boot-recover-btn');
+          if (btn) {
+            btn.addEventListener('click', function () {
+              try {
+                sessionStorage.removeItem(RECOVERY_KEY);
+              } catch (_e) {}
+              resetAppCacheOnly(true);
+            });
+          }
+        }
+
+        function handleBootFailure(reason) {
+          if (window.__AEZ_MOUNTED__) return;
+          var alreadyTried = false;
+          try {
+            alreadyTried = sessionStorage.getItem(RECOVERY_KEY) === '1';
+          } catch (_e) {}
+          if (!alreadyTried) {
+            try {
+              sessionStorage.setItem(RECOVERY_KEY, '1');
+            } catch (_e) {}
+            resetAppCacheOnly(true);
+            return;
+          }
+          showRecoveryCard(reason);
+        }
+
+        window.addEventListener(
+          'error',
+          function (ev) {
+            if (window.__AEZ_MOUNTED__) return;
+            var target = ev && ev.target;
+            var isAssetError =
+              target &&
+              (target.tagName === 'SCRIPT' || target.tagName === 'LINK');
+            if (isAssetError || (ev && ev.message)) {
+              handleBootFailure();
+            }
+          },
+          true
+        );
+
+        window.setTimeout(function () {
+          if (!window.__AEZ_MOUNTED__) {
+            handleBootFailure(
+              'Startup took longer than expected in Chrome. Tap below to refresh the app cache while keeping your login.'
+            );
+          }
+        }, 7000);
+      })();
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div
+        style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;background:#F8FBF9;font-family:system-ui,-apple-system,sans-serif;color:#173B2A;text-align:center;"
+      >
+        <img
+          src="/pwa-192x192.png"
+          alt="Accounts EZ"
+          width="64"
+          height="64"
+          style="border-radius:16px;margin-bottom:14px;box-shadow:0 4px 14px rgba(1,96,46,0.14);"
+        />
+        <div style="font-size:17px;font-weight:700;letter-spacing:-0.01em;">Accounts EZ</div>
+        <div style="margin-top:4px;font-size:13px;color:#3E5D4E;">Loading your workspace...</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

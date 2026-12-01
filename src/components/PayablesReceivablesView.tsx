@@ -2,7 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Clock, Edit2, Phone, X } from 'lucide-react';
 import type { Language, LedgerData, MfsAccount, SettlementRecord } from '../types/ledger';
 import {
+  buildGroupSettlements,
   ComputedLedgerState,
+  GroupedCreditRecord,
+  groupPayablesByPartyDate,
+  groupReceivablesByPartyDate,
   PayableRecord,
   ReceivableRecord,
   round2,
@@ -26,8 +30,8 @@ interface Props {
   receivables: ReceivableRecord[];
   mfsAccounts: MfsAccount[];
   lang: Language;
-  onAddSettlement: (settlement: SettlementRecord) => void;
-  onUpdateRecord: (recordId: string, patch: CreditRecordPatch) => void;
+  onAddSettlements: (settlements: SettlementRecord[]) => void;
+  onUpdateGroupRecord: (group: GroupedCreditRecord, patch: CreditRecordPatch) => void;
 }
 
 export const PayablesReceivablesView: React.FC<Props> = ({
@@ -38,8 +42,8 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   receivables,
   mfsAccounts,
   lang,
-  onAddSettlement,
-  onUpdateRecord,
+  onAddSettlements,
+  onUpdateGroupRecord,
 }) => {
   const isAP = mode === 'ap';
   const [filter, setFilter] = useState<'all' | 'open' | 'due3' | 'overdue' | 'settled'>('all');
@@ -71,51 +75,43 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     })),
   ];
 
-  const rows = isAP
-    ? payables.map((p) => {
-        const src = ledger.purchases.find((x) => x.id === p.purchaseId);
-        return {
-          id: p.purchaseId,
-          partyName: p.supplierName,
-          entityName: p.supplierEntity,
-          phone: p.phone,
-          date: p.date,
-          productName: p.productName,
-          totalAmount: p.totalPurchaseAmount,
-          creditInitial: p.creditInitial,
-          settledLater: round2(p.settlements.reduce((a, st) => a + st.amount, 0)),
-          settledSoFar: p.amountAlreadyPaid,
-          outstanding: p.outstandingAmount,
-          dueDate: p.expectedPaymentDate,
-          note: src?.note || '',
-          status: p.status,
-          isDueIn3Days: p.isDueIn3Days,
-          isOverdue: p.isOverdue,
-          settlements: p.settlements,
-        };
-      })
-    : receivables.map((r) => {
-        const src = ledger.sales.find((x) => x.id === r.saleId);
-        return {
-          id: r.saleId,
-          partyName: r.customerName,
-          entityName: r.customerEntity,
-          phone: r.phone,
-          date: r.date,
-          productName: r.productName,
-          totalAmount: r.totalSalesAmount,
-          creditInitial: r.creditInitial,
-          settledLater: round2(r.settlements.reduce((a, st) => a + st.amount, 0)),
-          settledSoFar: r.amountAlreadyReceived,
-          outstanding: r.outstandingAmount,
-          dueDate: r.expectedCollectionDate,
-          note: src?.note || '',
-          status: r.status,
-          isDueIn3Days: r.isDueIn3Days,
-          isOverdue: r.isOverdue,
-          settlements: r.settlements,
-        };
-      });
+  const groupedRecords = useMemo(
+    () => (isAP ? groupPayablesByPartyDate(payables) : groupReceivablesByPartyDate(receivables)),
+    [isAP, payables, receivables]
+  );
+
+  const rows = useMemo(() => {
+    const sourceList = isAP ? ledger.purchases : ledger.sales;
+    const sourceMap = new Map(sourceList.map((item) => [item.id, item]));
+    return groupedRecords.map((g) => {
+      const notes: string[] = [];
+      for (const itemId of g.itemIds) {
+        const noteVal = sourceMap.get(itemId)?.note?.trim();
+        if (noteVal && !notes.includes(noteVal)) notes.push(noteVal);
+      }
+      return {
+        id: g.id,
+        group: g,
+        partyName: g.partyName,
+        entityName: g.entityName,
+        phone: g.phone,
+        date: g.date,
+        productSummary: g.productSummary,
+        itemCount: g.itemIds.length,
+        totalAmount: g.totalAmount,
+        creditInitial: g.creditInitial,
+        settledLater: g.settledLater,
+        settledSoFar: g.amountAlreadySettled,
+        outstanding: g.outstandingAmount,
+        dueDate: g.dueDate,
+        note: notes.join('; '),
+        status: g.status,
+        isDueIn3Days: g.isDueIn3Days,
+        isOverdue: g.isOverdue,
+        settlements: g.settlements,
+      };
+    });
+  }, [groupedRecords, isAP, ledger.purchases, ledger.sales]);
 
   const filteredRows = rows.filter((r) => {
     if (filter === 'open') return r.outstanding > 0.005;
@@ -180,7 +176,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
       return;
     }
 
-    onUpdateRecord(editingRecord.id, {
+    onUpdateGroupRecord(editingRecord.group, {
       dueDate: editDueDate || undefined,
       totalAmount: newTotal,
       creditAmount: Math.min(newCredit, newTotal),
@@ -195,16 +191,16 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     const amt = Number(payAmount) || 0;
     if (amt <= 0 || amt > activeRecord.outstanding + 0.01) return;
 
-    onAddSettlement({
-      id: `set_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      kind: isAP ? 'ap' : 'ar',
-      referenceId: activeRecord.id,
-      date: payDate,
-      amount: Math.min(amt, activeRecord.outstanding),
+    const settlements = buildGroupSettlements({
+      group: activeRecord.group,
+      amount: amt,
       accountId: payAccount,
-      note: payNote.trim() || undefined,
-      createdAt: new Date().toISOString(),
+      date: payDate,
+      note: payNote,
     });
+    if (settlements.length > 0) {
+      onAddSettlements(settlements);
+    }
     setSelectedId(null);
     setPayAmount('');
     setPayNote('');
@@ -347,7 +343,13 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                         {r.partyName}
                       </button>
                       {r.entityName && <div className="text-xs text-[var(--text-muted)]">{r.entityName}</div>}
-                      <div className="text-[11px] text-[var(--text-muted)]">{r.productName}</div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        {r.itemCount > 1
+                          ? lang === 'bn'
+                            ? `${formatNumber(r.itemCount, lang)}টি পণ্য · ${r.productSummary}`
+                            : `${r.itemCount} items · ${r.productSummary}`
+                          : r.productSummary}
+                      </div>
                     </td>
                     <td className="py-2.5 px-4 whitespace-nowrap">
                       {r.phone ? (
@@ -653,8 +655,25 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 <div className="font-semibold text-[var(--text-secondary)]">
                   {lang === 'bn' ? 'পূর্বের লেনদেনের ইতিহাস' : 'Payment / Collection History'}
                 </div>
-                {activeRecord.settlements.map((st) => (
-                  <div key={st.id} className="flex justify-between py-1">
+                {Object.values(
+                  activeRecord.settlements.reduce<
+                    Record<string, { key: string; date: string; accountId: string; amount: number }>
+                  >((acc, st) => {
+                    const batchKey = `${st.date}::${st.accountId}::${st.createdAt}`;
+                    if (!acc[batchKey]) {
+                      acc[batchKey] = {
+                        key: batchKey,
+                        date: st.date,
+                        accountId: st.accountId,
+                        amount: round2(st.amount),
+                      };
+                    } else {
+                      acc[batchKey].amount = round2(acc[batchKey].amount + st.amount);
+                    }
+                    return acc;
+                  }, {})
+                ).map((st) => (
+                  <div key={st.key} className="flex justify-between py-1">
                     <span>
                       {st.date} · {accountOptions.find((a) => a.id === st.accountId)?.label || st.accountId}
                     </span>

@@ -183,6 +183,7 @@ export interface BusinessProfile {
   customHolidays: Record<string, string[]>; // monthKey -> YYYY-MM-DD[]
   removedDefaultHolidays: Record<string, string[]>; // monthKey -> YYYY-MM-DD[]
   expenseCategories: ExpenseCategory[];
+  dismissedOutOfStockIds?: string[];
 }
 
 export interface LedgerData {

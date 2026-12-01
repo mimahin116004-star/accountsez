@@ -1,9 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  allocateGroupCreditEdit,
   allocateInvoicePayments,
+  buildGroupSettlements,
   buildPartyProfileSummary,
   computeDailyTargetForMonth,
+  getOutOfStockProducts,
+  getSaleAvailabilityMap,
+  getSellableProducts,
+  groupPayablesByPartyDate,
+  groupReceivablesByPartyDate,
   recomputeLedgerState,
   round2,
   sumPaymentAllocation,
@@ -693,3 +700,268 @@ test('formatFirebaseAuthError maps credential-already-in-use, provider-already-l
   const recentBn = formatFirebaseAuthError({ code: 'auth/requires-recent-login' }, 'bn');
   assert.ok(recentBn.message.includes('নিরাপত্তার'));
 });
+
+test('Zero-unit products are excluded from getSellableProducts, flagged in getOutOfStockProducts, and restored on purchase or edit', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.openingBalances.monthKey = '2026-11';
+  ledger.openingBalances.cash = 50000;
+  ledger.products = [
+    { id: 'p1', name: 'Rice', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' },
+    { id: 'p2', name: 'Sugar', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' },
+    { id: 'p3', name: 'Never Bought', unit: 'Piece', createdAt: '2026-11-01T08:00:00Z' },
+  ];
+  ledger.openingInventory = [
+    { id: 'o1', productId: 'p1', monthKey: '2026-11', quantity: 10, totalCost: 800, date: '2026-11-01' },
+    { id: 'o2', productId: 'p2', monthKey: '2026-11', quantity: 5, totalCost: 500, date: '2026-11-01' },
+  ];
+  ledger.sales = [
+    {
+      id: 'sal-zero',
+      customerName: 'Customer A',
+      date: '2026-11-02',
+      productId: 'p2',
+      quantity: 5,
+      totalPrice: 650,
+      payments: { cash: 650, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-11-02T10:00:00Z',
+      updatedAt: '2026-11-02T10:00:00Z',
+    },
+  ];
+
+  const stateBefore = recomputeLedgerState(ledger, '2026-11-05');
+  const availMap = getSaleAvailabilityMap(ledger, '2026-11-05');
+  assert.equal(availMap.p1.availableQty, 10);
+  assert.equal(availMap.p1.currentAvgCost, 80);
+  assert.equal(availMap.p2.availableQty, 0);
+  assert.equal(availMap.p3.availableQty, 0);
+
+  // Only p1 is sellable; p2 (sold out to 0) and p3 (0 opening/purchases) are excluded
+  const sellable = getSellableProducts(ledger, '2026-11-05');
+  assert.deepEqual(
+    sellable.map((p) => p.id),
+    ['p1']
+  );
+
+  // Purchase reminder lists both 0-unit items
+  const outOfStock = getOutOfStockProducts(ledger, stateBefore);
+  assert.deepEqual(
+    outOfStock.map((p) => p.id),
+    ['p2', 'p3']
+  );
+
+  // Editing sal-zero keeps p2 selectable and restores its 5 units of availability
+  const availEdit = getSaleAvailabilityMap(ledger, '2026-11-02', 'sal-zero');
+  assert.equal(availEdit.p2.availableQty, 5);
+  const sellableEdit = getSellableProducts(ledger, '2026-11-02', 'sal-zero', ['p2']);
+  assert.deepEqual(
+    sellableEdit.map((p) => p.id),
+    ['p1', 'p2']
+  );
+
+  // Purchasing p2 brings it back to Sales list and removes it from Purchase restock reminder
+  ledger.purchases.push({
+    id: 'pur-restock',
+    supplierName: 'Supplier B',
+    date: '2026-11-06',
+    productId: 'p2',
+    quantity: 12,
+    totalPrice: 1200,
+    payments: { cash: 1200, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+    createdAt: '2026-11-06T09:00:00Z',
+    updatedAt: '2026-11-06T09:00:00Z',
+  });
+  const stateAfter = recomputeLedgerState(ledger, '2026-11-06');
+  assert.deepEqual(
+    getSellableProducts(ledger, '2026-11-06').map((p) => p.id),
+    ['p1', 'p2']
+  );
+  assert.deepEqual(
+    getOutOfStockProducts(ledger, stateAfter).map((p) => p.id),
+    ['p3']
+  );
+});
+
+test('groupPayablesByPartyDate & groupReceivablesByPartyDate combine same-party same-date entries across products and settle/edit cleanly', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.openingBalances = { monthKey: '2026-11', cash: 100000, bank: 0, bkash: 0, otherMfs: {} };
+  ledger.products = [
+    { id: 'p1', name: 'Rice', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' },
+    { id: 'p2', name: 'Oil', unit: 'Piece', createdAt: '2026-11-01T08:00:00Z' },
+  ];
+  ledger.openingInventory = [
+    { id: 'o1', productId: 'p1', monthKey: '2026-11', quantity: 100, totalCost: 5000, date: '2026-11-01' },
+    { id: 'o2', productId: 'p2', monthKey: '2026-11', quantity: 50, totalCost: 5000, date: '2026-11-01' },
+  ];
+
+  // Two supplier purchases on 2026-11-10 for same supplier ("Dhaka Mills" vs "dhaka mills ") across 2 products
+  // plus another purchase on 2026-11-11 (different date -> stays separate)
+  ledger.purchases = [
+    {
+      id: 'pur1',
+      supplierName: 'Dhaka Mills',
+      date: '2026-11-10',
+      productId: 'p1',
+      quantity: 20,
+      totalPrice: 2000,
+      payments: { cash: 500, bank: 0, bkash: 0, otherMfs: {}, credit: 1500 },
+      expectedPaymentDate: '2026-11-15',
+      createdAt: '2026-11-10T09:00:00Z',
+      updatedAt: '2026-11-10T09:00:00Z',
+    },
+    {
+      id: 'pur2',
+      supplierName: 'dhaka mills ',
+      date: '2026-11-10',
+      productId: 'p2',
+      quantity: 10,
+      totalPrice: 3000,
+      payments: { cash: 1000, bank: 0, bkash: 0, otherMfs: {}, credit: 2000 },
+      expectedPaymentDate: '2026-11-15',
+      createdAt: '2026-11-10T09:00:00Z',
+      updatedAt: '2026-11-10T09:00:00Z',
+    },
+    {
+      id: 'pur3',
+      supplierName: 'Dhaka Mills',
+      date: '2026-11-11',
+      productId: 'p1',
+      quantity: 10,
+      totalPrice: 1000,
+      payments: { cash: 0, bank: 0, bkash: 0, otherMfs: {}, credit: 1000 },
+      expectedPaymentDate: '2026-11-20',
+      createdAt: '2026-11-11T09:00:00Z',
+      updatedAt: '2026-11-11T09:00:00Z',
+    },
+  ];
+
+  // Two customer sales on 2026-11-12 to Rahim across Rice & Oil + one to Karim on same date
+  ledger.sales = [
+    {
+      id: 'sal1',
+      customerName: 'Rahim',
+      date: '2026-11-12',
+      productId: 'p1',
+      quantity: 10,
+      totalPrice: 1500,
+      payments: { cash: 500, bank: 0, bkash: 0, otherMfs: {}, credit: 1000 },
+      expectedCollectionDate: '2026-11-18',
+      createdAt: '2026-11-12T10:00:00Z',
+      updatedAt: '2026-11-12T10:00:00Z',
+    },
+    {
+      id: 'sal2',
+      customerName: 'Rahim',
+      date: '2026-11-12',
+      productId: 'p2',
+      quantity: 5,
+      totalPrice: 2500,
+      payments: { cash: 500, bank: 0, bkash: 0, otherMfs: {}, credit: 2000 },
+      expectedCollectionDate: '2026-11-18',
+      createdAt: '2026-11-12T10:00:00Z',
+      updatedAt: '2026-11-12T10:00:00Z',
+    },
+    {
+      id: 'sal3',
+      customerName: 'Karim',
+      date: '2026-11-12',
+      productId: 'p1',
+      quantity: 5,
+      totalPrice: 800,
+      payments: { cash: 0, bank: 0, bkash: 0, otherMfs: {}, credit: 800 },
+      createdAt: '2026-11-12T11:00:00Z',
+      updatedAt: '2026-11-12T11:00:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-11-14');
+
+  // Payables grouped: 2026-11-11 (1000) and 2026-11-10 combined (total 5000, outstanding 3500)
+  const groupedAP = groupPayablesByPartyDate(state.payables);
+  assert.equal(groupedAP.length, 2);
+  const nov10AP = groupedAP.find((g) => g.date === '2026-11-10')!;
+  assert.equal(nov10AP.totalAmount, 5000);
+  assert.equal(nov10AP.amountAlreadySettled, 1500);
+  assert.equal(nov10AP.outstandingAmount, 3500);
+  assert.deepEqual(nov10AP.itemIds, ['pur1', 'pur2']);
+  assert.equal(nov10AP.productSummary, 'Rice, Oil');
+  assert.equal(nov10AP.isDueIn3Days, true);
+
+  // Receivables grouped: Rahim on 2026-11-12 combined (total 4000, outstanding 3000) & Karim separate (800)
+  const groupedAR = groupReceivablesByPartyDate(state.receivables);
+  assert.equal(groupedAR.length, 2);
+  const rahimAR = groupedAR.find((g) => g.partyName === 'Rahim')!;
+  assert.equal(rahimAR.totalAmount, 4000);
+  assert.equal(rahimAR.amountAlreadySettled, 1000);
+  assert.equal(rahimAR.outstandingAmount, 3000);
+  assert.deepEqual(rahimAR.itemIds, ['sal1', 'sal2']);
+
+  // Partial settlement of 1750 on Rahim's grouped AR splits cleanly across sal1 (1000) and sal2 (750)
+  const settlements = buildGroupSettlements({
+    group: rahimAR,
+    amount: 1750,
+    accountId: 'cash',
+    date: '2026-11-14',
+    nowIso: '2026-11-14T12:00:00Z',
+    idPrefix: 'set_grp',
+  });
+  assert.equal(settlements.length, 2);
+  assert.equal(settlements[0].referenceId, 'sal1');
+  assert.equal(settlements[0].amount, 1000);
+  assert.equal(settlements[1].referenceId, 'sal2');
+  assert.equal(settlements[1].amount, 750);
+
+  ledger.settlements.push(...settlements);
+  const afterSettle = recomputeLedgerState(ledger, '2026-11-14');
+  const rahimAfter = groupReceivablesByPartyDate(afterSettle.receivables).find(
+    (g) => g.partyName === 'Rahim'
+  )!;
+  assert.equal(rahimAfter.outstandingAmount, 1250);
+  assert.equal(rahimAfter.status, 'Partial');
+
+  // PartyProfileModal summary also groups payable/receivable records per date
+  const rahimProfile = buildPartyProfileSummary(ledger, afterSettle, 'customer', 'Rahim');
+  const arRecords = rahimProfile.records.filter((r) => r.kind === 'receivable');
+  assert.equal(arRecords.length, 1);
+  assert.equal(arRecords[0].outstandingAmount, 1250);
+
+  // Editing total & credit on grouped AR distributes across items while honoring settledLater floors
+  const editedAllocs = allocateGroupCreditEdit(rahimAfter, 4500, 3500);
+  assert.equal(
+    round2(editedAllocs.reduce((s, a) => s + a.totalAmount, 0)),
+    4500
+  );
+  assert.equal(
+    round2(editedAllocs.reduce((s, a) => s + a.creditAmount, 0)),
+    3500
+  );
+  assert.ok(editedAllocs[0].creditAmount >= 1000); // sal1 already had 1000 settledLater
+  assert.ok(editedAllocs[1].creditAmount >= 750); // sal2 already had 750 settledLater
+});
+
+test('getOutOfStockProducts excludes dismissed product IDs and sanitizeLedgerForCloud preserves dismissedOutOfStockIds', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.products = [
+    { id: 'p1', name: 'Zero A', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' },
+    { id: 'p2', name: 'Zero B', unit: 'Piece', createdAt: '2026-11-01T08:00:00Z' },
+  ];
+  const state = recomputeLedgerState(ledger, '2026-11-10');
+  assert.deepEqual(
+    getOutOfStockProducts(ledger, state).map((p) => p.id),
+    ['p1', 'p2']
+  );
+
+  ledger.profile.dismissedOutOfStockIds = ['p1'];
+  assert.deepEqual(
+    getOutOfStockProducts(ledger, state).map((p) => p.id),
+    ['p2']
+  );
+
+  const sanitized = sanitizeLedgerForCloud(ledger);
+  assert.deepEqual(sanitized.profile.dismissedOutOfStockIds, ['p1']);
+});
+
+
+

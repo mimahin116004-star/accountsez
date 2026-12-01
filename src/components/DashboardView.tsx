@@ -14,7 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import type { Language, MfsAccount, ModuleId } from '../types/ledger';
-import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
+import {
+  ComputedLedgerState,
+  groupPayablesByPartyDate,
+  groupReceivablesByPartyDate,
+  MonthSnapshot,
+} from '../utils/accounting';
 import { formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
 import { AccountsEZDashboardSkeleton } from './AccountsEZLoader';
@@ -42,10 +47,16 @@ export const DashboardView: React.FC<Props> = ({
   const { payablesSummary, receivablesSummary, payables, receivables } = ledgerState;
   const dt = monthSnapshot.dailyTarget;
 
-  const upcomingPayables = payables.filter((p) => p.isDueIn3Days);
-  const overduePayables = payables.filter((p) => p.isOverdue);
-  const upcomingReceivables = receivables.filter((r) => r.isDueIn3Days);
-  const overdueReceivables = receivables.filter((r) => r.isOverdue);
+  const groupedPayables = React.useMemo(() => groupPayablesByPartyDate(payables), [payables]);
+  const groupedReceivables = React.useMemo(
+    () => groupReceivablesByPartyDate(receivables),
+    [receivables]
+  );
+
+  const upcomingPayables = groupedPayables.filter((p) => p.isDueIn3Days);
+  const overduePayables = groupedPayables.filter((p) => p.isOverdue);
+  const upcomingReceivables = groupedReceivables.filter((r) => r.isDueIn3Days);
+  const overdueReceivables = groupedReceivables.filter((r) => r.isOverdue);
 
   const [dismissedPayableIds, setDismissedPayableIds] = React.useState<string[]>([]);
   const [swipeDx, setSwipeDx] = React.useState(0);
@@ -53,13 +64,13 @@ export const DashboardView: React.FC<Props> = ({
   const swipedRef = React.useRef(false);
 
   const urgentPayables = [...overduePayables, ...upcomingPayables].filter(
-    (p) => !dismissedPayableIds.includes(p.purchaseId)
+    (p) => !dismissedPayableIds.includes(p.id)
   );
   const topUrgentPayable = urgentPayables[0] || null;
 
   const dismissTopPayable = () => {
     if (!topUrgentPayable) return;
-    setDismissedPayableIds((prev) => [...prev, topUrgentPayable.purchaseId]);
+    setDismissedPayableIds((prev) => [...prev, topUrgentPayable.id]);
     setSwipeDx(0);
     swipeStartXRef.current = null;
   };
@@ -120,11 +131,11 @@ export const DashboardView: React.FC<Props> = ({
             <span className="truncate font-medium">
               {topUrgentPayable.isOverdue
                 ? lang === 'bn'
-                  ? `মেয়াদোত্তীর্ণ দেনা: ${topUrgentPayable.supplierName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${topUrgentPayable.expectedPaymentDate})`
-                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.supplierName} (due ${topUrgentPayable.expectedPaymentDate})`
+                  ? `মেয়াদোত্তীর্ণ দেনা: ${topUrgentPayable.partyName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${topUrgentPayable.dueDate})`
+                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.partyName} (due ${topUrgentPayable.dueDate})`
                 : lang === 'bn'
-                ? `পেমেন্ট রিমাইন্ডার (${topUrgentPayable.expectedPaymentDate}): ${topUrgentPayable.supplierName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
-                : `Payable Reminder (Due ${topUrgentPayable.expectedPaymentDate}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.supplierName}`}
+                ? `পেমেন্ট রিমাইন্ডার (${topUrgentPayable.dueDate}): ${topUrgentPayable.partyName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
+                : `Payable Reminder (Due ${topUrgentPayable.dueDate}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.partyName}`}
               {urgentPayables.length > 1
                 ? lang === 'bn'
                   ? ` (+আরও ${urgentPayables.length - 1}টি)`
@@ -503,7 +514,7 @@ export const DashboardView: React.FC<Props> = ({
               <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
                 {upcomingPayables.map((p) => (
                   <button
-                    key={`ap-due-${p.purchaseId}`}
+                    key={`ap-due-${p.id}`}
                     type="button"
                     onClick={() => onNavigate('payables')}
                     className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
@@ -512,19 +523,19 @@ export const DashboardView: React.FC<Props> = ({
                       <Clock className="w-4 h-4 text-amber-700 shrink-0" />
                       <span>
                         {lang === 'bn'
-                          ? `৩ দিনের মধ্যে দেয়: ${p.supplierName}-কে ${formatBDT(p.outstandingAmount, lang)} পরিশোধ করুন।`
-                          : `3 Days to Go: Pay Tk ${formatNumber(p.outstandingAmount, 'en')} to ${p.supplierName}.`}
+                          ? `৩ দিনের মধ্যে দেয়: ${p.partyName}-কে ${formatBDT(p.outstandingAmount, lang)} পরিশোধ করুন।`
+                          : `3 Days to Go: Pay Tk ${formatNumber(p.outstandingAmount, 'en')} to ${p.partyName}.`}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
-                      {p.expectedPaymentDate}
+                      {p.dueDate}
                     </span>
                   </button>
                 ))}
 
                 {upcomingReceivables.map((r) => (
                   <button
-                    key={`ar-due-${r.saleId}`}
+                    key={`ar-due-${r.id}`}
                     type="button"
                     onClick={() => onNavigate('receivables')}
                     className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
@@ -533,19 +544,19 @@ export const DashboardView: React.FC<Props> = ({
                       <Clock className="w-4 h-4 text-amber-700 shrink-0" />
                       <span>
                         {lang === 'bn'
-                          ? `৩ দিনের মধ্যে প্রাপ্য: ${r.customerName}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
-                          : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${r.customerName}.`}
+                          ? `৩ দিনের মধ্যে প্রাপ্য: ${r.partyName}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
+                          : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${r.partyName}.`}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
-                      {r.expectedCollectionDate}
+                      {r.dueDate}
                     </span>
                   </button>
                 ))}
 
                 {overduePayables.map((p) => (
                   <button
-                    key={`ap-over-${p.purchaseId}`}
+                    key={`ap-over-${p.id}`}
                     type="button"
                     onClick={() => onNavigate('payables')}
                     className="w-full text-left px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
@@ -554,19 +565,19 @@ export const DashboardView: React.FC<Props> = ({
                       <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
                       <span>
                         {lang === 'bn'
-                          ? `মেয়াদোত্তীর্ণ দেনা: ${p.supplierName} · ${formatBDT(p.outstandingAmount, lang)}`
-                          : `Overdue Payable: ${p.supplierName} · Tk ${formatNumber(p.outstandingAmount, 'en')}`}
+                          ? `মেয়াদোত্তীর্ণ দেনা: ${p.partyName} · ${formatBDT(p.outstandingAmount, lang)}`
+                          : `Overdue Payable: ${p.partyName} · Tk ${formatNumber(p.outstandingAmount, 'en')}`}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-red-800 shrink-0">
-                      {p.expectedPaymentDate}
+                      {p.dueDate}
                     </span>
                   </button>
                 ))}
 
                 {overdueReceivables.map((r) => (
                   <button
-                    key={`ar-over-${r.saleId}`}
+                    key={`ar-over-${r.id}`}
                     type="button"
                     onClick={() => onNavigate('receivables')}
                     className="w-full text-left px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
@@ -575,12 +586,12 @@ export const DashboardView: React.FC<Props> = ({
                       <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
                       <span>
                         {lang === 'bn'
-                          ? `মেয়াদোত্তীর্ণ পাওনা: ${r.customerName} · ${formatBDT(r.outstandingAmount, lang)}`
-                          : `Overdue Receivable: ${r.customerName} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
+                          ? `মেয়াদোত্তীর্ণ পাওনা: ${r.partyName} · ${formatBDT(r.outstandingAmount, lang)}`
+                          : `Overdue Receivable: ${r.partyName} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-red-800 shrink-0">
-                      {r.expectedCollectionDate}
+                      {r.dueDate}
                     </span>
                   </button>
                 ))}

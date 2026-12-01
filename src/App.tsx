@@ -38,7 +38,13 @@ import type {
   TransferRecord,
   UserAccount,
 } from './types/ledger';
-import { recomputeLedgerState, round2, sumPaymentCashMethods } from './utils/accounting';
+import {
+  allocateGroupCreditEdit,
+  GroupedCreditRecord,
+  recomputeLedgerState,
+  round2,
+  sumPaymentCashMethods,
+} from './utils/accounting';
 import {
   applyDocumentTypography,
   normalizeFontSize,
@@ -927,74 +933,79 @@ export default function App() {
     .filter((m) => m.enabled && m.id !== 'bkash')
     .map((m) => m.id);
 
-  const handleUpdateCreditRecord = (kind: 'ap' | 'ar', recordId: string, patch: CreditRecordPatch) => {
+  const handleUpdateGroupCreditRecord = (
+    kind: 'ap' | 'ar',
+    group: GroupedCreditRecord,
+    patch: CreditRecordPatch
+  ) => {
+    const allocations = allocateGroupCreditEdit(group, patch.totalAmount, patch.creditAmount);
+    const allocMap = new Map(allocations.map((a) => [a.id, a]));
+    if (allocMap.size === 0) return;
+
     mutateLedger((prev) => {
+      const nowIso = new Date().toISOString();
       if (kind === 'ap') {
-        const target = prev.purchases.find((p) => p.id === recordId);
-        if (!target) return prev;
-        const nextPayments = readjustCreditPaymentAllocation(
-          target.payments,
-          patch.totalAmount,
-          patch.creditAmount,
-          enabledOtherMfsIds
-        );
         return {
           ...prev,
-          purchases: prev.purchases.map((p) =>
-            p.id === recordId
-              ? {
-                  ...p,
-                  totalPrice: round2(patch.totalAmount),
-                  payments: nextPayments,
-                  expectedPaymentDate: patch.dueDate,
-                  note: patch.note,
-                  updatedAt: new Date().toISOString(),
-                }
-              : p
-          ),
+          purchases: prev.purchases.map((p) => {
+            const alloc = allocMap.get(p.id);
+            if (!alloc) return p;
+            const nextPayments = readjustCreditPaymentAllocation(
+              p.payments,
+              alloc.totalAmount,
+              alloc.creditAmount,
+              enabledOtherMfsIds
+            );
+            return {
+              ...p,
+              totalPrice: round2(alloc.totalAmount),
+              payments: nextPayments,
+              expectedPaymentDate: patch.dueDate,
+              note: patch.note,
+              updatedAt: nowIso,
+            };
+          }),
           auditLog: [
             ...prev.auditLog,
             {
               id: `aud_${Date.now()}`,
-              timestamp: new Date().toISOString(),
+              timestamp: nowIso,
               action: 'edit',
               entityType: 'Payable',
-              summary: `Updated payable for ${target.supplierName} (Bill: ${patch.totalAmount}, Payable: ${patch.creditAmount})`,
+              summary: `Updated payable for ${group.partyName} (${group.date} · Bill: ${patch.totalAmount}, Payable: ${patch.creditAmount})`,
             },
           ],
         };
       }
 
-      const target = prev.sales.find((s) => s.id === recordId);
-      if (!target) return prev;
-      const nextPayments = readjustCreditPaymentAllocation(
-        target.payments,
-        patch.totalAmount,
-        patch.creditAmount,
-        enabledOtherMfsIds
-      );
       return {
         ...prev,
-        sales: prev.sales.map((s) =>
-          s.id === recordId
-            ? {
-                ...s,
-                totalPrice: round2(patch.totalAmount),
-                payments: nextPayments,
-                expectedCollectionDate: patch.dueDate,
-                note: patch.note,
-                updatedAt: new Date().toISOString(),
-              }
-            : s
-        ),
+        sales: prev.sales.map((s) => {
+          const alloc = allocMap.get(s.id);
+          if (!alloc) return s;
+          const nextPayments = readjustCreditPaymentAllocation(
+            s.payments,
+            alloc.totalAmount,
+            alloc.creditAmount,
+            enabledOtherMfsIds
+          );
+          return {
+            ...s,
+            totalPrice: round2(alloc.totalAmount),
+            payments: nextPayments,
+            expectedCollectionDate: patch.dueDate,
+            note: patch.note,
+            updatedAt: nowIso,
+          };
+        }),
         auditLog: [
           ...prev.auditLog,
           {
             id: `aud_${Date.now()}`,
-            timestamp: new Date().toISOString(),
+            timestamp: nowIso,
             action: 'edit',
             entityType: 'Receivable',
-            summary: `Updated receivable for ${target.customerName} (Bill: ${patch.totalAmount}, Receivable: ${patch.creditAmount})`,
+            summary: `Updated receivable for ${group.partyName} (${group.date} · Bill: ${patch.totalAmount}, Receivable: ${patch.creditAmount})`,
           },
         ],
       };
@@ -1153,6 +1164,19 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
+          onDismissOutOfStockReminder={(productId: string) => {
+            mutateLedger((prev) => {
+              const cur = prev.profile.dismissedOutOfStockIds || [];
+              if (cur.includes(productId)) return prev;
+              return {
+                ...prev,
+                profile: {
+                  ...prev.profile,
+                  dismissedOutOfStockIds: [...cur, productId],
+                },
+              };
+            });
+          }}
           onSavePurchases={(
             purchaseList: PurchaseTransaction[],
             isEdit: boolean,
@@ -1180,6 +1204,11 @@ export default function App() {
                 nextPurchases = [...prev.purchases, ...purchaseList];
               }
 
+              const restockedIds = new Set(purchaseList.map((p) => p.productId));
+              const nextDismissed = (prev.profile.dismissedOutOfStockIds || []).filter(
+                (id) => !restockedIds.has(id)
+              );
+
               const nextSavedSuppliers = supplierInfo
                 ? upsertSavedParty(prev.savedSuppliers, 'supplier', supplierInfo)
                 : prev.savedSuppliers;
@@ -1187,6 +1216,10 @@ export default function App() {
 
               return {
                 ...prev,
+                profile: {
+                  ...prev.profile,
+                  dismissedOutOfStockIds: nextDismissed,
+                },
                 products: mergedProducts,
                 purchases: nextPurchases,
                 savedSuppliers: nextSavedSuppliers,
@@ -1515,14 +1548,14 @@ export default function App() {
           receivables={ledgerState.receivables}
           mfsAccounts={ledger.profile.mfsAccounts}
           lang={activeLang}
-          onAddSettlement={(settlement: SettlementRecord) => {
+          onAddSettlements={(settlements: SettlementRecord[]) => {
             mutateLedger((prev) => ({
               ...prev,
-              settlements: [...prev.settlements, settlement],
+              settlements: [...prev.settlements, ...settlements],
             }));
           }}
-          onUpdateRecord={(recordId: string, patch: CreditRecordPatch) => {
-            handleUpdateCreditRecord('ap', recordId, patch);
+          onUpdateGroupRecord={(group: GroupedCreditRecord, patch: CreditRecordPatch) => {
+            handleUpdateGroupCreditRecord('ap', group, patch);
           }}
         />
       )}
@@ -1536,14 +1569,14 @@ export default function App() {
           receivables={ledgerState.receivables}
           mfsAccounts={ledger.profile.mfsAccounts}
           lang={activeLang}
-          onAddSettlement={(settlement: SettlementRecord) => {
+          onAddSettlements={(settlements: SettlementRecord[]) => {
             mutateLedger((prev) => ({
               ...prev,
-              settlements: [...prev.settlements, settlement],
+              settlements: [...prev.settlements, ...settlements],
             }));
           }}
-          onUpdateRecord={(recordId: string, patch: CreditRecordPatch) => {
-            handleUpdateCreditRecord('ar', recordId, patch);
+          onUpdateGroupRecord={(group: GroupedCreditRecord, patch: CreditRecordPatch) => {
+            handleUpdateGroupCreditRecord('ar', group, patch);
           }}
         />
       )}

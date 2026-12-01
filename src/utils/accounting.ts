@@ -4,6 +4,7 @@ import {
   LedgerData,
   MfsAccount,
   PaymentAllocation,
+  Product,
   PurchaseTransaction,
   SaleTransaction,
   SettlementRecord,
@@ -1089,6 +1090,435 @@ export function validateSaleStock(
 }
 
 /**
+ * Computes stock availability and moving-average cost for every product as of `saleDate`
+ * in a single ledger pass. Pass `excludeSaleId` when editing an existing sale.
+ */
+export function getSaleAvailabilityMap(
+  ledger: LedgerData,
+  saleDate: string,
+  excludeSaleId?: string
+): Record<string, { availableQty: number; currentAvgCost: number }> {
+  const filtered: LedgerData = excludeSaleId
+    ? { ...ledger, sales: ledger.sales.filter((s) => s.id !== excludeSaleId) }
+    : ledger;
+
+  const tempLedger: LedgerData = {
+    ...filtered,
+    sales: filtered.sales.filter((s) => s.date <= saleDate),
+    purchases: filtered.purchases.filter((p) => p.date <= saleDate),
+    openingInventory: filtered.openingInventory.filter(
+      (o) => o.date <= saleDate || o.monthKey <= saleDate.slice(0, 7)
+    ),
+  };
+
+  const state = recomputeLedgerState(tempLedger, saleDate);
+  const map: Record<string, { availableQty: number; currentAvgCost: number }> = {};
+  for (const prod of ledger.products) {
+    const st = state.currentStockByProduct[prod.id];
+    map[prod.id] = {
+      availableQty: round2(st?.quantity ?? 0),
+      currentAvgCost: st?.avgCost ?? 0,
+    };
+  }
+  return map;
+}
+
+/**
+ * Returns only products that have positive (> 0) stock available for sale on `saleDate`.
+ * Keeps `includeProductIds` (e.g. when editing an existing sale) if supplied.
+ */
+export function getSellableProducts(
+  ledger: LedgerData,
+  saleDate: string,
+  excludeSaleId?: string,
+  includeProductIds: string[] = []
+): Product[] {
+  const avail = getSaleAvailabilityMap(ledger, saleDate, excludeSaleId);
+  const includeSet = new Set(includeProductIds.filter(Boolean));
+  return ledger.products.filter(
+    (p) => (avail[p.id]?.availableQty ?? 0) > 0.0001 || includeSet.has(p.id)
+  );
+}
+
+/**
+ * Returns all products whose current available inventory is 0 (or <= 0.0001)
+ * so Purchase Entry can highlight them in a restock reminder.
+ */
+export function getOutOfStockProducts(
+  ledger: LedgerData,
+  ledgerState: ComputedLedgerState,
+  dismissedIds: string[] = ledger.profile.dismissedOutOfStockIds || []
+): Product[] {
+  const dismissedSet = new Set(dismissedIds);
+  return ledger.products.filter(
+    (p) =>
+      !dismissedSet.has(p.id) &&
+      (ledgerState.currentStockByProduct[p.id]?.quantity ?? 0) <= 0.0001
+  );
+}
+
+/**
+ * Grouped Accounts Payable / Accounts Receivable record combining all credit transactions
+ * for the same customer or supplier on the same transaction date across products.
+ */
+export interface GroupedCreditRecord {
+  id: string;
+  kind: 'ap' | 'ar';
+  partyName: string;
+  entityName?: string;
+  phone?: string;
+  date: string;
+  productNames: string[];
+  productSummary: string;
+  itemIds: string[];
+  totalAmount: number;
+  creditInitial: number;
+  settledLater: number;
+  amountAlreadySettled: number;
+  outstandingAmount: number;
+  dueDate?: string;
+  status: 'Unpaid' | 'Partial' | 'Paid' | 'Received';
+  daysUntilDue: number | null;
+  isDueIn3Days: boolean;
+  isOverdue: boolean;
+  settlements: SettlementRecord[];
+  items: Array<{
+    id: string;
+    productName: string;
+    totalAmount: number;
+    creditInitial: number;
+    settledLater: number;
+    outstandingAmount: number;
+    dueDate?: string;
+  }>;
+}
+
+interface NormalizedCreditItem {
+  id: string;
+  kind: 'ap' | 'ar';
+  partyName: string;
+  entityName?: string;
+  phone?: string;
+  date: string;
+  productName: string;
+  totalAmount: number;
+  creditInitial: number;
+  amountAlreadySettled: number;
+  outstandingAmount: number;
+  dueDate?: string;
+  daysUntilDue: number | null;
+  isDueIn3Days: boolean;
+  isOverdue: boolean;
+  settlements: SettlementRecord[];
+}
+
+function groupNormalizedCreditRecords(items: NormalizedCreditItem[]): GroupedCreditRecord[] {
+  const buckets = new Map<string, NormalizedCreditItem[]>();
+  for (const item of items) {
+    const normParty = item.partyName.trim().toLowerCase();
+    const key = `${item.kind}::${normParty}::${item.date}`;
+    const list = buckets.get(key);
+    if (list) {
+      list.push(item);
+    } else {
+      buckets.set(key, [item]);
+    }
+  }
+
+  const grouped: GroupedCreditRecord[] = [];
+  for (const [key, list] of buckets.entries()) {
+    const first = list[0];
+    let entityName: string | undefined;
+    let phone: string | undefined;
+    const productNames: string[] = [];
+    const seenProducts = new Set<string>();
+    const itemIds: string[] = [];
+    const allSettlements: SettlementRecord[] = [];
+
+    let totalAmount = 0;
+    let creditInitial = 0;
+    let settledLater = 0;
+    let amountAlreadySettled = 0;
+    let outstandingAmount = 0;
+
+    const groupItems: GroupedCreditRecord['items'] = [];
+    const openDueDates: Array<{ dueDate: string; daysUntilDue: number | null }> = [];
+    const allDueDates: string[] = [];
+
+    let anyOpenOverdue = false;
+    let anyOpenDue3 = false;
+
+    for (const it of list) {
+      if (!entityName && it.entityName) entityName = it.entityName;
+      if (!phone && it.phone) phone = it.phone;
+      if (it.productName && !seenProducts.has(it.productName)) {
+        seenProducts.add(it.productName);
+        productNames.push(it.productName);
+      }
+      itemIds.push(it.id);
+
+      const itSettledLater = round2(it.settlements.reduce((s, st) => s + st.amount, 0));
+      totalAmount = round2(totalAmount + it.totalAmount);
+      creditInitial = round2(creditInitial + it.creditInitial);
+      settledLater = round2(settledLater + itSettledLater);
+      amountAlreadySettled = round2(amountAlreadySettled + it.amountAlreadySettled);
+      outstandingAmount = round2(outstandingAmount + it.outstandingAmount);
+      allSettlements.push(...it.settlements);
+
+      if (it.dueDate) {
+        allDueDates.push(it.dueDate);
+        if (it.outstandingAmount > 0.005) {
+          openDueDates.push({ dueDate: it.dueDate, daysUntilDue: it.daysUntilDue });
+        }
+      }
+      if (it.outstandingAmount > 0.005) {
+        if (it.isOverdue) anyOpenOverdue = true;
+        if (it.isDueIn3Days) anyOpenDue3 = true;
+      }
+
+      groupItems.push({
+        id: it.id,
+        productName: it.productName,
+        totalAmount: it.totalAmount,
+        creditInitial: it.creditInitial,
+        settledLater: itSettledLater,
+        outstandingAmount: it.outstandingAmount,
+        dueDate: it.dueDate,
+      });
+    }
+
+    openDueDates.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    allDueDates.sort((a, b) => a.localeCompare(b));
+    const dueDate = openDueDates[0]?.dueDate ?? allDueDates[0];
+    const daysUntilDue = openDueDates[0]?.daysUntilDue ?? null;
+    const isOverdue = outstandingAmount > 0.005 && anyOpenOverdue;
+    const isDueIn3Days = outstandingAmount > 0.005 && !isOverdue && anyOpenDue3;
+    const settledLabel: GroupedCreditRecord['status'] = first.kind === 'ap' ? 'Paid' : 'Received';
+    const status: GroupedCreditRecord['status'] =
+      outstandingAmount <= 0.005
+        ? settledLabel
+        : settledLater > 0.005 || list.some((it) => it.outstandingAmount <= 0.005)
+        ? 'Partial'
+        : 'Unpaid';
+
+    allSettlements.sort((a, b) => a.date.localeCompare(b.date));
+
+    grouped.push({
+      id: key,
+      kind: first.kind,
+      partyName: first.partyName,
+      entityName,
+      phone,
+      date: first.date,
+      productNames,
+      productSummary: productNames.join(', '),
+      itemIds,
+      totalAmount,
+      creditInitial,
+      settledLater,
+      amountAlreadySettled,
+      outstandingAmount,
+      dueDate,
+      status,
+      daysUntilDue,
+      isDueIn3Days,
+      isOverdue,
+      settlements: allSettlements,
+      items: groupItems,
+    });
+  }
+
+  return grouped.sort((a, b) => b.date.localeCompare(a.date));
+}
+
+export function groupPayablesByPartyDate(payables: PayableRecord[]): GroupedCreditRecord[] {
+  return groupNormalizedCreditRecords(
+    payables.map((p) => ({
+      id: p.purchaseId,
+      kind: 'ap',
+      partyName: p.supplierName,
+      entityName: p.supplierEntity,
+      phone: p.phone,
+      date: p.date,
+      productName: p.productName,
+      totalAmount: p.totalPurchaseAmount,
+      creditInitial: p.creditInitial,
+      amountAlreadySettled: p.amountAlreadyPaid,
+      outstandingAmount: p.outstandingAmount,
+      dueDate: p.expectedPaymentDate,
+      daysUntilDue: p.daysUntilDue,
+      isDueIn3Days: p.isDueIn3Days,
+      isOverdue: p.isOverdue,
+      settlements: p.settlements,
+    }))
+  );
+}
+
+export function groupReceivablesByPartyDate(receivables: ReceivableRecord[]): GroupedCreditRecord[] {
+  return groupNormalizedCreditRecords(
+    receivables.map((r) => ({
+      id: r.saleId,
+      kind: 'ar',
+      partyName: r.customerName,
+      entityName: r.customerEntity,
+      phone: r.phone,
+      date: r.date,
+      productName: r.productName,
+      totalAmount: r.totalSalesAmount,
+      creditInitial: r.creditInitial,
+      amountAlreadySettled: r.amountAlreadyReceived,
+      outstandingAmount: r.outstandingAmount,
+      dueDate: r.expectedCollectionDate,
+      daysUntilDue: r.daysUntilDue,
+      isDueIn3Days: r.isDueIn3Days,
+      isOverdue: r.isOverdue,
+      settlements: r.settlements,
+    }))
+  );
+}
+
+/**
+ * Distributes a settlement payment against a grouped (party + date) AP/AR record
+ * across its open underlying transactions while preserving exact total paid.
+ */
+export function buildGroupSettlements(params: {
+  group: GroupedCreditRecord;
+  amount: number;
+  accountId: string;
+  date: string;
+  note?: string;
+  nowIso?: string;
+  idPrefix?: string;
+}): SettlementRecord[] {
+  const { group, amount, accountId, date, note, nowIso, idPrefix } = params;
+  let remaining = round2(Math.min(Math.max(0, amount), group.outstandingAmount));
+  if (remaining <= 0.005) return [];
+
+  const createdAt = nowIso || new Date().toISOString();
+  const baseId = idPrefix || `set_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const cleanNote = note?.trim() || undefined;
+  const openItems = group.items.filter((it) => it.outstandingAmount > 0.005);
+  const out: SettlementRecord[] = [];
+
+  for (let i = 0; i < openItems.length && remaining > 0.005; i++) {
+    const it = openItems[i];
+    const pay = round2(Math.min(remaining, it.outstandingAmount));
+    if (pay <= 0.005) continue;
+    out.push({
+      id: openItems.length === 1 ? baseId : `${baseId}_${i + 1}`,
+      kind: group.kind,
+      referenceId: it.id,
+      date,
+      amount: pay,
+      accountId,
+      note: cleanNote,
+      createdAt,
+    });
+    remaining = round2(remaining - pay);
+  }
+
+  return out;
+}
+
+/**
+ * Distributes edited group Total Amount and Credit Amount across underlying items,
+ * honoring each item's settledLater floor and exact sum constraints.
+ */
+export function allocateGroupCreditEdit(
+  group: GroupedCreditRecord,
+  newTotalAmount: number,
+  newCreditAmount: number
+): Array<{ id: string; totalAmount: number; creditAmount: number }> {
+  const items = group.items;
+  if (items.length === 0) return [];
+  const targetTotal = round2(newTotalAmount);
+  const targetCredit = round2(Math.min(Math.max(0, newCreditAmount), targetTotal));
+
+  if (items.length === 1) {
+    return [{ id: items[0].id, totalAmount: targetTotal, creditAmount: targetCredit }];
+  }
+
+  if (
+    Math.abs(targetTotal - group.totalAmount) <= 0.005 &&
+    Math.abs(targetCredit - group.creditInitial) <= 0.005
+  ) {
+    return items.map((it) => ({
+      id: it.id,
+      totalAmount: it.totalAmount,
+      creditAmount: it.creditInitial,
+    }));
+  }
+
+  // 1. Allocate totalAmount proportionally (ensuring each row >= settledLater)
+  const minTotals = items.map((it) => round2(it.settledLater));
+  const sumMinTotals = round2(minTotals.reduce((a, b) => a + b, 0));
+  const extraTotal = round2(Math.max(0, targetTotal - sumMinTotals));
+  const oldExtraTotals = items.map((it) => round2(Math.max(0, it.totalAmount - it.settledLater)));
+  const sumOldExtra = round2(oldExtraTotals.reduce((a, b) => a + b, 0));
+
+  const newTotals: number[] = [];
+  let allocTotalSoFar = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (i === items.length - 1) {
+      newTotals.push(round2(Math.max(minTotals[i], targetTotal - allocTotalSoFar)));
+    } else {
+      const share =
+        sumOldExtra > 0.005
+          ? round2((extraTotal * oldExtraTotals[i]) / sumOldExtra)
+          : round2(extraTotal / items.length);
+      const val = round2(minTotals[i] + share);
+      newTotals.push(val);
+      allocTotalSoFar = round2(allocTotalSoFar + val);
+    }
+  }
+
+  // 2. Allocate creditAmount: guarantee >= settledLater and <= newTotals[i]
+  const floors = items.map((it) => round2(it.settledLater));
+  const sumFloors = round2(floors.reduce((a, b) => a + b, 0));
+  let extraCredit = round2(Math.max(0, targetCredit - sumFloors));
+  const capacities = items.map((_, i) => round2(Math.max(0, newTotals[i] - floors[i])));
+  const totalCapacity = round2(capacities.reduce((a, b) => a + b, 0));
+  const desiredExtras = items.map((it, i) =>
+    Math.min(capacities[i], round2(Math.max(0, it.creditInitial - floors[i])))
+  );
+  const sumDesiredExtras = round2(desiredExtras.reduce((a, b) => a + b, 0));
+
+  const newCredits = [...floors];
+  if (extraCredit > 0.005 && totalCapacity > 0.005) {
+    let usedExtra = 0;
+    for (let i = 0; i < items.length; i++) {
+      const cap = capacities[i];
+      if (i === items.length - 1) {
+        const rem = round2(Math.min(cap, Math.max(0, extraCredit - usedExtra)));
+        newCredits[i] = round2(newCredits[i] + rem);
+        usedExtra = round2(usedExtra + rem);
+      } else {
+        const weight = sumDesiredExtras > 0.005 ? desiredExtras[i] / sumDesiredExtras : cap / totalCapacity;
+        const give = round2(Math.min(cap, Math.max(0, extraCredit * weight)));
+        newCredits[i] = round2(newCredits[i] + give);
+        usedExtra = round2(usedExtra + give);
+      }
+    }
+    // Distribute any leftover due to capacity clamping
+    let leftover = round2(extraCredit - usedExtra);
+    for (let i = 0; i < items.length && leftover > 0.005; i++) {
+      const room = round2(Math.max(0, newTotals[i] - newCredits[i]));
+      const add = round2(Math.min(room, leftover));
+      if (add > 0) {
+        newCredits[i] = round2(newCredits[i] + add);
+        leftover = round2(leftover - add);
+      }
+    }
+  }
+
+  return items.map((it, i) => ({
+    id: it.id,
+    totalAmount: newTotals[i],
+    creditAmount: newCredits[i],
+  }));
+}
+
+/**
  * Proportionally distributes a combined multi-item invoice PaymentAllocation across line items
  * while preserving exact row sums (each row's payments sum equals item.totalPrice) and exact grand total per channel.
  */
@@ -1317,39 +1747,41 @@ export function buildPartyProfileSummary(
   }
 
   let outstandingPayable = 0;
-  for (const ap of ledgerState.payables) {
-    if (ap.supplierName.trim().toLowerCase() === targetNorm) {
-      outstandingPayable = round2(outstandingPayable + ap.outstandingAmount);
-      records.push({
-        id: `ap-${ap.purchaseId}`,
-        date: ap.date,
-        kind: 'payable',
-        productName: ap.productName,
-        totalAmount: ap.totalPurchaseAmount,
-        settledAmount: ap.amountAlreadyPaid,
-        outstandingAmount: ap.outstandingAmount,
-        dueDate: ap.expectedPaymentDate,
-        status: ap.status,
-      });
-    }
+  const partyPayables = groupPayablesByPartyDate(
+    ledgerState.payables.filter((ap) => ap.supplierName.trim().toLowerCase() === targetNorm)
+  );
+  for (const ap of partyPayables) {
+    outstandingPayable = round2(outstandingPayable + ap.outstandingAmount);
+    records.push({
+      id: ap.id,
+      date: ap.date,
+      kind: 'payable',
+      productName: ap.productSummary || 'Item',
+      totalAmount: ap.totalAmount,
+      settledAmount: ap.amountAlreadySettled,
+      outstandingAmount: ap.outstandingAmount,
+      dueDate: ap.dueDate,
+      status: ap.status,
+    });
   }
 
   let outstandingReceivable = 0;
-  for (const ar of ledgerState.receivables) {
-    if (ar.customerName.trim().toLowerCase() === targetNorm) {
-      outstandingReceivable = round2(outstandingReceivable + ar.outstandingAmount);
-      records.push({
-        id: `ar-${ar.saleId}`,
-        date: ar.date,
-        kind: 'receivable',
-        productName: ar.productName,
-        totalAmount: ar.totalSalesAmount,
-        settledAmount: ar.amountAlreadyReceived,
-        outstandingAmount: ar.outstandingAmount,
-        dueDate: ar.expectedCollectionDate,
-        status: ar.status,
-      });
-    }
+  const partyReceivables = groupReceivablesByPartyDate(
+    ledgerState.receivables.filter((ar) => ar.customerName.trim().toLowerCase() === targetNorm)
+  );
+  for (const ar of partyReceivables) {
+    outstandingReceivable = round2(outstandingReceivable + ar.outstandingAmount);
+    records.push({
+      id: ar.id,
+      date: ar.date,
+      kind: 'receivable',
+      productName: ar.productSummary || 'Item',
+      totalAmount: ar.totalAmount,
+      settledAmount: ar.amountAlreadySettled,
+      outstandingAmount: ar.outstandingAmount,
+      dueDate: ar.dueDate,
+      status: ar.status,
+    });
   }
 
   // Also check other role's saved directory as fallback if entity/phone still empty
