@@ -1,5 +1,6 @@
 import type { ExpenseCategory, FontSizeId, FontStyleId, LedgerData, MfsAccount } from '../types/ledger.ts';
 import { addMonths, formatDateISO, getDhakaMonthKey, getDhakaToday } from './dateDhaka.ts';
+import { createEmptyInvoiceRegistry } from './invoice.ts';
 
 export const DEFAULT_MFS_ACCOUNTS: MfsAccount[] = [
   { id: 'bkash', name: 'bKash', nameBn: 'বিকাশ', enabled: true, isDefault: true },
@@ -18,6 +19,8 @@ export const DEFAULT_EXPENSE_CATEGORIES: ExpenseCategory[] = [
 export function createEmptyLedger(params?: {
   businessName?: string;
   phone?: string;
+  email?: string;
+  address?: string;
   mfsAccounts?: MfsAccount[];
   language?: 'en' | 'bn';
   theme?: 'emerald' | 'indigo' | 'amber' | 'slate';
@@ -31,6 +34,8 @@ export function createEmptyLedger(params?: {
     profile: {
       businessName: params?.businessName || '',
       phone: params?.phone || '',
+      ...(typeof params?.email === 'string' ? { email: params.email } : {}),
+      ...(typeof params?.address === 'string' ? { address: params.address } : {}),
       mfsAccounts: params?.mfsAccounts || DEFAULT_MFS_ACCOUNTS.map((m) => ({ ...m })),
       language: params?.language || 'en',
       theme: params?.theme || 'emerald',
@@ -60,6 +65,7 @@ export function createEmptyLedger(params?: {
     transfers: [],
     balanceAdjustments: [],
     dailyTargetAdjustments: [],
+    invoiceRegistry: createEmptyInvoiceRegistry(),
     auditLog: [
       {
         id: 'init-1',
@@ -389,6 +395,7 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
     ],
     balanceAdjustments: [],
     dailyTargetAdjustments: [],
+    invoiceRegistry: createEmptyInvoiceRegistry(),
     auditLog: [
       {
         id: 'audit-seed-1',

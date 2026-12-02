@@ -1,5 +1,6 @@
 import type { BusinessProfile, BusinessWorkspaceSummary, LedgerData, UserAccount } from '../types/ledger';
 import { createDemoLedger, createEmptyLedger } from './demoSeed';
+import { hydrateCloudLedger } from './ledgerMerge';
 import { idbGet, idbSet } from './offlineDb';
 
 export const LOCAL_OFFLINE_TOKEN = 'local-offline-session';
@@ -85,7 +86,7 @@ function getLocalUserWorkspaces(store: LocalAuthStore, userId: string, createDem
   return {
     activeBusinessId,
     businesses,
-    ledger: bizMap[activeBusinessId],
+    ledger: hydrateCloudLedger(bizMap[activeBusinessId]),
   };
 }
 

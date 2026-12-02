@@ -29,95 +29,176 @@ import type {
   BusinessWorkspaceSummary,
   Language,
   LedgerData,
-  UserAccount,
 } from '../types/ledger';
-import { createEmptyLedger } from './demoSeed';
-import { mergeLedgers, sanitizeLedgerForCloud, stripUndefinedDeep } from './ledgerMerge';
+import {
+  buildWorkspaceCreatePayload as buildCreatePayloadCore,
+  buildWorkspaceUpdatePayload as buildUpdatePayloadCore,
+  createCloudBusinessWithAdapter,
+  runUserCloudBootstrapWithAdapter,
+  saveCloudBusinessWorkspaceWithAdapter,
+  summarizeBusiness,
+  switchCloudActiveBusinessWithAdapter,
+  type CloudBootstrapResult,
+  type CloudBusinessDoc,
+  type CloudFirestoreAdapter,
+  type CloudUserProfileDoc,
+} from './cloudSyncEngine';
+import {
+  hydrateCloudLedger,
+  validateFirestorePayload,
+  type FirestorePayloadKind,
+} from './ledgerMerge';
 import {
   findUnmigratedLocalDataForEmail,
   markLocalDataMigratedForEmail,
 } from './localMigration';
 
-export interface CloudUserProfileDoc {
-  uid: string;
-  fullName: string;
-  email: string;
-  activeBusinessId: string;
-}
+export type {
+  CloudBootstrapResult,
+  CloudBusinessDoc,
+  CloudUserProfileDoc,
+} from './cloudSyncEngine';
 
-export interface CloudBusinessDoc {
-  uid: string;
-  businessId: string;
-  businessName: string;
-  theme: 'emerald' | 'indigo' | 'amber' | 'slate';
-  language: 'en' | 'bn';
-  setupCompleted: boolean;
-  ledger: LedgerData;
-  deletedIds: Record<string, string>;
-}
-
-export interface CloudBootstrapResult {
-  user: UserAccount;
-  activeBusinessId: string;
-  businesses: BusinessWorkspaceSummary[];
-  ledgersByBusiness: Record<string, LedgerData>;
-  deletedIdsByBusiness: Record<string, Record<string, string>>;
-  migratedLocalData: boolean;
-}
-
-function sanitizeId(raw: string, fallback = 'biz_default'): string {
-  const cleaned = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
-  return cleaned || fallback;
-}
-
-function summarizeBusiness(id: string, ledger: LedgerData): BusinessWorkspaceSummary {
-  return {
-    id,
-    businessName: String(ledger.profile?.businessName || '').slice(0, 160),
-    theme: ['emerald', 'indigo', 'amber', 'slate'].includes(ledger.profile?.theme)
-      ? ledger.profile.theme
-      : 'emerald',
-    language: ledger.profile?.language === 'bn' ? 'bn' : 'en',
-    setupCompleted: !!ledger.profile?.setupCompleted,
-  };
-}
-
-function buildWorkspaceCreatePayload(
+export function buildWorkspaceCreatePayload(
   uid: string,
   businessId: string,
   ledger: LedgerData,
   deletedIds: Record<string, string>
 ) {
-  const cleanLedger = sanitizeLedgerForCloud(ledger);
-  return {
-    uid,
-    businessId,
-    businessName: cleanLedger.profile.businessName,
-    theme: cleanLedger.profile.theme,
-    language: cleanLedger.profile.language,
-    setupCompleted: cleanLedger.profile.setupCompleted,
-    ledger: cleanLedger,
-    deletedIds: stripUndefinedDeep(deletedIds || {}),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
+  return buildCreatePayloadCore(uid, businessId, ledger, deletedIds, () => serverTimestamp());
 }
 
-function buildWorkspaceUpdatePayload(
+export function buildWorkspaceUpdatePayload(
   ledger: LedgerData,
-  deletedIds: Record<string, string>
+  deletedIds: Record<string, string>,
+  docPath = 'users/{uid}/businesses/{businessId}'
 ) {
-  const cleanLedger = sanitizeLedgerForCloud(ledger);
-  return {
-    businessName: cleanLedger.profile.businessName,
-    theme: cleanLedger.profile.theme,
-    language: cleanLedger.profile.language,
-    setupCompleted: cleanLedger.profile.setupCompleted,
-    ledger: cleanLedger,
-    deletedIds: stripUndefinedDeep(deletedIds || {}),
-    updatedAt: serverTimestamp(),
-  };
+  return buildUpdatePayloadCore(ledger, deletedIds, docPath, () => serverTimestamp());
 }
+
+async function safeSetDoc<T extends Record<string, unknown>>(
+  ref: ReturnType<typeof doc>,
+  data: T,
+  docPath: string,
+  kind: FirestorePayloadKind
+): Promise<void> {
+  const validated = validateFirestorePayload(data, 'setDoc', docPath, kind);
+  try {
+    await setDoc(ref, validated);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, docPath);
+  }
+}
+
+async function safeUpdateDoc<T extends Record<string, unknown>>(
+  ref: ReturnType<typeof doc>,
+  data: T,
+  docPath: string,
+  kind: FirestorePayloadKind,
+  throwOnError = true
+): Promise<boolean> {
+  const validated = validateFirestorePayload(data, 'updateDoc', docPath, kind);
+  try {
+    await updateDoc(ref, validated);
+    return true;
+  } catch (err) {
+    if (!throwOnError) return false;
+    handleFirestoreError(err, OperationType.UPDATE, docPath);
+  }
+}
+
+function isNotFoundError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg = err instanceof Error ? err.message : '';
+  return (
+    code === 'not-found' ||
+    msg.includes('No document to update') ||
+    msg.includes('not-found') ||
+    msg.includes('NOT_FOUND')
+  );
+}
+
+const firebaseFirestoreAdapter: CloudFirestoreAdapter = {
+  async getUserDoc(uid, fromServer) {
+    const userPath = `users/${uid}`;
+    const userRef = doc(db, 'users', uid);
+    let snap;
+    try {
+      snap = fromServer ? await getDocFromServer(userRef) : await getDoc(userRef);
+    } catch {
+      try {
+        snap = await getDoc(userRef);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, userPath);
+      }
+    }
+    return snap.exists() ? (snap.data() as CloudUserProfileDoc) : null;
+  },
+
+  async setUserDoc(uid, payload) {
+    await safeSetDoc(doc(db, 'users', uid), payload, `users/${uid}`, 'user_create');
+  },
+
+  async updateUserDoc(uid, payload, throwOnError = true) {
+    return safeUpdateDoc(doc(db, 'users', uid), payload, `users/${uid}`, 'user_update', throwOnError);
+  },
+
+  async listBusinessDocs(uid, fromServer) {
+    const bizCollPath = `users/${uid}/businesses`;
+    const bizQuery = query(collection(db, 'users', uid, 'businesses'), where('uid', '==', uid));
+    let snap;
+    try {
+      snap = fromServer ? await getDocsFromServer(bizQuery) : await getDocs(bizQuery);
+    } catch {
+      try {
+        snap = await getDocs(bizQuery);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, bizCollPath);
+      }
+    }
+    return snap.docs.map((d) => ({
+      id: d.id,
+      data: d.data() as CloudBusinessDoc,
+    }));
+  },
+
+  async getBusinessDoc(uid, businessId, fromServer) {
+    const bizDocRef = doc(db, 'users', uid, 'businesses', businessId);
+    const snap = fromServer
+      ? await getDocFromServer(bizDocRef).catch(() => getDoc(bizDocRef))
+      : await getDoc(bizDocRef);
+    return snap.exists() ? (snap.data() as CloudBusinessDoc) : null;
+  },
+
+  async setBusinessDoc(uid, businessId, payload) {
+    await safeSetDoc(
+      doc(db, 'users', uid, 'businesses', businessId),
+      payload,
+      `users/${uid}/businesses/${businessId}`,
+      'workspace_create'
+    );
+  },
+
+  async updateBusinessDoc(uid, businessId, payload) {
+    const bizPath = `users/${uid}/businesses/${businessId}`;
+    const validated = validateFirestorePayload(payload, 'updateDoc', bizPath, 'workspace_update');
+    try {
+      await updateDoc(doc(db, 'users', uid, 'businesses', businessId), validated);
+    } catch (err) {
+      if (isNotFoundError(err)) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.UPDATE, bizPath);
+    }
+  },
+
+  serverTimestamp: () => serverTimestamp(),
+  findLocalMigration: (email) => findUnmigratedLocalDataForEmail(email),
+  markLocalMigrated: (email, uid) => markLocalDataMigratedForEmail(email, uid),
+};
 
 const pendingNameByEmail = new Map<string, string>();
 const inFlightBootstrapByUid = new Map<string, Promise<CloudBootstrapResult>>();
@@ -142,239 +223,20 @@ export function ensureUserCloudBootstrap(
   const existingPromise = inFlightBootstrapByUid.get(fbUser.uid);
   if (existingPromise) return existingPromise;
 
-  const promise = runUserCloudBootstrap(fbUser, preferredFullName).finally(() => {
+  const promise = runUserCloudBootstrapWithAdapter(
+    firebaseFirestoreAdapter,
+    fbUser,
+    preferredFullName,
+    (email) => {
+      const val = pendingNameByEmail.get(email);
+      if (val) pendingNameByEmail.delete(email);
+      return val;
+    }
+  ).finally(() => {
     inFlightBootstrapByUid.delete(fbUser.uid);
   });
   inFlightBootstrapByUid.set(fbUser.uid, promise);
   return promise;
-}
-
-async function runUserCloudBootstrap(
-  fbUser: FirebaseUser,
-  preferredFullName?: string
-): Promise<CloudBootstrapResult> {
-  const uid = fbUser.uid;
-  const email = (fbUser.email || '').trim().toLowerCase() || 'user@accountsez.local';
-  const pendingName = pendingNameByEmail.get(email);
-  if (pendingName) pendingNameByEmail.delete(email);
-  const fullName = (
-    preferredFullName?.trim() ||
-    pendingName ||
-    fbUser.displayName?.trim() ||
-    email.split('@')[0] ||
-    'Business Owner'
-  ).slice(0, 120);
-
-  const userPath = `users/${uid}`;
-  const userRef = doc(db, 'users', uid);
-  const bizCollPath = `users/${uid}/businesses`;
-  const bizCollRef = collection(db, 'users', uid, 'businesses');
-
-  let userSnap;
-  try {
-    userSnap = navigator.onLine ? await getDocFromServer(userRef) : await getDoc(userRef);
-  } catch {
-    try {
-      userSnap = await getDoc(userRef);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, userPath);
-    }
-  }
-
-  const localMigration = await findUnmigratedLocalDataForEmail(email).catch(() => null);
-  let migratedLocalData = false;
-
-  if (!userSnap.exists()) {
-    const migrationBizEntries = localMigration
-      ? Object.entries(localMigration.ledgersByBusiness)
-      : [];
-    const initialBizId =
-      migrationBizEntries.length > 0
-        ? sanitizeId(
-            localMigration?.activeBusinessId || migrationBizEntries[0][0],
-            'biz_default'
-          )
-        : 'biz_default';
-
-    try {
-      await setDoc(userRef, {
-        uid,
-        fullName,
-        email,
-        activeBusinessId: initialBizId,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, userPath);
-    }
-
-    const ledgersByBusiness: Record<string, LedgerData> = {};
-    const deletedIdsByBusiness: Record<string, Record<string, string>> = {};
-
-    if (migrationBizEntries.length > 0) {
-      for (const [rawId, localLedger] of migrationBizEntries) {
-        const bizId = sanitizeId(rawId, 'biz_default');
-        const delMap = localMigration?.deletedIdsByBusiness[rawId] || {};
-        const sanitized = sanitizeLedgerForCloud(localLedger);
-        try {
-          await setDoc(
-            doc(db, 'users', uid, 'businesses', bizId),
-            buildWorkspaceCreatePayload(uid, bizId, sanitized, delMap)
-          );
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, `${bizCollPath}/${bizId}`);
-        }
-        ledgersByBusiness[bizId] = sanitized;
-        deletedIdsByBusiness[bizId] = delMap;
-      }
-      await markLocalDataMigratedForEmail(email, uid).catch(() => {});
-      migratedLocalData = true;
-    } else {
-      const emptyLedger = sanitizeLedgerForCloud(createEmptyLedger({ setupCompleted: false }));
-      try {
-        await setDoc(
-          doc(db, 'users', uid, 'businesses', 'biz_default'),
-          buildWorkspaceCreatePayload(uid, 'biz_default', emptyLedger, {})
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `${bizCollPath}/biz_default`);
-      }
-      ledgersByBusiness.biz_default = emptyLedger;
-      deletedIdsByBusiness.biz_default = {};
-    }
-
-    const businesses = Object.entries(ledgersByBusiness).map(([id, l]) =>
-      summarizeBusiness(id, l)
-    );
-
-    return {
-      user: { id: uid, fullName, email },
-      activeBusinessId: initialBizId,
-      businesses,
-      ledgersByBusiness,
-      deletedIdsByBusiness,
-      migratedLocalData,
-    };
-  }
-
-  // Existing cloud user
-  const userData = userSnap.data() as CloudUserProfileDoc;
-  const bizQuery = query(bizCollRef, where('uid', '==', uid));
-  let bizSnap;
-  try {
-    bizSnap = navigator.onLine ? await getDocsFromServer(bizQuery) : await getDocs(bizQuery);
-  } catch {
-    try {
-      bizSnap = await getDocs(bizQuery);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, bizCollPath);
-    }
-  }
-
-  const ledgersByBusiness: Record<string, LedgerData> = {};
-  const deletedIdsByBusiness: Record<string, Record<string, string>> = {};
-
-  for (const d of bizSnap.docs) {
-    const data = d.data() as CloudBusinessDoc;
-    if (data?.ledger) {
-      ledgersByBusiness[d.id] = data.ledger;
-      deletedIdsByBusiness[d.id] = data.deletedIds || {};
-    }
-  }
-
-  // Safe migration of any leftover un-migrated local records for this email
-  if (localMigration && Object.keys(localMigration.ledgersByBusiness).length > 0) {
-    for (const [rawId, localLedger] of Object.entries(localMigration.ledgersByBusiness)) {
-      const bizId = sanitizeId(rawId, 'biz_default');
-      const localDel = localMigration.deletedIdsByBusiness[rawId] || {};
-      const existingCloud = ledgersByBusiness[bizId];
-      if (existingCloud) {
-        const mergedDel = { ...(deletedIdsByBusiness[bizId] || {}), ...localDel };
-        const merged = mergeLedgers(existingCloud, localLedger, mergedDel);
-        try {
-          await updateDoc(
-            doc(db, 'users', uid, 'businesses', bizId),
-            buildWorkspaceUpdatePayload(merged, mergedDel)
-          );
-          ledgersByBusiness[bizId] = merged;
-          deletedIdsByBusiness[bizId] = mergedDel;
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `${bizCollPath}/${bizId}`);
-        }
-      } else {
-        const sanitized = sanitizeLedgerForCloud(localLedger);
-        try {
-          await setDoc(
-            doc(db, 'users', uid, 'businesses', bizId),
-            buildWorkspaceCreatePayload(uid, bizId, sanitized, localDel)
-          );
-          ledgersByBusiness[bizId] = sanitized;
-          deletedIdsByBusiness[bizId] = localDel;
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, `${bizCollPath}/${bizId}`);
-        }
-      }
-    }
-    await markLocalDataMigratedForEmail(email, uid).catch(() => {});
-    migratedLocalData = true;
-  }
-
-  // Guarantee at least one workspace exists
-  if (Object.keys(ledgersByBusiness).length === 0) {
-    const emptyLedger = sanitizeLedgerForCloud(createEmptyLedger({ setupCompleted: false }));
-    try {
-      await setDoc(
-        doc(db, 'users', uid, 'businesses', 'biz_default'),
-        buildWorkspaceCreatePayload(uid, 'biz_default', emptyLedger, {})
-      );
-      ledgersByBusiness.biz_default = emptyLedger;
-      deletedIdsByBusiness.biz_default = {};
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `${bizCollPath}/biz_default`);
-    }
-  }
-
-  let activeBusinessId = userData.activeBusinessId || Object.keys(ledgersByBusiness)[0] || 'biz_default';
-  if (!ledgersByBusiness[activeBusinessId]) {
-    activeBusinessId = Object.keys(ledgersByBusiness)[0] || 'biz_default';
-    try {
-      await updateDoc(userRef, {
-        activeBusinessId,
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // ignore non-fatal pointer update
-    }
-  }
-
-  if (fbUser.email && userData.email?.trim().toLowerCase() !== email) {
-    try {
-      await updateDoc(userRef, {
-        email,
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // ignore non-fatal email sync update
-    }
-  }
-
-  const businesses = Object.entries(ledgersByBusiness).map(([id, l]) =>
-    summarizeBusiness(id, l)
-  );
-
-  return {
-    user: {
-      id: uid,
-      fullName: userData.fullName || fullName,
-      email: fbUser.email ? email : userData.email || email,
-    },
-    activeBusinessId,
-    businesses,
-    ledgersByBusiness,
-    deletedIdsByBusiness,
-    migratedLocalData,
-  };
 }
 
 /**
@@ -390,50 +252,14 @@ export async function saveCloudBusinessWorkspace(
   localDeletedIds: Record<string, string>,
   mergeWithServerFirst = false
 ): Promise<{ ledger: LedgerData; deletedIds: Record<string, string> }> {
-  const safeBizId = sanitizeId(businessId, 'biz_default');
-  const path = `users/${uid}/businesses/${safeBizId}`;
-  const bizRef = doc(db, 'users', uid, 'businesses', safeBizId);
-
-  let finalLedger = sanitizeLedgerForCloud(localLedger);
-  let finalDeleted = stripUndefinedDeep(localDeletedIds || {});
-  let docExists = true;
-
-  if (mergeWithServerFirst) {
-    try {
-      const serverSnap = await getDocFromServer(bizRef);
-      if (serverSnap.exists()) {
-        const data = serverSnap.data() as CloudBusinessDoc;
-        finalDeleted = { ...(data.deletedIds || {}), ...finalDeleted };
-        finalLedger = mergeLedgers(data.ledger, finalLedger, finalDeleted);
-      } else {
-        docExists = false;
-      }
-    } catch {
-      // Fallback to normal update attempt below
-    }
-  }
-
-  try {
-    if (docExists) {
-      await updateDoc(bizRef, buildWorkspaceUpdatePayload(finalLedger, finalDeleted));
-    } else {
-      await setDoc(bizRef, buildWorkspaceCreatePayload(uid, safeBizId, finalLedger, finalDeleted));
-    }
-  } catch (err) {
-    // If document didn't exist on update, create it once
-    const msg = err instanceof Error ? err.message : '';
-    if (msg.includes('No document to update') || msg.includes('not-found')) {
-      try {
-        await setDoc(bizRef, buildWorkspaceCreatePayload(uid, safeBizId, finalLedger, finalDeleted));
-      } catch (createErr) {
-        handleFirestoreError(createErr, OperationType.CREATE, path);
-      }
-    } else {
-      handleFirestoreError(err, OperationType.UPDATE, path);
-    }
-  }
-
-  return { ledger: finalLedger, deletedIds: finalDeleted };
+  return saveCloudBusinessWorkspaceWithAdapter(
+    firebaseFirestoreAdapter,
+    uid,
+    businessId,
+    localLedger,
+    localDeletedIds,
+    mergeWithServerFirst
+  );
 }
 
 export async function createCloudBusiness(
@@ -443,59 +269,14 @@ export async function createCloudBusiness(
   activeBusinessId: string;
   ledger: LedgerData;
 }> {
-  const newBizId = sanitizeId(
-    `biz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    'biz_new'
-  );
-  const newLedger = sanitizeLedgerForCloud(
-    createEmptyLedger({
-      businessName: profile.businessName,
-      phone: profile.phone,
-      mfsAccounts: profile.mfsAccounts,
-      language: profile.language,
-      theme: profile.theme,
-      fontSize: profile.fontSize,
-      fontStyle: profile.fontStyle,
-      setupCompleted: !!profile.setupCompleted,
-    })
-  );
-  const bizPath = `users/${uid}/businesses/${newBizId}`;
-  try {
-    await setDoc(
-      doc(db, 'users', uid, 'businesses', newBizId),
-      buildWorkspaceCreatePayload(uid, newBizId, newLedger, {})
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, bizPath);
-  }
-
-  const userPath = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      activeBusinessId: newBizId,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, userPath);
-  }
-
-  return { activeBusinessId: newBizId, ledger: newLedger };
+  return createCloudBusinessWithAdapter(firebaseFirestoreAdapter, uid, profile);
 }
 
 export async function switchCloudActiveBusiness(
   uid: string,
   businessId: string
 ): Promise<void> {
-  const safeBizId = sanitizeId(businessId, 'biz_default');
-  const userPath = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      activeBusinessId: safeBizId,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, userPath);
-  }
+  return switchCloudActiveBusinessWithAdapter(firebaseFirestoreAdapter, uid, businessId);
 }
 
 export function subscribeUserBusinesses(
@@ -519,9 +300,10 @@ export function subscribeUserBusinesses(
       for (const docSnap of snapshot.docs) {
         const data = docSnap.data() as CloudBusinessDoc;
         if (!data?.ledger) continue;
-        ledgersByBusiness[docSnap.id] = data.ledger;
+        const hydrated = hydrateCloudLedger(data.ledger);
+        ledgersByBusiness[docSnap.id] = hydrated;
         deletedIdsByBusiness[docSnap.id] = data.deletedIds || {};
-        businesses.push(summarizeBusiness(docSnap.id, data.ledger));
+        businesses.push(summarizeBusiness(docSnap.id, hydrated));
       }
       if (businesses.length > 0) {
         onUpdate({ businesses, ledgersByBusiness, deletedIdsByBusiness });
@@ -537,14 +319,16 @@ export function subscribeUserBusinesses(
 export async function syncCloudUserEmail(uid: string, email: string): Promise<void> {
   const cleanEmail = email.trim().toLowerCase();
   if (!uid || !cleanEmail) return;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
+  await safeUpdateDoc(
+    doc(db, 'users', uid),
+    {
       email: cleanEmail,
       updatedAt: serverTimestamp(),
-    });
-  } catch {
-    // non-fatal sync
-  }
+    },
+    `users/${uid}`,
+    'user_update',
+    false
+  );
 }
 
 export interface UpdateAccountCredentialsResult {
@@ -930,7 +714,19 @@ export function formatFirebaseAuthError(
     };
   }
 
+  let displayMsg = rawMsg;
+  if (rawMsg.startsWith('{') && rawMsg.includes('"operationType"')) {
+    try {
+      const parsed = JSON.parse(rawMsg) as { error?: string; path?: string };
+      if (parsed?.error) {
+        displayMsg = parsed.path ? `${parsed.error} (${parsed.path})` : parsed.error;
+      }
+    } catch {
+      // keep rawMsg
+    }
+  }
+
   return {
-    message: rawMsg || (lang === 'bn' ? 'সাইন-ইন ব্যর্থ হয়েছে।' : 'Authentication failed.'),
+    message: displayMsg || (lang === 'bn' ? 'সাইন-ইন ব্যর্থ হয়েছে।' : 'Authentication failed.'),
   };
 }

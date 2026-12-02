@@ -508,8 +508,10 @@ export default function App() {
               lastSyncedAt: new Date().toISOString(),
             });
           }
-        } catch {
-          // Offline or transient error: retain IndexedDB fallback if present
+        } catch (err) {
+          if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            console.error('[Cloud Bootstrap] Failed to initialize user workspace:', err);
+          }
         } finally {
           if (!cancelled) setBooting(false);
         }

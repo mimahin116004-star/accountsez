@@ -92,7 +92,7 @@
         },
         "ledger": {
           "type": "object",
-          "description": "Complete business ledger map (profile, products, openingBalances, openingInventory, sales, purchases, settlements, expenses, transfers, balanceAdjustments, dailyTargetAdjustments, savedCustomers, savedSuppliers, auditLog, lastModifiedAt)."
+          "description": "Complete business ledger map (profile, products, openingBalances, openingInventory, sales, purchases, settlements, expenses, transfers, balanceAdjustments, dailyTargetAdjustments, savedCustomers, savedSuppliers, invoiceRegistry, auditLog, lastModifiedAt)."
         },
         "deletedIds": {
           "type": "object",
