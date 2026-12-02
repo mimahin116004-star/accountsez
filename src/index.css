@@ -319,3 +319,24 @@
   pointer-events: none;
 }
 
+/* Accounts EZ — Exact #0D6E30 Brand Wordmark Typography */
+.aez-brand-wordmark {
+  color: #0D6E30;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.22em;
+}
+
+.aez-brand-accounts {
+  font-family: 'Tropika Scripts', 'Kaushan Script', 'Brush Script MT', cursive;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.aez-brand-ez {
+  font-family: 'Canva Sans', 'Plus Jakarta Sans', system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+

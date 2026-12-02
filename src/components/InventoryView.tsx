@@ -293,8 +293,8 @@ export const InventoryView: React.FC<Props> = ({
         <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
             {lang === 'bn'
-              ? 'পণ্য তালিকা (বিস্তারিত দেখতে পণ্যের নামে ক্লিক করুন)'
-              : 'Inventory Valuation Sheet (Click a product to view movement history)'}
+              ? 'পণ্য তালিকা (বিস্তারিত দেখতে যেকোনো পণ্যের সারিতে ক্লিক করুন)'
+              : 'Inventory Valuation Sheet (Click any product row to view movement history)'}
           </h3>
         </div>
         {ledger.products.length === 0 ? (
@@ -327,14 +327,22 @@ export const InventoryView: React.FC<Props> = ({
                   return (
                     <tr
                       key={p.id}
-                      className={`transition-colors ${
-                        isSelected ? 'bg-[var(--accent-soft)]/60' : 'hover:bg-[var(--bg-subtle)]/50'
+                      onClick={() => setSelectedProductId(p.id)}
+                      data-testid={`inventory-row-${p.id}`}
+                      aria-selected={isSelected}
+                      className={`cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--accent-soft)]/70'
+                          : 'hover:bg-[var(--bg-subtle)]/75'
                       }`}
                     >
                       <td className="py-2.5 px-4 font-medium">
                         <button
                           type="button"
-                          onClick={() => setSelectedProductId(p.id)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedProductId(p.id);
+                          }}
                           className="text-left font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] underline-offset-2 hover:underline cursor-pointer"
                         >
                           {p.name}
@@ -350,10 +358,16 @@ export const InventoryView: React.FC<Props> = ({
                       <td className="py-2.5 px-4 text-right font-mono-num font-semibold">
                         {formatBDT(st.totalValue, lang)}
                       </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                      <td
+                        className="py-2.5 px-4 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <button
                           type="button"
-                          onClick={() => openEditModal(p)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditModal(p);
+                          }}
                           aria-label={`Edit ${p.name}`}
                           className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                         >
@@ -361,7 +375,10 @@ export const InventoryView: React.FC<Props> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setDeletingProduct(p)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingProduct(p);
+                          }}
                           aria-label={`Delete ${p.name}`}
                           className="p-2 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
                         >

@@ -103,6 +103,7 @@ export function mergeLedgers(
       (client.savedSuppliers || []).map((s) => ({ ...s, createdAt: s.updatedAt })),
       deletedMap
     ),
+    invoiceRegistry: mergeInvoiceRegistries(server.invoiceRegistry, client.invoiceRegistry),
     auditLog: [...(server.auditLog || []), ...(client.auditLog || [])]
       .filter((entry, index, arr) => arr.findIndex((x) => x.id === entry.id) === index)
       .slice(-250),
@@ -115,17 +116,46 @@ export function mergeLedgers(
   return sanitizeLedgerForCloud(merged);
 }
 
+function mergeInvoiceRegistries(
+  serverReg?: LedgerData['invoiceRegistry'],
+  clientReg?: LedgerData['invoiceRegistry']
+): LedgerData['invoiceRegistry'] {
+  if (!serverReg && !clientReg) return undefined;
+  const entries = {
+    ...(serverReg?.entries || {}),
+    ...(clientReg?.entries || {}),
+  };
+  const salesSeq = Math.max(Number(serverReg?.salesSeq) || 0, Number(clientReg?.salesSeq) || 0);
+  const purchasesSeq = Math.max(
+    Number(serverReg?.purchasesSeq) || 0,
+    Number(clientReg?.purchasesSeq) || 0
+  );
+  return {
+    salesSeq,
+    purchasesSeq,
+    entries,
+  };
+}
+
 /**
  * Ensures the ledger matches Firestore security rule invariants & size limits.
  */
 export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
   const clean = stripUndefinedDeep(ledger);
+  const cleanEmail = clean.profile?.email ? String(clean.profile.email).trim().slice(0, 160) : '';
+  const cleanAddress = clean.profile?.address ? String(clean.profile.address).trim().slice(0, 300) : '';
+  const cleanProfileBase = { ...clean.profile };
+  delete cleanProfileBase.email;
+  delete cleanProfileBase.address;
+
   return {
     ...clean,
     profile: {
-      ...clean.profile,
+      ...cleanProfileBase,
       businessName: String(clean.profile?.businessName || '').slice(0, 160),
       phone: String(clean.profile?.phone || '').slice(0, 40),
+      ...(cleanEmail ? { email: cleanEmail } : {}),
+      ...(cleanAddress ? { address: cleanAddress } : {}),
       language: clean.profile?.language === 'bn' ? 'bn' : 'en',
       theme: ['emerald', 'indigo', 'amber', 'slate'].includes(clean.profile?.theme)
         ? clean.profile.theme
@@ -148,6 +178,13 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
     dailyTargetAdjustments: (clean.dailyTargetAdjustments || []).slice(-1000),
     savedCustomers: (clean.savedCustomers || []).slice(-2000),
     savedSuppliers: (clean.savedSuppliers || []).slice(-2000),
+    invoiceRegistry: clean.invoiceRegistry
+      ? {
+          salesSeq: Math.max(0, Number(clean.invoiceRegistry.salesSeq) || 0),
+          purchasesSeq: Math.max(0, Number(clean.invoiceRegistry.purchasesSeq) || 0),
+          entries: clean.invoiceRegistry.entries || {},
+        }
+      : undefined,
     auditLog: (clean.auditLog || []).slice(-250),
     lastModifiedAt: String(clean.lastModifiedAt || new Date().toISOString()).slice(0, 64),
   };

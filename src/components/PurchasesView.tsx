@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Edit2, Plus, Trash2, X } from 'lucide-react';
-import type { Language, LedgerData, PaymentAllocation, Product, PurchaseTransaction, SavedParty, UnitType } from '../types/ledger';
+import { AlertTriangle, Edit2, FileDown, Plus, Trash2, X } from 'lucide-react';
+import type {
+  Language,
+  LedgerData,
+  PartyAddressType,
+  PaymentAllocation,
+  Product,
+  PurchaseTransaction,
+  SavedParty,
+  UnitType,
+} from '../types/ledger';
 import {
   addBackPaymentAllocation,
   allocateInvoicePayments,
@@ -14,8 +23,15 @@ import {
 } from '../utils/accounting';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
 import { formatBDT, formatDeficitSummary, formatNumber, t } from '../utils/i18n';
+import {
+  buildConsolidatedInvoices,
+  ConsolidatedInvoice,
+  findConsolidatedInvoiceForRow,
+} from '../utils/invoice';
+import { downloadConsolidatedInvoicePdf } from '../utils/invoicePdf';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { InvoiceSelectorModal } from './InvoiceSelectorModal';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 import { UnitSelector } from './UnitSelector';
@@ -33,27 +49,38 @@ interface PurchaseLineDraft {
 interface Props {
   ledger: LedgerData;
   ledgerState: ComputedLedgerState;
+  activeBusinessId?: string;
   selectedMonth: string;
   lang: Language;
   onSavePurchases: (
     purchases: PurchaseTransaction[],
     isEdit: boolean,
     newProducts: Product[],
-    supplierInfo?: { name: string; entityName?: string; phone?: string }
+    supplierInfo?: {
+      name: string;
+      entityName?: string;
+      phone?: string;
+      email?: string;
+      address?: string;
+      addressType?: PartyAddressType;
+    }
   ) => void;
   onDeletePurchase: (purchaseId: string) => void;
   onGoToInventory: () => void;
   onDismissOutOfStockReminder?: (productId: string) => void;
+  onEnsureInvoiceNumber: (kind: 'sale' | 'purchase', groupKey: string) => string;
 }
 
 export const PurchasesView: React.FC<Props> = ({
   ledger,
   ledgerState,
+  activeBusinessId = 'biz_default',
   selectedMonth,
   lang,
   onSavePurchases,
   onDeletePurchase,
   onDismissOutOfStockReminder,
+  onEnsureInvoiceNumber,
 }) => {
   const mfsAccounts = ledger.profile.mfsAccounts;
   const otherMfsIds = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash').map((m) => m.id);
@@ -72,12 +99,18 @@ export const PurchasesView: React.FC<Props> = ({
   const [supplierName, setSupplierName] = useState('');
   const [supplierEntity, setSupplierEntity] = useState('');
   const [phone, setPhone] = useState('');
+  const [supplierEmail, setSupplierEmail] = useState('');
+  const [supplierAddress, setSupplierAddress] = useState('');
+  const [supplierAddressType, setSupplierAddressType] = useState<PartyAddressType | undefined>(undefined);
   const [date, setDate] = useState(getDhakaToday());
   const [lines, setLines] = useState<PurchaseLineDraft[]>(() => [makeLine()]);
   const [expectedPaymentDate, setExpectedPaymentDate] = useState('');
   const [payments, setPayments] = useState<PaymentAllocation>(() => emptyPaymentAllocation(mfsAccounts));
   const [error, setError] = useState('');
   const [profileSupplierName, setProfileSupplierName] = useState<string | null>(null);
+  const [showInvoiceSelector, setShowInvoiceSelector] = useState(false);
+  const [generatingInvoiceKey, setGeneratingInvoiceKey] = useState<string | null>(null);
+  const [invoiceFeedback, setInvoiceFeedback] = useState<string>('');
 
   // Saved suppliers combined with historical suppliers (saved directory takes priority)
   const knownSuppliers = useMemo<SavedParty[]>(() => {
@@ -93,6 +126,9 @@ export const PurchasesView: React.FC<Props> = ({
           name: p.supplierName,
           entityName: p.supplierEntity || existing?.entityName,
           phone: p.phone || existing?.phone,
+          email: p.supplierEmail || existing?.email,
+          address: p.supplierAddress || existing?.address,
+          addressType: p.supplierAddressType || existing?.addressType,
           updatedAt: p.date,
         });
       }
@@ -110,6 +146,73 @@ export const PurchasesView: React.FC<Props> = ({
     if (match) {
       setSupplierEntity(match.entityName || '');
       setPhone(match.phone || '');
+      setSupplierEmail(match.email || '');
+      setSupplierAddress(match.address || '');
+      setSupplierAddressType(match.addressType);
+    }
+  };
+
+  const consolidatedInvoices = useMemo(
+    () => buildConsolidatedInvoices(ledger, 'purchase', activeBusinessId),
+    [ledger, activeBusinessId]
+  );
+
+  const handleDownloadConsolidatedInvoice = async (invoice: ConsolidatedInvoice) => {
+    setInvoiceFeedback('');
+    setGeneratingInvoiceKey(invoice.groupKey);
+    try {
+      const invoiceNumber =
+        invoice.invoiceNumber || onEnsureInvoiceNumber('purchase', invoice.groupKey);
+      const fileName = await downloadConsolidatedInvoicePdf({
+        invoice,
+        invoiceNumber,
+        businessProfile: ledger.profile,
+        lang,
+      });
+      setShowInvoiceSelector(false);
+      setInvoiceFeedback(
+        lang === 'bn'
+          ? `ইনভয়েস ${invoiceNumber} (${fileName}) ডাউনলোড হয়েছে।`
+          : `Downloaded invoice ${invoiceNumber} (${fileName}).`
+      );
+    } catch {
+      setError(
+        lang === 'bn'
+          ? 'ইনভয়েস পিডিএফ তৈরি করা যায়নি। আবার চেষ্টা করুন।'
+          : 'Failed to generate PDF invoice. Please try again.'
+      );
+    } finally {
+      setGeneratingInvoiceKey(null);
+    }
+  };
+
+  const handleGenerateInvoiceClick = () => {
+    setError('');
+    setInvoiceFeedback('');
+    if (consolidatedInvoices.length === 0) {
+      setInvoiceFeedback(
+        lang === 'bn'
+          ? 'ইনভয়েস তৈরি করার জন্য প্রথমে একটি ক্রয় সংরক্ষণ করুন।'
+          : 'Record at least one purchase first to generate an invoice.'
+      );
+      return;
+    }
+    if (consolidatedInvoices.length === 1) {
+      void handleDownloadConsolidatedInvoice(consolidatedInvoices[0]);
+      return;
+    }
+    setShowInvoiceSelector(true);
+  };
+
+  const handleDownloadRowPdf = (purchaseId: string) => {
+    const consolidated = findConsolidatedInvoiceForRow(
+      ledger,
+      'purchase',
+      activeBusinessId,
+      purchaseId
+    );
+    if (consolidated) {
+      void handleDownloadConsolidatedInvoice(consolidated);
     }
   };
 
@@ -205,6 +308,9 @@ export const PurchasesView: React.FC<Props> = ({
     setSupplierName('');
     setSupplierEntity('');
     setPhone('');
+    setSupplierEmail('');
+    setSupplierAddress('');
+    setSupplierAddressType(undefined);
     setDate(getDhakaToday());
     setLines([makeLine(ledger.products.length === 0)]);
     setExpectedPaymentDate('');
@@ -217,6 +323,9 @@ export const PurchasesView: React.FC<Props> = ({
     setSupplierName(p.supplierName);
     setSupplierEntity(p.supplierEntity || '');
     setPhone(p.phone || '');
+    setSupplierEmail(p.supplierEmail || '');
+    setSupplierAddress(p.supplierAddress || '');
+    setSupplierAddressType(p.supplierAddressType);
     setDate(p.date);
     setLines([
       {
@@ -344,6 +453,9 @@ export const PurchasesView: React.FC<Props> = ({
         supplierName: supplierName.trim(),
         supplierEntity: supplierEntity.trim() || undefined,
         phone: phone.trim() || undefined,
+        supplierEmail: supplierEmail.trim() || undefined,
+        supplierAddress: supplierAddress.trim() || undefined,
+        supplierAddressType: supplierAddress.trim() ? supplierAddressType : undefined,
         date,
         productId: resolvedProductIds[idx],
         quantity: c.qtyNum,
@@ -359,6 +471,9 @@ export const PurchasesView: React.FC<Props> = ({
       name: supplierName.trim(),
       entityName: supplierEntity.trim() || undefined,
       phone: phone.trim() || undefined,
+      email: supplierEmail.trim() || undefined,
+      address: supplierAddress.trim() || undefined,
+      addressType: supplierAddress.trim() ? supplierAddressType : undefined,
     });
     resetForm();
   };
@@ -565,6 +680,64 @@ export const PurchasesView: React.FC<Props> = ({
                 required
                 value={date}
                 onChange={setDate}
+              />
+            </div>
+            <div>
+              <label htmlFor="pur-email" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                {t('supplierEmail', lang)}
+              </label>
+              <input
+                id="pur-email"
+                type="email"
+                value={supplierEmail}
+                onChange={(e) => setSupplierEmail(e.target.value)}
+                placeholder="supplier@example.com"
+                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+              />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label htmlFor="pur-address" className="block text-xs font-medium text-[var(--text-secondary)]">
+                  {t('supplierAddress', lang)}
+                </label>
+                <div className="flex items-center gap-3 text-xs font-medium text-[var(--text-secondary)]">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={supplierAddressType === 'entity'}
+                      onChange={() =>
+                        setSupplierAddressType((prev) => (prev === 'entity' ? undefined : 'entity'))
+                      }
+                      className="w-3.5 h-3.5 accent-[var(--accent)] rounded"
+                    />
+                    <span>{t('entityAddressTick', lang)}</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={supplierAddressType === 'home'}
+                      onChange={() =>
+                        setSupplierAddressType((prev) => (prev === 'home' ? undefined : 'home'))
+                      }
+                      className="w-3.5 h-3.5 accent-[var(--accent)] rounded"
+                    />
+                    <span>{t('homeAddressTick', lang)}</span>
+                  </label>
+                </div>
+              </div>
+              <input
+                id="pur-address"
+                type="text"
+                value={supplierAddress}
+                onChange={(e) => setSupplierAddress(e.target.value)}
+                placeholder={
+                  supplierAddressType === 'home'
+                    ? lang === 'bn' ? 'বাসার ঠিকানা লিখুন' : 'Enter home address'
+                    : supplierAddressType === 'entity'
+                    ? lang === 'bn' ? 'প্রতিষ্ঠানের ঠিকানা লিখুন' : 'Enter entity / warehouse address'
+                    : lang === 'bn' ? 'ঠিকানা লিখুন (ঐচ্ছিক)' : 'Enter address (optional)'
+                }
+                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
               />
             </div>
           </div>
@@ -812,12 +985,32 @@ export const PurchasesView: React.FC<Props> = ({
             </div>
           )}
 
-          <button
-            type="submit"
-            className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold cursor-pointer"
-          >
-            {editingId ? t('updatePurchase', lang) : t('recordPurchase', lang)}
-          </button>
+          {invoiceFeedback && (
+            <div
+              role="status"
+              className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)]/70 px-3.5 py-2 text-xs font-medium text-[var(--accent-ink)]"
+            >
+              {invoiceFeedback}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold cursor-pointer"
+            >
+              {editingId ? t('updatePurchase', lang) : t('recordPurchase', lang)}
+            </button>
+            <button
+              type="button"
+              disabled={generatingInvoiceKey !== null}
+              onClick={handleGenerateInvoiceClick}
+              className="w-full sm:w-auto min-h-[46px] px-5 py-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-[var(--accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>{t('generateInvoice', lang)}</span>
+            </button>
+          </div>
         </form>
 
         {/* Live Purchase Preview */}
@@ -958,6 +1151,16 @@ export const PurchasesView: React.FC<Props> = ({
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <button
                           type="button"
+                          disabled={generatingInvoiceKey !== null}
+                          onClick={() => handleDownloadRowPdf(p.id)}
+                          aria-label={`Download PDF invoice for purchase from ${p.supplierName}`}
+                          title={t('downloadPdf', lang)}
+                          className="p-2 text-[var(--accent-ink)] hover:text-[var(--accent)] disabled:opacity-50 cursor-pointer"
+                        >
+                          <FileDown className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleEdit(p)}
                           aria-label={`Edit purchase from ${p.supplierName}`}
                           className="p-2 text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
@@ -1008,6 +1211,19 @@ export const PurchasesView: React.FC<Props> = ({
           partyName={profileSupplierName}
           lang={lang}
           onClose={() => setProfileSupplierName(null)}
+        />
+      )}
+
+      {showInvoiceSelector && (
+        <InvoiceSelectorModal
+          invoices={consolidatedInvoices}
+          kind="purchase"
+          lang={lang}
+          generatingKey={generatingInvoiceKey}
+          onSelect={(inv) => {
+            void handleDownloadConsolidatedInvoice(inv);
+          }}
+          onClose={() => setShowInvoiceSelector(false)}
         />
       )}
     </div>

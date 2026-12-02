@@ -23,7 +23,7 @@ import {
 import type { BusinessWorkspaceSummary, Language, ModuleId } from '../types/ledger';
 import { formatMonthLabel } from '../utils/dateDhaka';
 import { t } from '../utils/i18n';
-import { AccountsEZSquareIcon, AccountsEZWordmarkLogo } from './AccountsEZBrand';
+import { AccountsEZBannerLogo, AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents } from './BrandDecoration';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -176,7 +176,7 @@ export const AppShell: React.FC<Props> = ({
           <button
             type="button"
             onClick={onLogout}
-            className="w-full min-h-[40px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="w-full min-h-[40px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
             <span>{t('logout', lang)}</span>
@@ -201,12 +201,15 @@ export const AppShell: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => onNavigate('dashboard')}
-              className="relative z-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className="relative z-10 rounded-lg flex items-center justify-center shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               aria-label={`Accounts EZ — ${t('dashboard', lang)}`}
             >
-              <AccountsEZWordmarkLogo height={38} alt="Accounts EZ" />
+              <AccountsEZBannerLogo
+                className="h-[42px] sm:h-[46px] lg:h-[48px] w-auto"
+                alt="Accounts EZ"
+              />
             </button>
-            <h1 className="relative z-10 text-base sm:text-lg font-bold text-[var(--text-primary)] tracking-tight truncate">
+            <h1 className="relative z-10 flex-1 min-w-0 text-sm sm:text-lg font-bold text-[var(--text-primary)] tracking-tight truncate">
               {navItems.find((n) => n.id === activeModule)?.label || t('appName', lang)}
             </h1>
           </div>
@@ -341,18 +344,25 @@ export const AppShell: React.FC<Props> = ({
         <div className="no-print lg:hidden fixed inset-0 z-50 bg-black/50 flex items-end">
           <div className="w-full rounded-t-3xl bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] p-5 max-h-[82vh] overflow-y-auto">
             <div className="w-10 h-1.5 bg-[var(--border-hairline)] rounded-full mx-auto mb-4" />
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <div className="text-base font-bold text-[var(--text-primary)]">
+            <div className="flex items-start justify-between mb-4 gap-3">
+              <div className="min-w-0">
+                <div
+                  data-testid="more-menu-brand-wordmark"
+                  className="aez-brand-wordmark text-xl sm:text-2xl leading-tight mb-0.5 select-none"
+                >
+                  <span className="aez-brand-accounts">Accounts</span>{' '}
+                  <span className="aez-brand-ez text-lg sm:text-xl">EZ</span>
+                </div>
+                <div className="text-base font-bold text-[var(--text-primary)] truncate">
                   {businessName || t('appName', lang)}
                 </div>
-                <div className="text-xs text-[var(--text-muted)]">{userFullName}</div>
+                <div className="text-xs text-[var(--text-muted)] truncate">{userFullName}</div>
               </div>
               <button
                 type="button"
                 onClick={() => setMoreOpen(false)}
                 aria-label="Close menu"
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)]"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] shrink-0 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -429,7 +439,7 @@ export const AppShell: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onLogout}
-                className="min-h-[44px] px-4 rounded-lg border border-red-200 text-red-700 text-xs font-semibold inline-flex items-center gap-2"
+                className="min-h-[44px] px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>{t('logout', lang)}</span>

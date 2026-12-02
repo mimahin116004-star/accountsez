@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Edit2, Plus, Trash2 } from 'lucide-react';
-import type { Language, LedgerData, PaymentAllocation, SaleTransaction } from '../types/ledger';
+import { AlertCircle, Edit2, FileDown, Plus, Trash2 } from 'lucide-react';
+import type { Language, LedgerData, PartyAddressType, PaymentAllocation, SaleTransaction } from '../types/ledger';
 import {
   allocateInvoicePayments,
   ComputedLedgerState,
@@ -12,8 +12,15 @@ import {
 } from '../utils/accounting';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import {
+  buildConsolidatedInvoices,
+  ConsolidatedInvoice,
+  findConsolidatedInvoiceForRow,
+} from '../utils/invoice';
+import { downloadConsolidatedInvoicePdf } from '../utils/invoicePdf';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { InvoiceSelectorModal } from './InvoiceSelectorModal';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 
@@ -28,25 +35,36 @@ interface SaleLineDraft {
 interface Props {
   ledger: LedgerData;
   ledgerState: ComputedLedgerState;
+  activeBusinessId?: string;
   selectedMonth: string;
   lang: Language;
   onSaveSales: (
     sales: SaleTransaction[],
     isEdit: boolean,
-    frequentCustomer?: { name: string; entityName?: string; phone?: string } | null
+    frequentCustomer?: {
+      name: string;
+      entityName?: string;
+      phone?: string;
+      email?: string;
+      address?: string;
+      addressType?: PartyAddressType;
+    } | null
   ) => void;
   onDeleteSale: (saleId: string) => void;
   onGoToInventory: () => void;
+  onEnsureInvoiceNumber: (kind: 'sale' | 'purchase', groupKey: string) => string;
 }
 
 export const SalesView: React.FC<Props> = ({
   ledger,
   ledgerState,
+  activeBusinessId = 'biz_default',
   selectedMonth,
   lang,
   onSaveSales,
   onDeleteSale,
   onGoToInventory,
+  onEnsureInvoiceNumber,
 }) => {
   const mfsAccounts = ledger.profile.mfsAccounts;
   const otherMfsIds = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash').map((m) => m.id);
@@ -55,8 +73,14 @@ export const SalesView: React.FC<Props> = ({
   const [customerName, setCustomerName] = useState('');
   const [customerEntity, setCustomerEntity] = useState('');
   const [phone, setPhone] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [customerAddress, setCustomerAddress] = useState('');
+  const [customerAddressType, setCustomerAddressType] = useState<PartyAddressType | undefined>(undefined);
   const [saveAsFrequent, setSaveAsFrequent] = useState(false);
   const [date, setDate] = useState(getDhakaToday());
+  const [showInvoiceSelector, setShowInvoiceSelector] = useState(false);
+  const [generatingInvoiceKey, setGeneratingInvoiceKey] = useState<string | null>(null);
+  const [invoiceFeedback, setInvoiceFeedback] = useState<string>('');
 
   const makeLine = (prodId: string): SaleLineDraft => ({
     key: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -124,7 +148,69 @@ export const SalesView: React.FC<Props> = ({
     if (match) {
       setCustomerEntity(match.entityName || '');
       setPhone(match.phone || '');
+      setCustomerEmail(match.email || '');
+      setCustomerAddress(match.address || '');
+      setCustomerAddressType(match.addressType);
       setSaveAsFrequent(true);
+    }
+  };
+
+  const consolidatedInvoices = useMemo(
+    () => buildConsolidatedInvoices(ledger, 'sale', activeBusinessId),
+    [ledger, activeBusinessId]
+  );
+
+  const handleDownloadConsolidatedInvoice = async (invoice: ConsolidatedInvoice) => {
+    setInvoiceFeedback('');
+    setGeneratingInvoiceKey(invoice.groupKey);
+    try {
+      const invoiceNumber =
+        invoice.invoiceNumber || onEnsureInvoiceNumber('sale', invoice.groupKey);
+      const fileName = await downloadConsolidatedInvoicePdf({
+        invoice,
+        invoiceNumber,
+        businessProfile: ledger.profile,
+        lang,
+      });
+      setShowInvoiceSelector(false);
+      setInvoiceFeedback(
+        lang === 'bn'
+          ? `ইনভয়েস ${invoiceNumber} (${fileName}) ডাউনলোড হয়েছে।`
+          : `Downloaded invoice ${invoiceNumber} (${fileName}).`
+      );
+    } catch {
+      setError(
+        lang === 'bn'
+          ? 'ইনভয়েস পিডিএফ তৈরি করা যায়নি। আবার চেষ্টা করুন।'
+          : 'Failed to generate PDF invoice. Please try again.'
+      );
+    } finally {
+      setGeneratingInvoiceKey(null);
+    }
+  };
+
+  const handleGenerateInvoiceClick = () => {
+    setError('');
+    setInvoiceFeedback('');
+    if (consolidatedInvoices.length === 0) {
+      setInvoiceFeedback(
+        lang === 'bn'
+          ? 'ইনভয়েস তৈরি করার জন্য প্রথমে একটি বিক্রয় সংরক্ষণ করুন।'
+          : 'Record at least one sale first to generate an invoice.'
+      );
+      return;
+    }
+    if (consolidatedInvoices.length === 1) {
+      void handleDownloadConsolidatedInvoice(consolidatedInvoices[0]);
+      return;
+    }
+    setShowInvoiceSelector(true);
+  };
+
+  const handleDownloadRowPdf = (saleId: string) => {
+    const consolidated = findConsolidatedInvoiceForRow(ledger, 'sale', activeBusinessId, saleId);
+    if (consolidated) {
+      void handleDownloadConsolidatedInvoice(consolidated);
     }
   };
 
@@ -202,6 +288,9 @@ export const SalesView: React.FC<Props> = ({
     setCustomerName('');
     setCustomerEntity('');
     setPhone('');
+    setCustomerEmail('');
+    setCustomerAddress('');
+    setCustomerAddressType(undefined);
     setSaveAsFrequent(false);
     setDate(nextDate);
     const nextSellable = getSellableProducts(ledger, nextDate);
@@ -216,6 +305,9 @@ export const SalesView: React.FC<Props> = ({
     setCustomerName(sale.customerName);
     setCustomerEntity(sale.customerEntity || '');
     setPhone(sale.phone || '');
+    setCustomerEmail(sale.customerEmail || '');
+    setCustomerAddress(sale.customerAddress || '');
+    setCustomerAddressType(sale.customerAddressType);
     const isSaved = savedCustomers.some(
       (c) => c.name.trim().toLowerCase() === sale.customerName.trim().toLowerCase()
     );
@@ -311,6 +403,9 @@ export const SalesView: React.FC<Props> = ({
         customerName: customerName.trim(),
         customerEntity: customerEntity.trim() || undefined,
         phone: phone.trim() || undefined,
+        customerEmail: customerEmail.trim() || undefined,
+        customerAddress: customerAddress.trim() || undefined,
+        customerAddressType: customerAddress.trim() ? customerAddressType : undefined,
         date,
         productId: c.line.productId,
         quantity: c.qtyNum,
@@ -328,6 +423,9 @@ export const SalesView: React.FC<Props> = ({
           name: customerName.trim(),
           entityName: customerEntity.trim() || undefined,
           phone: phone.trim() || undefined,
+          email: customerEmail.trim() || undefined,
+          address: customerAddress.trim() || undefined,
+          addressType: customerAddress.trim() ? customerAddressType : undefined,
         }
       : null;
 
@@ -472,6 +570,64 @@ export const SalesView: React.FC<Props> = ({
                   required
                   value={date}
                   onChange={setDate}
+                />
+              </div>
+              <div>
+                <label htmlFor="sale-email" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {t('customerEmail', lang)}
+                </label>
+                <input
+                  id="sale-email"
+                  type="email"
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="customer@example.com"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                  <label htmlFor="sale-address" className="block text-xs font-medium text-[var(--text-secondary)]">
+                    {t('customerAddress', lang)}
+                  </label>
+                  <div className="flex items-center gap-3 text-xs font-medium text-[var(--text-secondary)]">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={customerAddressType === 'entity'}
+                        onChange={() =>
+                          setCustomerAddressType((prev) => (prev === 'entity' ? undefined : 'entity'))
+                        }
+                        className="w-3.5 h-3.5 accent-[var(--accent)] rounded"
+                      />
+                      <span>{t('entityAddressTick', lang)}</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={customerAddressType === 'home'}
+                        onChange={() =>
+                          setCustomerAddressType((prev) => (prev === 'home' ? undefined : 'home'))
+                        }
+                        className="w-3.5 h-3.5 accent-[var(--accent)] rounded"
+                      />
+                      <span>{t('homeAddressTick', lang)}</span>
+                    </label>
+                  </div>
+                </div>
+                <input
+                  id="sale-address"
+                  type="text"
+                  value={customerAddress}
+                  onChange={(e) => setCustomerAddress(e.target.value)}
+                  placeholder={
+                    customerAddressType === 'home'
+                      ? lang === 'bn' ? 'বাসার ঠিকানা লিখুন' : 'Enter home address'
+                      : customerAddressType === 'entity'
+                      ? lang === 'bn' ? 'প্রতিষ্ঠানের ঠিকানা লিখুন' : 'Enter entity / shop address'
+                      : lang === 'bn' ? 'ঠিকানা লিখুন (ঐচ্ছিক)' : 'Enter address (optional)'
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
                 />
               </div>
             </div>
@@ -702,12 +858,32 @@ export const SalesView: React.FC<Props> = ({
               </div>
             )}
 
-            <button
-              type="submit"
-              className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold cursor-pointer"
-            >
-              {editingId ? t('updateSale', lang) : t('recordSale', lang)}
-            </button>
+            {invoiceFeedback && (
+              <div
+                role="status"
+                className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)]/70 px-3.5 py-2 text-xs font-medium text-[var(--accent-ink)]"
+              >
+                {invoiceFeedback}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold cursor-pointer"
+              >
+                {editingId ? t('updateSale', lang) : t('recordSale', lang)}
+              </button>
+              <button
+                type="button"
+                disabled={generatingInvoiceKey !== null}
+                onClick={handleGenerateInvoiceClick}
+                className="w-full sm:w-auto min-h-[46px] px-5 py-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-[var(--accent-ink)] text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>{t('generateInvoice', lang)}</span>
+              </button>
+            </div>
           </form>
 
           {/* Live Calculation Preview Panel */}
@@ -884,6 +1060,16 @@ export const SalesView: React.FC<Props> = ({
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <button
                           type="button"
+                          disabled={generatingInvoiceKey !== null}
+                          onClick={() => handleDownloadRowPdf(s.id)}
+                          aria-label={`Download PDF invoice for sale to ${s.customerName}`}
+                          title={t('downloadPdf', lang)}
+                          className="p-2 text-[var(--accent-ink)] hover:text-[var(--accent)] disabled:opacity-50 cursor-pointer"
+                        >
+                          <FileDown className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleEdit(s)}
                           aria-label={`Edit sale to ${s.customerName}`}
                           className="p-2 text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
@@ -939,6 +1125,19 @@ export const SalesView: React.FC<Props> = ({
           partyName={profileCustomerName}
           lang={lang}
           onClose={() => setProfileCustomerName(null)}
+        />
+      )}
+
+      {showInvoiceSelector && (
+        <InvoiceSelectorModal
+          invoices={consolidatedInvoices}
+          kind="sale"
+          lang={lang}
+          generatingKey={generatingInvoiceKey}
+          onSelect={(inv) => {
+            void handleDownloadConsolidatedInvoice(inv);
+          }}
+          onClose={() => setShowInvoiceSelector(false)}
         />
       )}
     </div>

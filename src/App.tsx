@@ -28,6 +28,7 @@ import type {
   ModuleId,
   OpeningBalanceEntry,
   OpeningInventoryItem,
+  PartyAddressType,
   PaymentAllocation,
   Product,
   PurchaseTransaction,
@@ -58,6 +59,7 @@ import {
   switchCloudActiveBusiness,
 } from './utils/cloudLedger';
 import { formatDateDDMMYYYY, getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
+import { getOrAssignInvoiceNumber } from './utils/invoice';
 import { DEFAULT_MFS_ACCOUNTS } from './utils/demoSeed';
 import {
   LOCAL_OFFLINE_TOKEN,
@@ -94,7 +96,14 @@ function upsertBusinessSummaryList(
 function upsertSavedParty(
   existing: SavedParty[] | undefined,
   role: 'customer' | 'supplier',
-  info: { name: string; entityName?: string; phone?: string }
+  info: {
+    name: string;
+    entityName?: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    addressType?: PartyAddressType;
+  }
 ): SavedParty[] {
   const list = [...(existing || [])];
   const trimmedName = info.name.trim();
@@ -102,12 +111,17 @@ function upsertSavedParty(
   const norm = trimmedName.toLowerCase();
   const nowIso = new Date().toISOString();
   const idx = list.findIndex((p) => p.name.trim().toLowerCase() === norm);
+  const prev = idx >= 0 ? list[idx] : undefined;
+  const cleanAddr = info.address?.trim() || prev?.address;
   const nextEntry: SavedParty = {
-    id: idx >= 0 ? list[idx].id : `${role === 'customer' ? 'cust' : 'sup'}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: prev ? prev.id : `${role === 'customer' ? 'cust' : 'sup'}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     role,
     name: trimmedName,
-    entityName: info.entityName?.trim() || undefined,
-    phone: info.phone?.trim() || undefined,
+    entityName: info.entityName?.trim() || prev?.entityName || undefined,
+    phone: info.phone?.trim() || prev?.phone || undefined,
+    email: info.email?.trim() || prev?.email || undefined,
+    address: cleanAddr || undefined,
+    addressType: cleanAddr ? info.addressType || prev?.addressType : undefined,
     updatedAt: nowIso,
   };
   if (idx >= 0) {
@@ -643,6 +657,26 @@ export default function App() {
     return recomputeLedgerState(ledger, dhakaToday);
   }, [ledger, dhakaToday]);
 
+  const handleEnsureInvoiceNumber = useCallback(
+    (kind: 'sale' | 'purchase', groupKey: string): string => {
+      if (!ledger) return kind === 'sale' ? 'INV-S-0001' : 'INV-P-0001';
+      const nowIso = new Date().toISOString();
+      const res = getOrAssignInvoiceNumber(ledger.invoiceRegistry, kind, groupKey, nowIso);
+      if (res.changed) {
+        mutateLedger((prev) => {
+          const check = getOrAssignInvoiceNumber(prev.invoiceRegistry, kind, groupKey, nowIso);
+          if (!check.changed) return prev;
+          return {
+            ...prev,
+            invoiceRegistry: check.registry,
+          };
+        });
+      }
+      return res.invoiceNumber;
+    },
+    [ledger, mutateLedger]
+  );
+
   // Keep selectedMonth valid
   useEffect(() => {
     if (ledgerState && !ledgerState.months[selectedMonth]) {
@@ -1092,13 +1126,22 @@ export default function App() {
         <SalesView
           ledger={ledger}
           ledgerState={ledgerState}
+          activeBusinessId={activeBusinessId}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
+          onEnsureInvoiceNumber={handleEnsureInvoiceNumber}
           onSaveSales={(
             salesList: SaleTransaction[],
             isEdit: boolean,
-            frequentCustomer?: { name: string; entityName?: string; phone?: string } | null
+            frequentCustomer?: {
+              name: string;
+              entityName?: string;
+              phone?: string;
+              email?: string;
+              address?: string;
+              addressType?: PartyAddressType;
+            } | null
           ) => {
             if (salesList.length === 0) return;
             mutateLedger((prev) => {
@@ -1161,9 +1204,11 @@ export default function App() {
         <PurchasesView
           ledger={ledger}
           ledgerState={ledgerState}
+          activeBusinessId={activeBusinessId}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
+          onEnsureInvoiceNumber={handleEnsureInvoiceNumber}
           onDismissOutOfStockReminder={(productId: string) => {
             mutateLedger((prev) => {
               const cur = prev.profile.dismissedOutOfStockIds || [];
@@ -1181,7 +1226,14 @@ export default function App() {
             purchaseList: PurchaseTransaction[],
             isEdit: boolean,
             newProducts: Product[],
-            supplierInfo?: { name: string; entityName?: string; phone?: string }
+            supplierInfo?: {
+              name: string;
+              entityName?: string;
+              phone?: string;
+              email?: string;
+              address?: string;
+              addressType?: PartyAddressType;
+            }
           ) => {
             if (purchaseList.length === 0) return;
             mutateLedger((prev) => {

@@ -16,7 +16,7 @@ import {
   registerPendingDisplayName,
 } from '../utils/cloudLedger';
 import { localDemoAuth } from '../utils/localAuthFallback';
-import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
+import { AccountsEZBannerLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 
@@ -200,17 +200,20 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
           variant="header-swoosh"
           className="hidden sm:block absolute right-24 bottom-0 w-72 h-7 text-[var(--accent)] opacity-15"
         />
-        <div className="relative z-10 flex items-center gap-3">
-          <AccountsEZWordmarkLogo height={44} alt="Accounts EZ" />
-          <div>
-            <span className="block text-lg font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap leading-tight">
-              {lang === 'bn' ? 'একাউন্টস ইজি' : 'Accounts EZ'}
-            </span>
-            <span className="block text-[11px] font-medium text-[var(--text-muted)] whitespace-nowrap">
-              {lang === 'bn' ? 'স্মার্ট ব্যবসার খাতা' : 'Business Ledger'}
-            </span>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            switchMode('login');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          className="relative z-10 rounded-lg flex items-center cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+          aria-label="Accounts EZ Home"
+        >
+          <AccountsEZBannerLogo
+            className="h-[44px] sm:h-[52px] w-auto"
+            alt="Accounts EZ"
+          />
+        </button>
         <button
           type="button"
           onClick={onToggleLang}

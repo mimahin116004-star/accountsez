@@ -1,0 +1,403 @@
+import type { BusinessProfile, Language } from '../types/ledger';
+import { formatDateDDMMYYYY } from './dateDhaka';
+import { formatBDT, formatNumber, getAccountDisplayName } from './i18n';
+import {
+  buildInvoicePdfFileName,
+  ConsolidatedInvoice,
+  paginateInvoiceItems,
+} from './invoice';
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getAddressLabel(
+  addressType: ConsolidatedInvoice['partyAddressType'],
+  kind: ConsolidatedInvoice['kind']
+): string {
+  if (addressType === 'entity') {
+    return kind === 'sale' ? 'Customer Entity Address' : 'Supplier Entity Address';
+  }
+  if (addressType === 'home') {
+    return kind === 'sale' ? 'Customer Home Address' : 'Supplier Home Address';
+  }
+  return kind === 'sale' ? 'Customer Address' : 'Supplier Address';
+}
+
+/**
+ * Generates and downloads an A4 (210 × 297 mm) PDF invoice with crisp vector-like
+ * rasterized rendering via html2canvas-pro + jsPDF, supporting:
+ *   - Bangla + BDT (৳) glyphs reliably
+ *   - Clean white background and accounting layout
+ *   - Strict 5-column item table: SL | Product Name | Quantity | Unit Price | Total
+ *   - Multi-page overflow with repeated table headings on page 2+
+ *   - "Prepared by AccountsEZ" footer attribution on every page
+ */
+export async function downloadConsolidatedInvoicePdf(params: {
+  invoice: ConsolidatedInvoice;
+  invoiceNumber: string;
+  businessProfile: BusinessProfile;
+  lang: Language;
+}): Promise<string> {
+  const { invoice, invoiceNumber, businessProfile, lang } = params;
+
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+    import('html2canvas-pro'),
+    import('jspdf'),
+  ]);
+
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    await document.fonts.ready.catch(() => {});
+  }
+
+  const businessName = businessProfile.businessName?.trim() || 'Business Ledger';
+  const businessPhone = businessProfile.phone?.trim() || '';
+  const businessEmail = businessProfile.email?.trim() || '';
+  const businessAddress = businessProfile.address?.trim() || '';
+  const isSale = invoice.kind === 'sale';
+  const docTitle = isSale ? 'SALES INVOICE' : 'PURCHASE INVOICE';
+  const partyRoleTitle = isSale ? 'BILL TO (CUSTOMER)' : 'SUPPLIER DETAILS';
+  const partyNameLabel = isSale ? 'Customer Name' : 'Supplier Name';
+  const formattedDate = formatDateDDMMYYYY(invoice.date);
+
+  const pages = paginateInvoiceItems(invoice.items, 11, 16);
+  const totalPages = pages.length;
+
+  const ps = invoice.paymentSummary;
+  const verb = isSale ? 'Received' : 'Paid';
+  const mfsAccounts = businessProfile.mfsAccounts || [];
+  const paymentRows: Array<{
+    label: string;
+    value: string;
+    tone?: 'green' | 'amber' | 'strong';
+  }> = [];
+
+  if (ps.cash > 0 || ps.immediateTotal === 0) {
+    paymentRows.push({ label: `Cash ${verb}`, value: formatBDT(ps.cash, lang) });
+  }
+  if (ps.bank > 0) {
+    paymentRows.push({ label: `Bank ${verb}`, value: formatBDT(ps.bank, lang) });
+  }
+  if (ps.bkash > 0) {
+    paymentRows.push({ label: `bKash ${verb}`, value: formatBDT(ps.bkash, lang) });
+  }
+  for (const [mfsId, amt] of Object.entries(ps.otherMfs)) {
+    if (amt > 0) {
+      const mfsLabel = getAccountDisplayName(mfsId, mfsAccounts, lang);
+      paymentRows.push({ label: `${mfsLabel} ${verb}`, value: formatBDT(amt, lang) });
+    }
+  }
+  const activeInstantChannels = [
+    ps.cash,
+    ps.bank,
+    ps.bkash,
+    ...Object.values(ps.otherMfs),
+  ].filter((v) => v > 0).length;
+  if (activeInstantChannels > 1) {
+    paymentRows.push({
+      label: `Total ${verb}`,
+      value: formatBDT(ps.immediateTotal, lang),
+      tone: 'green',
+    });
+  }
+  paymentRows.push({
+    label: isSale ? 'Payments Due' : 'Accounts Payable',
+    value: formatBDT(ps.credit, lang),
+    tone: ps.credit > 0 ? 'amber' : undefined,
+  });
+  if (ps.credit > 0 && ps.expectedDates.length > 0) {
+    paymentRows.push({
+      label: 'Expected Date to Pay',
+      value: ps.expectedDates.map((d) => formatDateDDMMYYYY(d)).join(', '),
+      tone: 'strong',
+    });
+  }
+
+  const partyRows: Array<{ label: string; value: string }> = [
+    { label: partyNameLabel, value: invoice.partyName },
+  ];
+  if (invoice.partyEntity) {
+    partyRows.push({
+      label: isSale ? 'Entity / Business' : 'Supplier Business',
+      value: invoice.partyEntity,
+    });
+  }
+  if (invoice.partyPhone) {
+    partyRows.push({
+      label: isSale ? 'Customer Phone' : 'Supplier Phone',
+      value: invoice.partyPhone,
+    });
+  }
+  if (invoice.partyEmail) {
+    partyRows.push({
+      label: isSale ? 'Customer Email' : 'Supplier Email',
+      value: invoice.partyEmail,
+    });
+  }
+  if (invoice.partyAddress) {
+    partyRows.push({
+      label: getAddressLabel(invoice.partyAddressType, invoice.kind),
+      value: invoice.partyAddress,
+    });
+  }
+
+  const mount = document.createElement('div');
+  mount.style.position = 'fixed';
+  mount.style.left = '-12000px';
+  mount.style.top = '0';
+  mount.style.width = '794px';
+  mount.style.zIndex = '-1';
+  mount.style.pointerEvents = 'none';
+  mount.style.background = '#ffffff';
+  document.body.appendChild(mount);
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  try {
+    for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
+      const pageItems = pages[pageIdx];
+      const isFirstPage = pageIdx === 0;
+      const isLastPage = pageIdx === totalPages - 1;
+
+      const headerHtml = isFirstPage
+        ? `
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:16px;border-bottom:2px solid #0D6E30;margin-bottom:18px;">
+            <div style="max-width:58%;">
+              <div style="font-size:22px;font-weight:800;color:#0F172A;line-height:1.2;letter-spacing:-0.02em;">
+                ${escapeHtml(businessName)}
+              </div>
+              ${
+                businessAddress
+                  ? `<div style="margin-top:4px;font-size:11.5px;color:#475569;font-weight:500;line-height:1.35;">Address: ${escapeHtml(businessAddress)}</div>`
+                  : ''
+              }
+              ${
+                businessPhone
+                  ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">Phone: ${escapeHtml(businessPhone)}</div>`
+                  : ''
+              }
+              ${
+                businessEmail
+                  ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">Email: ${escapeHtml(businessEmail)}</div>`
+                  : ''
+              }
+            </div>
+            <div style="text-align:right;">
+              <div style="display:inline-block;padding:5px 12px;border-radius:6px;background:#ECFDF3;border:1px solid #BBF7D0;color:#0D6E30;font-size:12px;font-weight:800;letter-spacing:0.08em;">
+                ${docTitle}
+              </div>
+              <div style="margin-top:8px;font-size:13px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">
+                ${escapeHtml(invoiceNumber)}
+              </div>
+              <div style="margin-top:2px;font-size:11.5px;color:#475569;font-variant-numeric:tabular-nums;">
+                Date: ${escapeHtml(formattedDate)}
+              </div>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1.35fr 0.9fr;gap:14px;margin-bottom:18px;">
+            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;">
+              <div style="font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:0.07em;text-transform:uppercase;margin-bottom:7px;">
+                ${partyRoleTitle}
+              </div>
+              <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+                ${partyRows
+                  .map(
+                    (row) => `
+                  <tr>
+                    <td style="padding:2px 8px 2px 0;color:#64748B;vertical-align:top;white-space:nowrap;width:132px;font-weight:500;">${escapeHtml(row.label)}:</td>
+                    <td style="padding:2px 0;color:#0F172A;font-weight:600;word-break:break-word;">${escapeHtml(row.value)}</td>
+                  </tr>`
+                  )
+                  .join('')}
+              </table>
+            </div>
+            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;">
+              <div style="font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:0.07em;text-transform:uppercase;margin-bottom:7px;">
+                INVOICE DETAILS
+              </div>
+              <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+                <tr>
+                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">Invoice No:</td>
+                  <td style="padding:2px 0;color:#0F172A;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(invoiceNumber)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">Invoice Date:</td>
+                  <td style="padding:2px 0;color:#0F172A;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(formattedDate)}</td>
+                </tr>
+                <tr>
+                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">Items Count:</td>
+                  <td style="padding:2px 0;color:#0F172A;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;">${invoice.items.length}</td>
+                </tr>
+                <tr>
+                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">Currency:</td>
+                  <td style="padding:2px 0;color:#0F172A;font-weight:600;text-align:right;">BDT (৳)</td>
+                </tr>
+              </table>
+            </div>
+          </div>
+        `
+        : `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:2px solid #0D6E30;margin-bottom:14px;">
+            <div>
+              <div style="font-size:15px;font-weight:800;color:#0F172A;">${escapeHtml(businessName)}</div>
+              <div style="font-size:11px;color:#475569;margin-top:2px;">
+                ${escapeHtml(partyNameLabel)}: <strong style="color:#0F172A;">${escapeHtml(invoice.partyName)}</strong>
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:11px;font-weight:800;color:#0D6E30;letter-spacing:0.06em;">${docTitle} (CONT.)</div>
+              <div style="font-size:11px;color:#475569;margin-top:2px;font-variant-numeric:tabular-nums;">
+                ${escapeHtml(invoiceNumber)} · ${escapeHtml(formattedDate)}
+              </div>
+            </div>
+          </div>
+        `;
+
+      const tableRowsHtml = pageItems
+        .map((item, idx) => {
+          const zebra = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
+          const qtyStr = item.unit
+            ? `${formatNumber(item.quantity, lang)} ${item.unit}`
+            : formatNumber(item.quantity, lang);
+          return `
+            <tr style="background:${zebra};">
+              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#475569;text-align:center;font-variant-numeric:tabular-nums;width:44px;">${item.sl}</td>
+              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;font-weight:600;word-break:break-word;">${escapeHtml(item.productName)}</td>
+              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtml(qtyStr)}</td>
+              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(item.unitPrice, lang))}</td>
+              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;text-align:right;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(item.totalPrice, lang))}</td>
+            </tr>
+          `;
+        })
+        .join('');
+
+      const totalsHtml = isLastPage
+        ? `
+          <div style="display:grid;grid-template-columns:1fr 270px;gap:16px;align-items:start;margin-top:16px;">
+            <div style="border:1px solid #CBD5E1;border-radius:8px;overflow:hidden;background:#FFFFFF;">
+              <div style="padding:7px 12px;font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:0.07em;text-transform:uppercase;background:#F8FAFC;border-bottom:1px solid #E2E8F0;">
+                PAYMENT SUMMARY
+              </div>
+              <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+                ${paymentRows
+                  .map((row, rIdx) => {
+                    const isLastRow = rIdx === paymentRows.length - 1;
+                    const rowBg =
+                      row.tone === 'amber'
+                        ? '#FFFBEB'
+                        : row.tone === 'green'
+                        ? '#F0FDF4'
+                        : '#FFFFFF';
+                    const labelColor =
+                      row.tone === 'amber'
+                        ? '#92400E'
+                        : row.tone === 'green'
+                        ? '#0D6E30'
+                        : '#475569';
+                    const valColor =
+                      row.tone === 'amber'
+                        ? '#B45309'
+                        : row.tone === 'green'
+                        ? '#0D6E30'
+                        : '#0F172A';
+                    const borderBottom = isLastRow ? 'none' : '1px solid #F1F5F9';
+                    return `
+                  <tr style="background:${rowBg};">
+                    <td style="padding:6px 12px;color:${labelColor};font-weight:${row.tone ? '700' : '500'};border-bottom:${borderBottom};">${escapeHtml(row.label)}</td>
+                    <td style="padding:6px 12px;color:${valColor};font-weight:${row.tone ? '700' : '600'};text-align:right;font-variant-numeric:tabular-nums;border-bottom:${borderBottom};white-space:nowrap;">${escapeHtml(row.value)}</td>
+                  </tr>`;
+                  })
+                  .join('')}
+              </table>
+            </div>
+            <div style="border:1px solid #CBD5E1;border-radius:8px;overflow:hidden;background:#FFFFFF;">
+              <div style="display:flex;justify-content:space-between;padding:8px 12px;font-size:12px;border-bottom:1px solid #E2E8F0;background:#F8FAFC;">
+                <span style="color:#475569;font-weight:500;">Subtotal</span>
+                <span style="color:#0F172A;font-weight:600;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.subtotal, lang))}</span>
+              </div>
+              <div style="display:flex;justify-content:space-between;padding:10px 12px;font-size:14px;background:#ECFDF3;">
+                <span style="color:#0D6E30;font-weight:800;">Grand Total</span>
+                <span style="color:#0D6E30;font-weight:800;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.grandTotal, lang))}</span>
+              </div>
+            </div>
+          </div>
+        `
+        : '';
+
+      const pageEl = document.createElement('div');
+      pageEl.style.width = '794px';
+      pageEl.style.height = '1123px';
+      pageEl.style.boxSizing = 'border-box';
+      pageEl.style.padding = '44px 48px 36px 48px';
+      pageEl.style.background = '#FFFFFF';
+      pageEl.style.color = '#0F172A';
+      pageEl.style.fontFamily = "'Plus Jakarta Sans', 'Hind Siliguri', system-ui, sans-serif";
+      pageEl.style.display = 'flex';
+      pageEl.style.flexDirection = 'column';
+      pageEl.style.justifyContent = 'space-between';
+
+      pageEl.innerHTML = `
+        <div>
+          ${headerHtml}
+          <table style="width:100%;border-collapse:collapse;border:1px solid #CBD5E1;font-size:12px;">
+            <thead>
+              <tr style="background:#0D6E30;color:#FFFFFF;">
+                <th style="padding:9px 10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:0.04em;width:44px;">SL</th>
+                <th style="padding:9px 10px;text-align:left;font-weight:700;font-size:11px;letter-spacing:0.04em;">Product Name</th>
+                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:0.04em;">Quantity</th>
+                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:0.04em;">Unit Price</th>
+                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:0.04em;">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${tableRowsHtml}
+            </tbody>
+          </table>
+          ${totalsHtml}
+        </div>
+
+        <div style="padding-top:14px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
+          <div>
+            Prepared by
+            <span style="color:#0D6E30;margin-left:3px;white-space:nowrap;">
+              <span style="font-family:'Tropika Scripts','Kaushan Script','Brush Script MT',cursive;font-weight:400;font-size:15px;">Accounts</span><span style="font-family:'Canva Sans','Plus Jakarta Sans',system-ui,sans-serif;font-weight:800;font-size:13px;letter-spacing:-0.02em;margin-left:1px;">EZ</span>
+            </span>
+          </div>
+          <div style="font-variant-numeric:tabular-nums;">Page ${pageIdx + 1} of ${totalPages}</div>
+        </div>
+      `;
+
+      mount.innerHTML = '';
+      mount.appendChild(pageEl);
+
+      const canvas = await html2canvas(pageEl, {
+        scale: 2,
+        backgroundColor: '#FFFFFF',
+        useCORS: true,
+        logging: false,
+      });
+      const imgData = canvas.toDataURL('image/png');
+      if (pageIdx > 0) {
+        pdf.addPage('a4', 'portrait');
+      }
+      pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+    }
+
+    const fileName = buildInvoicePdfFileName(invoiceNumber, invoice.partyName, invoice.date);
+    pdf.save(fileName);
+    return fileName;
+  } finally {
+    mount.remove();
+  }
+}

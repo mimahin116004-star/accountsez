@@ -68,6 +68,8 @@ export const SettingsView: React.FC<Props> = ({
 }) => {
   const [businessName, setBusinessName] = useState(ledger.profile.businessName);
   const [phone, setPhone] = useState(ledger.profile.phone);
+  const [email, setEmail] = useState(ledger.profile.email || '');
+  const [address, setAddress] = useState(ledger.profile.address || '');
   const [language, setLanguage] = useState<Language>(ledger.profile.language);
   const [theme, setTheme] = useState<ThemeId>(ledger.profile.theme);
   const [fontSize, setFontSize] = useState<FontSizeId>(() =>
@@ -100,6 +102,12 @@ export const SettingsView: React.FC<Props> = ({
   useEffect(() => {
     setLanguage(ledger.profile.language);
   }, [ledger.profile.language]);
+
+  // Keep business invoice contact fields synchronized if profile reloads
+  useEffect(() => {
+    setEmail(ledger.profile.email || '');
+    setAddress(ledger.profile.address || '');
+  }, [ledger.profile.email, ledger.profile.address]);
 
   // Keep email field synchronized with signed-in user profile
   useEffect(() => {
@@ -135,6 +143,8 @@ export const SettingsView: React.FC<Props> = ({
       ...ledger.profile,
       businessName: businessName.trim(),
       phone: phone.trim(),
+      email: email.trim() || undefined,
+      address: address.trim() || undefined,
       language,
       theme,
       fontSize,
@@ -403,6 +413,46 @@ export const SettingsView: React.FC<Props> = ({
               required
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
+              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="settings-biz-email"
+              className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+            >
+              {lang === 'bn'
+                ? 'ইমেইল ঠিকানা (ইনভয়েসের জন্য)'
+                : 'Email Address (for Invoices)'}
+            </label>
+            <input
+              id="settings-biz-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="business@example.com"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="settings-biz-address"
+              className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+            >
+              {lang === 'bn'
+                ? 'ব্যবসার ঠিকানা (ইনভয়েসের জন্য)'
+                : 'Business Address (for Invoices)'}
+            </label>
+            <input
+              id="settings-biz-address"
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              placeholder={
+                lang === 'bn'
+                  ? 'যেমন: ৪২ চকবাজার রোড, ঢাকা'
+                  : 'e.g. 42 Chawk Bazaar Road, Dhaka'
+              }
               className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
             />
           </div>

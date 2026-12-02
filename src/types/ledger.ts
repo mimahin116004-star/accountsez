@@ -59,12 +59,17 @@ export interface OpeningInventoryItem {
   date: string;
 }
 
+export type PartyAddressType = 'entity' | 'home';
+
 export interface SavedParty {
   id: string;
   role: 'customer' | 'supplier';
   name: string;
   entityName?: string;
   phone?: string;
+  email?: string;
+  address?: string;
+  addressType?: PartyAddressType;
   updatedAt: string;
 }
 
@@ -74,6 +79,9 @@ export interface SaleTransaction {
   customerName: string;
   customerEntity?: string;
   phone?: string;
+  customerEmail?: string;
+  customerAddress?: string;
+  customerAddressType?: PartyAddressType;
   date: string; // YYYY-MM-DD (Asia/Dhaka)
   productId: string;
   quantity: number;
@@ -92,6 +100,9 @@ export interface PurchaseTransaction {
   supplierName: string;
   supplierEntity?: string;
   phone?: string;
+  supplierEmail?: string;
+  supplierAddress?: string;
+  supplierAddressType?: PartyAddressType;
   date: string; // YYYY-MM-DD
   productId: string;
   quantity: number;
@@ -173,6 +184,8 @@ export interface AuditLogEntry {
 export interface BusinessProfile {
   businessName: string;
   phone: string;
+  email?: string;
+  address?: string;
   mfsAccounts: MfsAccount[];
   language: Language;
   theme: ThemeId;
@@ -184,6 +197,17 @@ export interface BusinessProfile {
   removedDefaultHolidays: Record<string, string[]>; // monthKey -> YYYY-MM-DD[]
   expenseCategories: ExpenseCategory[];
   dismissedOutOfStockIds?: string[];
+}
+
+export interface InvoiceRegistryEntry {
+  invoiceNumber: string;
+  createdAt: string;
+}
+
+export interface InvoiceRegistry {
+  salesSeq: number;
+  purchasesSeq: number;
+  entries: Record<string, InvoiceRegistryEntry>;
 }
 
 export interface LedgerData {
@@ -200,6 +224,7 @@ export interface LedgerData {
   dailyTargetAdjustments: DailyTargetManualAdjustment[];
   savedCustomers?: SavedParty[];
   savedSuppliers?: SavedParty[];
+  invoiceRegistry?: InvoiceRegistry;
   auditLog: AuditLogEntry[];
   lastModifiedAt: string;
 }
