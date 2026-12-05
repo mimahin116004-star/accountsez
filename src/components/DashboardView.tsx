@@ -20,6 +20,7 @@ import {
   groupReceivablesByPartyDate,
   MonthSnapshot,
 } from '../utils/accounting';
+import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
 import { AccountsEZDashboardSkeleton } from './AccountsEZLoader';
@@ -82,7 +83,7 @@ export const DashboardView: React.FC<Props> = ({
       {topUrgentPayable && (
         <div
           role="region"
-          aria-label="Payable payment reminder"
+          aria-label={lang === 'bn' ? 'বকেয়া পরিশোধের রিমাইন্ডার' : 'Payable payment reminder'}
           onPointerDown={(e) => {
             if ((e.target as HTMLElement).closest('button[data-dismiss]')) return;
             swipeStartXRef.current = e.clientX;
@@ -132,14 +133,14 @@ export const DashboardView: React.FC<Props> = ({
             <span className="truncate font-medium">
               {topUrgentPayable.isOverdue
                 ? lang === 'bn'
-                  ? `মেয়াদোত্তীর্ণ দেনা: ${topUrgentPayable.partyName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${formatDateDDMMYYYY(topUrgentPayable.dueDate)})`
-                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.partyName} (due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)})`
+                  ? `মেয়াদোত্তীর্ণ দেনা: ${localizeLedgerText(topUrgentPayable.partyName, 'bn', 'person')}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${formatDateDDMMYYYY(topUrgentPayable.dueDate, lang)})`
+                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${localizeLedgerText(topUrgentPayable.partyName, 'en', 'person')} (due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)})`
                 : lang === 'bn'
-                ? `পেমেন্ট রিমাইন্ডার (${formatDateDDMMYYYY(topUrgentPayable.dueDate)}): ${topUrgentPayable.partyName}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
-                : `Payable Reminder (Due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${topUrgentPayable.partyName}`}
+                ? `পেমেন্ট রিমাইন্ডার (${formatDateDDMMYYYY(topUrgentPayable.dueDate, lang)}): ${localizeLedgerText(topUrgentPayable.partyName, 'bn', 'person')}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
+                : `Payable Reminder (Due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${localizeLedgerText(topUrgentPayable.partyName, 'en', 'person')}`}
               {urgentPayables.length > 1
                 ? lang === 'bn'
-                  ? ` (+আরও ${urgentPayables.length - 1}টি)`
+                  ? ` (+আরও ${formatNumber(urgentPayables.length - 1, lang)}টি)`
                   : ` (+${urgentPayables.length - 1} more)`
                 : ''}
             </span>
@@ -160,7 +161,7 @@ export const DashboardView: React.FC<Props> = ({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <p className="text-xs font-medium text-[var(--text-muted)]">
-            {businessName} · {formatMonthLabel(monthSnapshot.monthKey, lang)}
+            {localizeLedgerText(businessName, lang, 'business')} · {formatMonthLabel(monthSnapshot.monthKey, lang)}
             {monthSnapshot.isArchived ? ` · ${lang === 'bn' ? 'আর্কাইভ' : 'Archived'}` : ''}
           </p>
           <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight">
@@ -223,7 +224,7 @@ export const DashboardView: React.FC<Props> = ({
           </div>
           <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span>
-              {monthSnapshot.sales.length} {lang === 'bn' ? 'টি বিক্রয়' : 'sales'} ·{' '}
+              {formatNumber(monthSnapshot.sales.length, lang)} {lang === 'bn' ? 'টি বিক্রয়' : 'sales'} ·{' '}
               {lang === 'bn' ? 'মোট লাভ' : 'GP'}:{' '}
               <strong className="font-mono-num text-[var(--text-primary)]">
                 {formatBDT(monthSnapshot.grossProfit, lang)}
@@ -254,7 +255,7 @@ export const DashboardView: React.FC<Props> = ({
           </div>
           <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span>
-              {monthSnapshot.purchases.length} {lang === 'bn' ? 'টি ক্রয়' : 'purchases recorded'}
+              {formatNumber(monthSnapshot.purchases.length, lang)} {lang === 'bn' ? 'টি ক্রয়' : 'purchases recorded'}
             </span>
             <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:translate-x-0.5 transition-transform" />
           </div>
@@ -337,7 +338,9 @@ export const DashboardView: React.FC<Props> = ({
                 </span>
               ))}
             </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+            <span className="px-3 py-1 rounded-lg bg-[var(--accent)] text-white text-xs font-bold shadow-xs shrink-0">
+              {lang === 'bn' ? 'নগদ ব্যালেন্স →' : 'Open Cash →'}
+            </span>
           </div>
         </button>
 
@@ -375,7 +378,9 @@ export const DashboardView: React.FC<Props> = ({
                 </strong>
               </span>
             </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+            <span className="px-3 py-1 rounded-lg bg-amber-700 text-white text-xs font-bold shadow-xs shrink-0">
+              {lang === 'bn' ? 'দেনা দেখুন →' : 'View Payables →'}
+            </span>
           </div>
         </button>
 
@@ -528,12 +533,12 @@ export const DashboardView: React.FC<Props> = ({
                       <Clock className="w-4 h-4 text-amber-700 shrink-0" />
                       <span>
                         {lang === 'bn'
-                          ? `৩ দিনের মধ্যে দেয়: ${p.partyName}-কে ${formatBDT(p.outstandingAmount, lang)} পরিশোধ করুন।`
-                          : `3 Days to Go: Pay Tk ${formatNumber(p.outstandingAmount, 'en')} to ${p.partyName}.`}
+                          ? `৩ দিনের মধ্যে দেয়: ${localizeLedgerText(p.partyName, 'bn', 'person')}-কে ${formatBDT(p.outstandingAmount, lang)} পরিশোধ করুন।`
+                          : `3 Days to Go: Pay Tk ${formatNumber(p.outstandingAmount, 'en')} to ${localizeLedgerText(p.partyName, 'en', 'person')}.`}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
-                      {formatDateDDMMYYYY(p.dueDate)}
+                      {formatDateDDMMYYYY(p.dueDate, lang)}
                     </span>
                   </button>
                 ))}
@@ -549,12 +554,12 @@ export const DashboardView: React.FC<Props> = ({
                       <Clock className="w-4 h-4 text-amber-700 shrink-0" />
                       <span>
                         {lang === 'bn'
-                          ? `৩ দিনের মধ্যে প্রাপ্য: ${r.partyName}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
-                          : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${r.partyName}.`}
+                          ? `৩ দিনের মধ্যে প্রাপ্য: ${localizeLedgerText(r.partyName, 'bn', 'person')}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
+                          : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${localizeLedgerText(r.partyName, 'en', 'person')}.`}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
-                      {formatDateDDMMYYYY(r.dueDate)}
+                      {formatDateDDMMYYYY(r.dueDate, lang)}
                     </span>
                   </button>
                 ))}
@@ -570,12 +575,12 @@ export const DashboardView: React.FC<Props> = ({
                       <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
                       <span>
                         {lang === 'bn'
-                          ? `মেয়াদোত্তীর্ণ দেনা: ${p.partyName} · ${formatBDT(p.outstandingAmount, lang)}`
-                          : `Overdue Payable: ${p.partyName} · Tk ${formatNumber(p.outstandingAmount, 'en')}`}
+                          ? `মেয়াদোত্তীর্ণ দেনা: ${localizeLedgerText(p.partyName, 'bn', 'person')} · ${formatBDT(p.outstandingAmount, lang)}`
+                          : `Overdue Payable: ${localizeLedgerText(p.partyName, 'en', 'person')} · Tk ${formatNumber(p.outstandingAmount, 'en')}`}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-red-800 shrink-0">
-                      {formatDateDDMMYYYY(p.dueDate)}
+                      {formatDateDDMMYYYY(p.dueDate, lang)}
                     </span>
                   </button>
                 ))}
@@ -591,12 +596,12 @@ export const DashboardView: React.FC<Props> = ({
                       <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
                       <span>
                         {lang === 'bn'
-                          ? `মেয়াদোত্তীর্ণ পাওনা: ${r.partyName} · ${formatBDT(r.outstandingAmount, lang)}`
-                          : `Overdue Receivable: ${r.partyName} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
+                          ? `মেয়াদোত্তীর্ণ পাওনা: ${localizeLedgerText(r.partyName, 'bn', 'person')} · ${formatBDT(r.outstandingAmount, lang)}`
+                          : `Overdue Receivable: ${localizeLedgerText(r.partyName, 'en', 'person')} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
                       </span>
                     </span>
                     <span className="font-mono-num text-[11px] text-red-800 shrink-0">
-                      {formatDateDDMMYYYY(r.dueDate)}
+                      {formatDateDDMMYYYY(r.dueDate, lang)}
                     </span>
                   </button>
                 ))}

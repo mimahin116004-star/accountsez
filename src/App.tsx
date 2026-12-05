@@ -221,6 +221,11 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', activeTheme);
   }, [activeTheme]);
 
+  // Keep <html lang="..."> synced with active UI language
+  useEffect(() => {
+    document.documentElement.lang = activeLang;
+  }, [activeLang]);
+
   // Apply font size & font style attributes on <html>
   useEffect(() => {
     applyDocumentTypography(activeFontSize, activeFontStyle);

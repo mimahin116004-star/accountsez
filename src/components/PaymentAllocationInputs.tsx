@@ -1,5 +1,5 @@
-import React, { useId, useMemo } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Banknote, Clock } from 'lucide-react';
 import type { Language, MfsAccount, PaymentAllocation } from '../types/ledger';
 import {
   AccountBalances,
@@ -9,6 +9,7 @@ import {
   sumPaymentAllocation,
 } from '../utils/accounting';
 import { formatBDT, getAccountDisplayName } from '../utils/i18n';
+import { LocalizedNumberInput } from './BanglaInputs';
 
 interface Props {
   totalAmount: number;
@@ -24,6 +25,7 @@ interface Props {
   paidVerb: string;
   lang: Language;
   availableBalances?: AccountBalances;
+  onWarningChange?: (hasWarning: boolean) => void;
 }
 
 export const PaymentAllocationInputs: React.FC<Props> = ({
@@ -40,8 +42,29 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
   paidVerb,
   lang,
   availableBalances,
+  onWarningChange,
 }) => {
   const uid = useId();
+  const [fieldWarnings, setFieldWarnings] = useState<Record<string, boolean>>({});
+  const onWarningChangeRef = useRef(onWarningChange);
+  onWarningChangeRef.current = onWarningChange;
+  const lastReportedWarningRef = useRef(false);
+
+  const updateFieldWarning = (fieldKey: string, next: boolean) => {
+    setFieldWarnings((prev) => {
+      if (Boolean(prev[fieldKey]) === next) return prev;
+      return { ...prev, [fieldKey]: next };
+    });
+  };
+
+  const anyFieldWarning = Object.values(fieldWarnings).some(Boolean);
+  useEffect(() => {
+    if (lastReportedWarningRef.current !== anyFieldWarning) {
+      lastReportedWarningRef.current = anyFieldWarning;
+      onWarningChangeRef.current?.(anyFieldWarning);
+    }
+  }, [anyFieldWarning]);
+
   const otherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
   const otherMfsIds = otherMfs.map((m) => m.id);
   const allocated = sumPaymentAllocation(value, otherMfsIds);
@@ -141,24 +164,30 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
         <span className="text-sm font-semibold text-[var(--text-primary)]">
           {lang === 'bn' ? 'পেমেন্ট বিভাজন' : 'Payment Allocation'}
         </span>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => fillRemainderTo('cash')}
-            className="px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+            className="min-h-[42px] px-4 py-2 text-xs sm:text-sm font-bold rounded-lg border-2 border-emerald-600/80 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 shadow-sm inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
-            {hasPartialAmount
-              ? lang === 'bn' ? 'বাকি নগদে দিন' : 'Put Balance in Cash'
-              : lang === 'bn' ? 'সম্পূর্ণ নগদ' : 'All Cash'}
+            <Banknote className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>
+              {hasPartialAmount
+                ? lang === 'bn' ? 'বাকি নগদে দিন' : 'Put Balance in Cash'
+                : lang === 'bn' ? 'সম্পূর্ণ নগদ' : 'All Cash'}
+            </span>
           </button>
           <button
             type="button"
             onClick={() => fillRemainderTo('credit')}
-            className="px-2.5 py-1 text-xs font-medium rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+            className="min-h-[42px] px-4 py-2 text-xs sm:text-sm font-bold rounded-lg border-2 border-amber-600/80 bg-amber-50 hover:bg-amber-100 text-amber-950 shadow-sm inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
-            {hasPartialAmount
-              ? putBalanceCreditLabel || (lang === 'bn' ? 'বাকি অংশ বকেয়া' : 'Put Balance in Credit')
-              : allCreditLabel || (lang === 'bn' ? 'সম্পূর্ণ বাকি' : 'All Credit')}
+            <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              {hasPartialAmount
+                ? putBalanceCreditLabel || (lang === 'bn' ? 'বাকি অংশ বকেয়া' : 'Put Balance in Credit')
+                : allCreditLabel || (lang === 'bn' ? 'সম্পূর্ণ বাকি' : 'All Credit')}
+            </span>
           </button>
         </div>
       </div>
@@ -168,14 +197,15 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
           <label htmlFor={`${uid}-cash`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
             {cashLabel}
           </label>
-          <input
+          <LocalizedNumberInput
             id={`${uid}-cash`}
-            type="number"
+            lang={lang}
             min="0"
             step="any"
             value={value.cash || ''}
             placeholder="0"
-            onChange={(e) => setNum('cash', e.target.value)}
+            onChangeValue={(val) => setNum('cash', val)}
+            onWarningChange={(w) => updateFieldWarning('cash', w)}
             className={inputClass('cash')}
           />
           {renderBalanceHint('cash')}
@@ -185,14 +215,15 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
           <label htmlFor={`${uid}-bank`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
             {bankLabel}
           </label>
-          <input
+          <LocalizedNumberInput
             id={`${uid}-bank`}
-            type="number"
+            lang={lang}
             min="0"
             step="any"
             value={value.bank || ''}
             placeholder="0"
-            onChange={(e) => setNum('bank', e.target.value)}
+            onChangeValue={(val) => setNum('bank', val)}
+            onWarningChange={(w) => updateFieldWarning('bank', w)}
             className={inputClass('bank')}
           />
           {renderBalanceHint('bank')}
@@ -202,14 +233,15 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
           <label htmlFor={`${uid}-bkash`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
             {bkashLabel}
           </label>
-          <input
+          <LocalizedNumberInput
             id={`${uid}-bkash`}
-            type="number"
+            lang={lang}
             min="0"
             step="any"
             value={value.bkash || ''}
             placeholder="0"
-            onChange={(e) => setNum('bkash', e.target.value)}
+            onChangeValue={(val) => setNum('bkash', val)}
+            onWarningChange={(w) => updateFieldWarning('bkash', w)}
             className={inputClass('bkash')}
           />
           {renderBalanceHint('bkash')}
@@ -220,14 +252,15 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
             <label htmlFor={`${uid}-mfs-${m.id}`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               {lang === 'bn' && m.nameBn ? `${m.nameBn} ${paidVerb}` : `${m.name} ${paidVerb}`}
             </label>
-            <input
+            <LocalizedNumberInput
               id={`${uid}-mfs-${m.id}`}
-              type="number"
+              lang={lang}
               min="0"
               step="any"
               value={value.otherMfs?.[m.id] || ''}
               placeholder="0"
-              onChange={(e) => setOtherMfs(m.id, e.target.value)}
+              onChangeValue={(val) => setOtherMfs(m.id, val)}
+              onWarningChange={(w) => updateFieldWarning(`mfs-${m.id}`, w)}
               className={inputClass(m.id)}
             />
             {renderBalanceHint(m.id)}
@@ -238,14 +271,15 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
           <label htmlFor={`${uid}-credit`} className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
             {creditLabel}
           </label>
-          <input
+          <LocalizedNumberInput
             id={`${uid}-credit`}
-            type="number"
+            lang={lang}
             min="0"
             step="any"
             value={value.credit || ''}
             placeholder="0"
-            onChange={(e) => setNum('credit', e.target.value)}
+            onChangeValue={(val) => setNum('credit', val)}
+            onWarningChange={(w) => updateFieldWarning('credit', w)}
             className={inputClass()}
           />
         </div>

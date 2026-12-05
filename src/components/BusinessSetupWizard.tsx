@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
 import type { BusinessProfile, Language, MfsAccount, ThemeId } from '../types/ledger';
+import {
+  BANGLA_ONLY_WARNING,
+  isStrictBanglaTextValid,
+  normalizeBanglaNFC,
+} from '../utils/banglaInput';
 import { DEFAULT_MFS_ACCOUNTS } from '../utils/demoSeed';
 import { AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
+import { BanglaTextInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 
 export const THEME_PALETTES: Array<{
@@ -45,8 +51,13 @@ export const BusinessSetupWizard: React.FC<Props> = ({
     initialProfile.mfsAccounts?.length ? initialProfile.mfsAccounts : DEFAULT_MFS_ACCOUNTS
   );
   const [customMfsName, setCustomMfsName] = useState('');
+  const [bizNameWarning, setBizNameWarning] = useState(false);
+  const [phoneWarning, setPhoneWarning] = useState(false);
+  const [customMfsWarning, setCustomMfsWarning] = useState(false);
   const [error, setError] = useState('');
 
+  const hasBanglaFieldWarning =
+    language === 'bn' && (bizNameWarning || phoneWarning);
   const additionalEnabledCount = mfsAccounts.filter((m) => m.id !== 'bkash' && m.enabled).length;
 
   const toggleMfs = (id: string) => {
@@ -69,8 +80,12 @@ export const BusinessSetupWizard: React.FC<Props> = ({
   };
 
   const handleAddCustomMfs = () => {
-    const trimmed = customMfsName.trim();
+    const trimmed = normalizeBanglaNFC(customMfsName.trim());
     if (!trimmed) return;
+    if (language === 'bn' && (customMfsWarning || !isStrictBanglaTextValid(trimmed))) {
+      setError(BANGLA_ONLY_WARNING);
+      return;
+    }
     if (additionalEnabledCount >= 2) {
       setError(
         language === 'bn'
@@ -79,9 +94,13 @@ export const BusinessSetupWizard: React.FC<Props> = ({
       );
       return;
     }
-    const id = `mfs_${trimmed.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${Date.now().toString().slice(-4)}`;
-    setMfsAccounts((prev) => [...prev, { id, name: trimmed, enabled: true }]);
+    const id = `mfs_${trimmed.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'bn'}_${Date.now().toString().slice(-4)}`;
+    setMfsAccounts((prev) => [
+      ...prev,
+      { id, name: trimmed, ...(language === 'bn' ? { nameBn: trimmed } : {}), enabled: true },
+    ]);
     setCustomMfsName('');
+    setCustomMfsWarning(false);
     setError('');
   };
 
@@ -91,18 +110,29 @@ export const BusinessSetupWizard: React.FC<Props> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!businessName.trim()) {
+    const cleanBiz = normalizeBanglaNFC(businessName.trim());
+    const cleanPhone = normalizeBanglaNFC(phone.trim());
+    if (
+      language === 'bn' &&
+      (hasBanglaFieldWarning ||
+        !isStrictBanglaTextValid(cleanBiz) ||
+        !isStrictBanglaTextValid(cleanPhone))
+    ) {
+      setError(BANGLA_ONLY_WARNING);
+      return;
+    }
+    if (!cleanBiz) {
       setError(language === 'bn' ? 'প্রতিষ্ঠানের নাম আবশ্যক।' : 'Business / Entity Name is required.');
       return;
     }
-    if (!phone.trim()) {
+    if (!cleanPhone) {
       setError(language === 'bn' ? 'ফোন নম্বর আবশ্যক।' : 'Phone Number is required.');
       return;
     }
     onComplete({
       ...initialProfile,
-      businessName: businessName.trim(),
-      phone: phone.trim(),
+      businessName: cleanBiz,
+      phone: cleanPhone,
       language,
       theme,
       mfsAccounts,
@@ -118,7 +148,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
           <div className="flex items-start gap-3">
             <AccountsEZSquareIcon
               size={42}
-              alt="Accounts EZ"
+              alt={language === 'bn' ? 'একাউন্টস ইজি' : 'Accounts EZ'}
               className="mt-0.5 border border-[var(--border-hairline)] shadow-xs"
             />
             <div>
@@ -162,12 +192,14 @@ export const BusinessSetupWizard: React.FC<Props> = ({
             <label htmlFor="setup-bizname" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               {language === 'bn' ? 'ব্যবসা / প্রতিষ্ঠানের নাম *' : 'Business / Entity Name *'}
             </label>
-            <input
+            <BanglaTextInput
               id="setup-bizname"
               type="text"
               required
+              lang={language}
               value={businessName}
-              onChange={(e) => setBusinessName(e.target.value)}
+              onChangeValue={setBusinessName}
+              onWarningChange={setBizNameWarning}
               placeholder={language === 'bn' ? 'যেমন: করিম ট্রেডার্স' : 'e.g. Karim Traders'}
               className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
@@ -177,13 +209,16 @@ export const BusinessSetupWizard: React.FC<Props> = ({
             <label htmlFor="setup-phone" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               {language === 'bn' ? 'ফোন নম্বর *' : 'Phone Number *'}
             </label>
-            <input
+            <BanglaTextInput
               id="setup-phone"
               type="tel"
               required
+              lang={language}
+              validationMode="phone"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+880 17XX-XXXXXX"
+              onChangeValue={setPhone}
+              onWarningChange={setPhoneWarning}
+              placeholder={language === 'bn' ? '০১৭১২-৩৪৫৬৭৮' : '+880 17XX-XXXXXX'}
               className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </div>
@@ -191,7 +226,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
           <div>
             <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
               {language === 'bn'
-                ? 'মোবাইল ফিন্যান্সিয়াল সার্ভিস (MFS) — বিকাশ ডিফল্ট, অতিরিক্ত ১–২টি নির্বাচন করুন'
+                ? 'মোবাইল ফিন্যান্সিয়াল সার্ভিস (এমএফএস) — বিকাশ ডিফল্ট, অতিরিক্ত ১–২টি নির্বাচন করুন'
                 : 'Mobile Financial Services (MFS) — bKash default, choose 1–2 additional'}
             </span>
             <div className="flex flex-wrap gap-2">
@@ -218,7 +253,11 @@ export const BusinessSetupWizard: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => handleRemoveCustom(m.id)}
-                      aria-label={`Remove ${m.name}`}
+                      aria-label={
+                        language === 'bn'
+                          ? `${m.nameBn || m.name} মুছুন`
+                          : `Remove ${m.name}`
+                      }
                       className="p-2 text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -228,18 +267,23 @@ export const BusinessSetupWizard: React.FC<Props> = ({
               ))}
             </div>
 
-            <div className="mt-2.5 flex gap-2">
-              <input
-                type="text"
-                value={customMfsName}
-                onChange={(e) => setCustomMfsName(e.target.value)}
-                placeholder={language === 'bn' ? 'অন্যান্য MFS (যেমন: উপায়)' : 'Add other MFS (e.g. Upay)'}
-                className="flex-1 min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
-              />
+            <div className="mt-2.5 flex gap-2 items-start">
+              <div className="flex-1">
+                <BanglaTextInput
+                  type="text"
+                  lang={language}
+                  value={customMfsName}
+                  onChangeValue={setCustomMfsName}
+                  onWarningChange={setCustomMfsWarning}
+                  placeholder={language === 'bn' ? 'অন্যান্য এমএফএস (যেমন: উপায়)' : 'Add other MFS (e.g. Upay)'}
+                  className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                />
+              </div>
               <button
                 type="button"
+                disabled={language === 'bn' && customMfsWarning}
                 onClick={handleAddCustomMfs}
-                className="min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] hover:opacity-90 inline-flex items-center gap-1 cursor-pointer"
+                className="min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-primary)] hover:opacity-90 inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>{language === 'bn' ? 'যোগ করুন' : 'Add'}</span>
@@ -250,7 +294,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
-                {language === 'bn' ? 'ভাষা (Language)' : 'Language'}
+                {language === 'bn' ? 'ভাষা' : 'Language'}
               </span>
               <div className="flex gap-2">
                 {(['en', 'bn'] as const).map((code) => (
@@ -305,8 +349,8 @@ export const BusinessSetupWizard: React.FC<Props> = ({
 
           <button
             type="submit"
-            disabled={submitting}
-            className="aez-btn-brush w-full min-h-[48px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
+            disabled={submitting || hasBanglaFieldWarning}
+            className="aez-btn-brush w-full min-h-[48px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
           >
             {submitting ? (
               <AccountsEZLoader

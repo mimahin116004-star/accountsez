@@ -25,8 +25,15 @@ import {
   sumAllAccountBalances,
   sumPaymentAllocation,
 } from '../utils/accounting';
+import {
+  BANGLA_ONLY_WARNING,
+  isStrictBanglaTextValid,
+  normalizeBanglaNFC,
+} from '../utils/banglaInput';
 import { addMonths, formatDateDDMMYYYY, formatMonthLabel, getDhakaToday } from '../utils/dateDhaka';
-import { formatBDT, formatDeficitSummary, getAccountDisplayName, t } from '../utils/i18n';
+import { localizeLedgerText } from '../utils/bilingualEngine';
+import { formatBDT, formatDeficitSummary, formatNumber, getAccountDisplayName, t } from '../utils/i18n';
+import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
@@ -79,13 +86,17 @@ export const CashBalanceView: React.FC<Props> = ({
     { id: 'bkash', label: t('bkash', lang) },
     ...enabledOtherMfs.map((m) => ({
       id: m.id,
-      label: lang === 'bn' && m.nameBn ? m.nameBn : m.name,
+      label:
+        lang === 'bn'
+          ? m.nameBn || localizeLedgerText(m.name, 'bn', 'business')
+          : localizeLedgerText(m.name, 'en', 'business'),
     })),
   ];
 
   // Opening balance edit state
   const [editingOpening, setEditingOpening] = useState(false);
   const [openDraft, setOpenDraft] = useState<OpeningBalanceEntry>(ledger.openingBalances);
+  const [openWarnings, setOpenWarnings] = useState<Record<string, boolean>>({});
 
   // Adjustment modal
   const [showAdjModal, setShowAdjModal] = useState(false);
@@ -93,6 +104,7 @@ export const CashBalanceView: React.FC<Props> = ({
   const [adjAmount, setAdjAmount] = useState('');
   const [adjDate, setAdjDate] = useState(getDhakaToday());
   const [adjReason, setAdjReason] = useState('');
+  const [adjWarnings, setAdjWarnings] = useState({ amount: false, reason: false });
 
   // Transfer form
   const [trFrom, setTrFrom] = useState('cash');
@@ -101,6 +113,7 @@ export const CashBalanceView: React.FC<Props> = ({
   const [trDate, setTrDate] = useState(getDhakaToday());
   const [trNote, setTrNote] = useState('');
   const [trError, setTrError] = useState('');
+  const [trAmountWarning, setTrAmountWarning] = useState(false);
 
   // Expense form
   const [editingExpId, setEditingExpId] = useState<string | null>(null);
@@ -114,10 +127,17 @@ export const CashBalanceView: React.FC<Props> = ({
   );
   const [expNote, setExpNote] = useState('');
   const [expError, setExpError] = useState('');
+  const [expWarnings, setExpWarnings] = useState({
+    total: false,
+    advMonths: false,
+    payments: false,
+    note: false,
+  });
 
   // Category manager modal
   const [showCatModal, setShowCatModal] = useState(false);
   const [newCatName, setNewCatName] = useState('');
+  const [catWarning, setCatWarning] = useState(false);
 
   // Settle unpaid expense modal
   const [settleExpense, setSettleExpense] = useState<ExpenseRecord | null>(null);
@@ -125,6 +145,19 @@ export const CashBalanceView: React.FC<Props> = ({
   const [settleAccount, setSettleAccount] = useState('cash');
   const [settleDate, setSettleDate] = useState(getDhakaToday());
   const [settleError, setSettleError] = useState('');
+  const [settleWarning, setSettleWarning] = useState(false);
+
+  const hasOpenBanglaWarning = lang === 'bn' && Object.values(openWarnings).some(Boolean);
+  const hasAdjBanglaWarning = lang === 'bn' && (adjWarnings.amount || adjWarnings.reason);
+  const hasExpBanglaWarning = lang === 'bn' && Object.values(expWarnings).some(Boolean);
+
+  const getCategoryDisplayName = (categoryId: string, fallbackName: string) => {
+    const found = ledger.profile.expenseCategories.find((c) => c.id === categoryId);
+    if (lang === 'bn') {
+      return found?.nameBn || localizeLedgerText(found?.name || fallbackName, 'bn', 'note');
+    }
+    return found?.name || localizeLedgerText(fallbackName, 'en', 'note');
+  };
 
   // Previous month recurring suggestions
   const prevMonthKey = addMonths(selectedMonth, -1);
@@ -141,30 +174,45 @@ export const CashBalanceView: React.FC<Props> = ({
 
   const handleSaveOpeningSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveOpeningBalances({ ...openDraft, monthKey: ledger.profile.initialMonthKey });
+    if (hasOpenBanglaWarning) return;
+    const cleanCashNote = normalizeBanglaNFC((openDraft.cashNote || '').trim());
+    if (lang === 'bn' && cleanCashNote && !isStrictBanglaTextValid(cleanCashNote)) return;
+    onSaveOpeningBalances({
+      ...openDraft,
+      cashNote: cleanCashNote || undefined,
+      monthKey: ledger.profile.initialMonthKey,
+    });
     setEditingOpening(false);
   };
 
   const handleSaveAdjustment = (e: React.FormEvent) => {
     e.preventDefault();
+    if (hasAdjBanglaWarning) return;
     const num = Number(adjAmount);
-    if (!Number.isFinite(num) || num === 0 || !adjReason.trim()) return;
+    const cleanReason = normalizeBanglaNFC(adjReason.trim());
+    if (!Number.isFinite(num) || num === 0 || !cleanReason) return;
+    if (lang === 'bn' && !isStrictBanglaTextValid(cleanReason)) return;
     onAddAdjustment({
       id: `adj_${Date.now()}`,
       account: adjAccount,
       date: adjDate,
       amount: round2(num),
-      reason: adjReason.trim(),
+      reason: cleanReason,
       createdAt: new Date().toISOString(),
     });
     setAdjAmount('');
     setAdjReason('');
+    setAdjWarnings({ amount: false, reason: false });
     setShowAdjModal(false);
   };
 
   const handleTransferSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setTrError('');
+    if (lang === 'bn' && trAmountWarning) {
+      setTrError(BANGLA_ONLY_WARNING);
+      return;
+    }
     const amt = Number(trAmount) || 0;
     if (trFrom === trTo) {
       setTrError(lang === 'bn' ? 'উৎস এবং গন্তব্য অ্যাকাউন্ট ভিন্ন হতে হবে।' : 'Source and destination accounts must differ.');
@@ -180,11 +228,12 @@ export const CashBalanceView: React.FC<Props> = ({
       toAccount: trTo,
       amount: round2(amt),
       date: trDate,
-      note: trNote.trim() || undefined,
+      note: normalizeBanglaNFC(trNote.trim()) || undefined,
       createdAt: new Date().toISOString(),
     });
     setTrAmount('');
     setTrNote('');
+    setTrAmountWarning(false);
   };
 
   const expTotalNum = Math.max(0, Number(expTotal) || 0);
@@ -216,6 +265,11 @@ export const CashBalanceView: React.FC<Props> = ({
     setExpError('');
     const cat = ledger.profile.expenseCategories.find((c) => c.id === expCatId);
     if (!cat) return;
+    const cleanNote = normalizeBanglaNFC(expNote.trim());
+    if (lang === 'bn' && (hasExpBanglaWarning || (cleanNote && !isStrictBanglaTextValid(cleanNote)))) {
+      setExpError(BANGLA_ONLY_WARNING);
+      return;
+    }
     if (expTotalNum <= 0) {
       setExpError(lang === 'bn' ? 'খরচের পরিমাণ ০-এর বেশি হতে হবে।' : 'Expense amount must be greater than zero.');
       return;
@@ -246,7 +300,7 @@ export const CashBalanceView: React.FC<Props> = ({
       isAdvanceRent: isRent && expIsAdvanceRent,
       advanceMonths: monthsCov,
       payments: expPayments,
-      note: expNote.trim() || undefined,
+      note: cleanNote || undefined,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     };
@@ -257,12 +311,17 @@ export const CashBalanceView: React.FC<Props> = ({
     setExpIsAdvanceRent(false);
     setExpPayments(emptyPaymentAllocation(mfsAccounts));
     setExpNote('');
+    setExpWarnings({ total: false, advMonths: false, payments: false, note: false });
   };
 
   const handleSettleExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!settleExpense) return;
     setSettleError('');
+    if (lang === 'bn' && settleWarning) {
+      setSettleError(BANGLA_ONLY_WARNING);
+      return;
+    }
     const amt = Number(settleAmt) || 0;
     if (amt <= 0) return;
     const deficit = findSingleAccountDeficit(settleAccount, amt, settleAvailableBalances);
@@ -277,23 +336,30 @@ export const CashBalanceView: React.FC<Props> = ({
       date: settleDate,
       amount: round2(amt),
       accountId: settleAccount,
-      note: `Settlement for ${settleExpense.categoryName}`,
+      note:
+        lang === 'bn'
+          ? `${getCategoryDisplayName(settleExpense.categoryId, settleExpense.categoryName)} পরিশোধ`
+          : `Settlement for ${settleExpense.categoryName}`,
       createdAt: new Date().toISOString(),
     });
     setSettleExpense(null);
     setSettleAmt('');
     setSettleError('');
+    setSettleWarning(false);
   };
 
   const handleAddCategory = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCatName.trim()) return;
+    const cleanName = normalizeBanglaNFC(newCatName.trim());
+    if (!cleanName) return;
+    if (lang === 'bn' && (catWarning || !isStrictBanglaTextValid(cleanName))) return;
     const id = `cat_${Date.now()}`;
     onSaveExpenseCategories([
       ...ledger.profile.expenseCategories,
-      { id, name: newCatName.trim(), nameBn: newCatName.trim(), isRecurring: true },
+      { id, name: cleanName, nameBn: cleanName, isRecurring: true },
     ]);
     setNewCatName('');
+    setCatWarning(false);
   };
 
   const handleDeleteCategory = (id: string) => {
@@ -353,24 +419,29 @@ export const CashBalanceView: React.FC<Props> = ({
           <PageHeaderBrush />
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
             onClick={() => {
-              setOpenDraft(ledger.openingBalances);
+              setOpenDraft({
+                ...ledger.openingBalances,
+                cashNote: ledger.openingBalances.cashNote
+                  ? localizeLedgerText(ledger.openingBalances.cashNote, lang, 'note')
+                  : undefined,
+              });
               setEditingOpening(true);
             }}
-            className="min-h-[42px] px-3.5 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold hover:bg-[var(--bg-subtle)] cursor-pointer"
+            className="min-h-[46px] px-4 py-2.5 rounded-xl border-2 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-sm font-bold shadow-sm hover:brightness-95 cursor-pointer transition-all"
           >
             {lang === 'bn' ? 'প্রারম্ভিক ব্যালেন্স সম্পাদনা' : 'Edit Opening Balances'}
           </button>
           <button
             type="button"
             onClick={() => setShowAdjModal(true)}
-            className="min-h-[42px] px-3.5 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--bg-subtle)] cursor-pointer"
+            className="min-h-[46px] px-4 py-2.5 rounded-xl border-2 border-slate-300 bg-[var(--bg-surface)] text-[var(--text-primary)] text-sm font-bold shadow-sm inline-flex items-center gap-2 hover:border-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer transition-all"
           >
-            <Scale className="w-3.5 h-3.5" />
-            <span>{lang === 'bn' ? 'সমন্বয় (Adjustment)' : 'Record Adjustment'}</span>
+            <Scale className="w-4 h-4 text-[var(--accent-ink)]" />
+            <span>{lang === 'bn' ? 'ব্যালেন্স সমন্বয়' : 'Record Adjustment'}</span>
           </button>
         </div>
       </div>
@@ -405,7 +476,12 @@ export const CashBalanceView: React.FC<Props> = ({
                 monthSnapshot.openingBalances,
                 'text-[var(--text-primary)]',
                 () => {
-                  setOpenDraft(ledger.openingBalances);
+                  setOpenDraft({
+                    ...ledger.openingBalances,
+                    cashNote: ledger.openingBalances.cashNote
+                      ? localizeLedgerText(ledger.openingBalances.cashNote, lang, 'note')
+                      : undefined,
+                  });
                   setEditingOpening(true);
                 }
               )}
@@ -471,7 +547,7 @@ export const CashBalanceView: React.FC<Props> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
           <div className="text-xs font-medium text-[var(--text-muted)]">
-            1. {t('accrualNetProfit', lang)}
+            {formatNumber(1, lang)}. {t('accrualNetProfit', lang)}
           </div>
           <div
             className={`text-2xl font-bold font-mono-num ${
@@ -482,7 +558,7 @@ export const CashBalanceView: React.FC<Props> = ({
           </div>
           <p className="text-xs text-[var(--text-secondary)]">
             {lang === 'bn'
-              ? `বিক্রয় (${formatBDT(monthSnapshot.totalSales, lang)}) − COGS (${formatBDT(monthSnapshot.totalCOGS, lang)}) − পরিচালন ব্যয় (${formatBDT(monthSnapshot.recognizedOperatingExpenses, lang)})`
+              ? `বিক্রয় (${formatBDT(monthSnapshot.totalSales, lang)}) − বিক্রীত পণ্যের ব্যয় (${formatBDT(monthSnapshot.totalCOGS, lang)}) − পরিচালন ব্যয় (${formatBDT(monthSnapshot.recognizedOperatingExpenses, lang)})`
               : `Net Sales (${formatBDT(monthSnapshot.totalSales, lang)}) − COGS (${formatBDT(monthSnapshot.totalCOGS, lang)}) − Operating Expenses (${formatBDT(monthSnapshot.recognizedOperatingExpenses, lang)})`}
           </p>
           {monthSnapshot.prepaidRentCarriedForward > 0 && (
@@ -494,7 +570,7 @@ export const CashBalanceView: React.FC<Props> = ({
 
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-2">
           <div className="text-xs font-medium text-[var(--text-muted)]">
-            2. {t('cashOperatingSurplus', lang)}
+            {formatNumber(2, lang)}. {t('cashOperatingSurplus', lang)}
           </div>
           <div
             className={`text-2xl font-bold font-mono-num ${
@@ -527,7 +603,7 @@ export const CashBalanceView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setShowCatModal(true)}
-              className="text-xs font-semibold text-amber-900 hover:underline cursor-pointer"
+              className="min-h-[38px] px-3.5 py-1.5 rounded-lg border-2 border-amber-500/70 bg-white hover:bg-amber-50 text-amber-950 text-xs font-bold shadow-xs cursor-pointer transition-colors"
             >
               {lang === 'bn' ? 'খাত পরিচালনা' : 'Manage Categories'}
             </button>
@@ -539,7 +615,7 @@ export const CashBalanceView: React.FC<Props> = ({
               <div className="text-xs font-semibold text-[var(--text-secondary)]">
                 {lang === 'bn' ? 'পূর্ববর্তী মাসের নিয়মিত খরচ (এক ক্লিকে পূরণ করুন):' : 'Recurring from last month (click to prefill):'}
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-2">
                 {recurringSuggestions.map((prev) => (
                   <button
                     key={prev.id}
@@ -547,11 +623,11 @@ export const CashBalanceView: React.FC<Props> = ({
                     onClick={() => {
                       setExpCatId(prev.categoryId);
                       setExpTotal(String(prev.totalAmount));
-                      setExpNote(prev.note || '');
+                      setExpNote(prev.note ? localizeLedgerText(prev.note, lang, 'note') : '');
                     }}
-                    className="px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium hover:border-[var(--accent)] cursor-pointer"
+                    className="min-h-[38px] px-3 py-1.5 rounded-lg border-2 border-amber-300 bg-white text-xs font-bold hover:border-[var(--accent)] shadow-xs cursor-pointer transition-colors"
                   >
-                    + {prev.categoryName} ({formatBDT(prev.totalAmount, lang)})
+                    + {getCategoryDisplayName(prev.categoryId, prev.categoryName)} ({formatBDT(prev.totalAmount, lang)})
                   </button>
                 ))}
               </div>
@@ -589,6 +665,7 @@ export const CashBalanceView: React.FC<Props> = ({
               <DateInput
                 id="exp-date"
                 required
+                lang={lang}
                 value={expDate}
                 onChange={setExpDate}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
@@ -598,14 +675,15 @@ export const CashBalanceView: React.FC<Props> = ({
               <label htmlFor="exp-total" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 {lang === 'bn' ? 'মোট পরিমাণ *' : 'Total Amount *'}
               </label>
-              <input
+              <LocalizedNumberInput
                 id="exp-total"
-                type="number"
                 min="0.01"
                 step="any"
                 required
                 value={expTotal}
-                onChange={(e) => setExpTotal(e.target.value)}
+                onChangeValue={setExpTotal}
+                lang={lang}
+                onWarningChange={(w) => setExpWarnings((p) => ({ ...p, total: w }))}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
               />
             </div>
@@ -626,14 +704,17 @@ export const CashBalanceView: React.FC<Props> = ({
               {expIsAdvanceRent && (
                 <div className="flex items-center gap-2 text-xs">
                   <span>{t('advanceMonths', lang)}:</span>
-                  <input
-                    type="number"
-                    min="2"
-                    max="24"
-                    value={expAdvanceMonths}
-                    onChange={(e) => setExpAdvanceMonths(e.target.value)}
-                    className="w-20 min-h-[36px] px-2 rounded-lg border border-[var(--border-hairline)] font-mono-num"
-                  />
+                  <div className="w-24">
+                    <LocalizedNumberInput
+                      min="2"
+                      max="24"
+                      value={expAdvanceMonths}
+                      onChangeValue={setExpAdvanceMonths}
+                      lang={lang}
+                      onWarningChange={(w) => setExpWarnings((p) => ({ ...p, advMonths: w }))}
+                      className="w-full min-h-[36px] px-2 rounded-lg border border-[var(--border-hairline)] font-mono-num"
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -650,18 +731,21 @@ export const CashBalanceView: React.FC<Props> = ({
             cashLabel={t('cashPaid', lang)}
             bankLabel={t('bankPaid', lang)}
             bkashLabel={t('bkashPaid', lang)}
-            creditLabel={lang === 'bn' ? 'বকেয়া খরচ (Pay Later)' : 'Pay Later / Outstanding'}
+            creditLabel={lang === 'bn' ? 'বকেয়া খরচ' : 'Pay Later / Outstanding'}
             allCreditLabel={t('allPayLater', lang)}
             putBalanceCreditLabel={t('putBalancePayLater', lang)}
             paidVerb={lang === 'bn' ? 'প্রদান' : 'Paid'}
             lang={lang}
             availableBalances={expAvailableBalances}
+            onWarningChange={(w) => setExpWarnings((p) => ({ ...p, payments: w }))}
           />
 
-          <input
-            type="text"
+          <BanglaTextInput
             value={expNote}
-            onChange={(e) => setExpNote(e.target.value)}
+            onChangeValue={setExpNote}
+            lang={lang}
+            domainHint="note"
+            onWarningChange={(w) => setExpWarnings((p) => ({ ...p, note: w }))}
             placeholder={lang === 'bn' ? 'নোট (ঐচ্ছিক)' : 'Note (optional)'}
             className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
           />
@@ -669,7 +753,8 @@ export const CashBalanceView: React.FC<Props> = ({
           <div className="flex gap-2">
             <button
               type="submit"
-              className="min-h-[44px] px-5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-semibold cursor-pointer"
+              disabled={hasExpBanglaWarning}
+              className="min-h-[48px] px-6 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-sm font-bold shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {editingExpId ? t('save', lang) : lang === 'bn' ? 'ব্যয় সংরক্ষণ করুন' : 'Save Expense'}
             </button>
@@ -745,13 +830,14 @@ export const CashBalanceView: React.FC<Props> = ({
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {lang === 'bn' ? 'পরিমাণ' : 'Amount'}
                 </label>
-                <input
-                  type="number"
+                <LocalizedNumberInput
                   min="0.01"
                   step="any"
                   required
                   value={trAmount}
-                  onChange={(e) => setTrAmount(e.target.value)}
+                  onChangeValue={setTrAmount}
+                  lang={lang}
+                  onWarningChange={setTrAmountWarning}
                   className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
                 />
               </div>
@@ -761,6 +847,7 @@ export const CashBalanceView: React.FC<Props> = ({
                 </label>
                 <DateInput
                   required
+                  lang={lang}
                   ariaLabel={t('date', lang)}
                   value={trDate}
                   onChange={setTrDate}
@@ -770,7 +857,8 @@ export const CashBalanceView: React.FC<Props> = ({
             </div>
             <button
               type="submit"
-              className="min-h-[44px] px-5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-sm font-semibold cursor-pointer"
+              disabled={lang === 'bn' && trAmountWarning}
+              className="min-h-[48px] px-6 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-sm font-bold shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               {lang === 'bn' ? 'ট্রান্সফার সম্পন্ন করুন' : 'Record Transfer'}
             </button>
@@ -780,7 +868,7 @@ export const CashBalanceView: React.FC<Props> = ({
                 {monthSnapshot.transfers.map((tr) => (
                   <div key={tr.id} className="flex items-center justify-between gap-2 py-1">
                     <span>
-                      {formatDateDDMMYYYY(tr.date)} · {accountOptions.find((a) => a.id === tr.fromAccount)?.label} →{' '}
+                      {formatDateDDMMYYYY(tr.date, lang)} · {accountOptions.find((a) => a.id === tr.fromAccount)?.label} →{' '}
                       {accountOptions.find((a) => a.id === tr.toAccount)?.label}
                     </span>
                     <div className="flex items-center gap-2">
@@ -788,7 +876,7 @@ export const CashBalanceView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteTransfer(tr.id)}
-                        aria-label={`Delete transfer ${tr.amount}`}
+                        aria-label={`${lang === 'bn' ? 'ট্রান্সফার মুছুন' : 'Delete transfer'} ${formatBDT(tr.amount, lang)}`}
                         className="text-red-600 hover:bg-red-50 rounded p-1.5 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -816,7 +904,7 @@ export const CashBalanceView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowAdjModal(true)}
-                className="text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-lg border-2 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-bold shadow-xs hover:brightness-95 cursor-pointer transition-all"
               >
                 + {lang === 'bn' ? 'সমন্বয় যোগ' : 'Add Adjustment'}
               </button>
@@ -839,10 +927,10 @@ export const CashBalanceView: React.FC<Props> = ({
                     >
                       <div className="min-w-0">
                         <div className="font-medium text-[var(--text-primary)] truncate">
-                          {adj.reason}
+                          {localizeLedgerText(adj.reason, lang, 'note')}
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)]">
-                          {formatDateDDMMYYYY(adj.date)} · {accLabel}
+                          {formatDateDDMMYYYY(adj.date, lang)} · {accLabel}
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -857,7 +945,7 @@ export const CashBalanceView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onDeleteAdjustment(adj.id)}
-                          aria-label={`Delete adjustment ${adj.reason}`}
+                          aria-label={`${lang === 'bn' ? 'সমন্বয় মুছুন' : 'Delete adjustment'} ${localizeLedgerText(adj.reason, lang, 'note')}`}
                           className="text-red-600 hover:bg-red-50 rounded p-1.5 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -908,9 +996,9 @@ export const CashBalanceView: React.FC<Props> = ({
                   const fullExp = ledger.expenses.find((e) => e.id === item.expenseId);
                   return (
                     <tr key={`${item.expenseId}-${selectedMonth}`}>
-                      <td className="py-2.5 px-4 font-mono-num">{formatDateDDMMYYYY(item.date)}</td>
+                      <td className="py-2.5 px-4 font-mono-num">{formatDateDDMMYYYY(item.date, lang)}</td>
                       <td className="py-2.5 px-4 font-medium">
-                        {item.categoryName}
+                        {getCategoryDisplayName(item.categoryId, item.categoryName)}
                         {item.isAdvancePortion && (
                           <span className="ml-1.5 text-[11px] text-[var(--accent-ink)]">
                             ({lang === 'bn' ? 'অগ্রিম ভাড়া অংশ' : 'Advance Rent portion'})
@@ -934,8 +1022,9 @@ export const CashBalanceView: React.FC<Props> = ({
                               setSettleExpense(fullExp);
                               setSettleAmt(String(item.unpaidAmount));
                               setSettleError('');
+                              setSettleWarning(false);
                             }}
-                            className="mr-2 px-2.5 py-1 rounded-md bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold cursor-pointer"
+                            className="mr-2 min-h-[40px] px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer transition-colors"
                           >
                             {t('makePayment', lang)}
                           </button>
@@ -952,9 +1041,9 @@ export const CashBalanceView: React.FC<Props> = ({
                                 setExpIsAdvanceRent(!!fullExp.isAdvanceRent);
                                 setExpAdvanceMonths(String(fullExp.advanceMonths || 2));
                                 setExpPayments(fullExp.payments);
-                                setExpNote(fullExp.note || '');
+                                setExpNote(fullExp.note ? localizeLedgerText(fullExp.note, lang, 'note') : '');
                               }}
-                              aria-label={`Edit expense ${item.categoryName}`}
+                              aria-label={`${lang === 'bn' ? 'ব্যয় সম্পাদনা' : 'Edit expense'} ${getCategoryDisplayName(item.categoryId, item.categoryName)}`}
                               className="p-1.5 text-[var(--text-secondary)] cursor-pointer"
                             >
                               <Edit2 className="w-4 h-4" />
@@ -962,7 +1051,7 @@ export const CashBalanceView: React.FC<Props> = ({
                             <button
                               type="button"
                               onClick={() => onDeleteExpense(fullExp.id)}
-                              aria-label={`Delete expense ${item.categoryName}`}
+                              aria-label={`${lang === 'bn' ? 'ব্যয় মুছুন' : 'Delete expense'} ${getCategoryDisplayName(item.categoryId, item.categoryName)}`}
                               className="p-1.5 text-red-600 cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
@@ -986,16 +1075,21 @@ export const CashBalanceView: React.FC<Props> = ({
             <div className="divide-y divide-[var(--border-hairline)] text-xs">
               {expenseSettlementsInMonth.map((st) => {
                 const parentExp = ledger.expenses.find((e) => e.id === st.referenceId);
+                const parentCatLabel = parentExp
+                  ? getCategoryDisplayName(parentExp.categoryId, parentExp.categoryName)
+                  : st.note
+                  ? localizeLedgerText(st.note, lang, 'note')
+                  : lang === 'bn' ? 'ব্যয় পরিশোধ' : 'Expense Settlement';
                 const accLabel =
                   accountOptions.find((a) => a.id === st.accountId)?.label || st.accountId;
                 return (
                   <div key={st.id} className="flex items-center justify-between gap-3 py-2">
                     <div className="min-w-0">
                       <span className="font-medium text-[var(--text-primary)]">
-                        {parentExp?.categoryName || st.note || (lang === 'bn' ? 'ব্যয় পরিশোধ' : 'Expense Settlement')}
+                        {parentCatLabel}
                       </span>
                       <span className="text-[var(--text-muted)] ml-2">
-                        {formatDateDDMMYYYY(st.date)} · {accLabel}
+                        {formatDateDDMMYYYY(st.date, lang)} · {accLabel}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1005,7 +1099,7 @@ export const CashBalanceView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteSettlement(st.id)}
-                        aria-label={`Delete expense settlement ${parentExp?.categoryName || st.amount}`}
+                        aria-label={`${lang === 'bn' ? 'ব্যয় পরিশোধ মুছুন' : 'Delete expense settlement'} ${parentCatLabel}`}
                         className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1037,61 +1131,77 @@ export const CashBalanceView: React.FC<Props> = ({
             <form onSubmit={handleSaveOpeningSubmit} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium mb-1">{t('cash', lang)}</label>
-                <input
-                  type="number"
+                <LocalizedNumberInput
                   min="0"
                   step="any"
                   value={openDraft.cash || ''}
-                  onChange={(e) => setOpenDraft({ ...openDraft, cash: Number(e.target.value) || 0 })}
+                  onChangeValue={(val) =>
+                    setOpenDraft({ ...openDraft, cash: Number(val) || 0 })
+                  }
+                  lang={lang}
+                  onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, cash: w }))}
                   className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
                 />
-                <input
-                  type="text"
-                  value={openDraft.cashNote || ''}
-                  onChange={(e) => setOpenDraft({ ...openDraft, cashNote: e.target.value })}
-                  placeholder={lang === 'bn' ? 'উৎস / নোট (ঐচ্ছিক)' : 'Source / note (optional)'}
-                  className="mt-1.5 w-full min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs"
-                />
+                <div className="mt-1.5">
+                  <BanglaTextInput
+                    value={openDraft.cashNote || ''}
+                    onChangeValue={(val) => setOpenDraft({ ...openDraft, cashNote: val })}
+                    lang={lang}
+                    domainHint="note"
+                    onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, cashNote: w }))}
+                    placeholder={lang === 'bn' ? 'উৎস / নোট (ঐচ্ছিক)' : 'Source / note (optional)'}
+                    className="w-full min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium mb-1">{t('bank', lang)}</label>
-                <input
-                  type="number"
+                <LocalizedNumberInput
                   min="0"
                   step="any"
                   value={openDraft.bank || ''}
-                  onChange={(e) => setOpenDraft({ ...openDraft, bank: Number(e.target.value) || 0 })}
+                  onChangeValue={(val) =>
+                    setOpenDraft({ ...openDraft, bank: Number(val) || 0 })
+                  }
+                  lang={lang}
+                  onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, bank: w }))}
                   className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium mb-1">{t('bkash', lang)}</label>
-                <input
-                  type="number"
+                <LocalizedNumberInput
                   min="0"
                   step="any"
                   value={openDraft.bkash || ''}
-                  onChange={(e) => setOpenDraft({ ...openDraft, bkash: Number(e.target.value) || 0 })}
+                  onChangeValue={(val) =>
+                    setOpenDraft({ ...openDraft, bkash: Number(val) || 0 })
+                  }
+                  lang={lang}
+                  onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, bkash: w }))}
                   className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
                 />
               </div>
               {enabledOtherMfs.map((m) => (
                 <div key={m.id}>
-                  <label className="block text-xs font-medium mb-1">{m.name}</label>
-                  <input
-                    type="number"
+                  <label className="block text-xs font-medium mb-1">
+                    {lang === 'bn' && m.nameBn ? m.nameBn : m.name}
+                  </label>
+                  <LocalizedNumberInput
                     min="0"
                     step="any"
                     value={openDraft.otherMfs?.[m.id]?.amount || ''}
-                    onChange={(e) =>
+                    onChangeValue={(val) =>
                       setOpenDraft({
                         ...openDraft,
                         otherMfs: {
                           ...openDraft.otherMfs,
-                          [m.id]: { amount: Number(e.target.value) || 0 },
+                          [m.id]: { amount: Number(val) || 0 },
                         },
                       })
                     }
+                    lang={lang}
+                    onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, [m.id]: w }))}
                     className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
                   />
                 </div>
@@ -1099,7 +1209,8 @@ export const CashBalanceView: React.FC<Props> = ({
               <div className="flex flex-col sm:flex-row gap-2 pt-1">
                 <button
                   type="submit"
-                  className="flex-1 min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                  disabled={hasOpenBanglaWarning}
+                  className="flex-1 min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {t('save', lang)}
                 </button>
@@ -1119,7 +1230,7 @@ export const CashBalanceView: React.FC<Props> = ({
                   }}
                   className="min-h-[44px] px-4 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 cursor-pointer"
                 >
-                  {lang === 'bn' ? 'সব ০-তে রিসেট করুন' : 'Clear / Reset'}
+                  {lang === 'bn' ? `সব ${formatNumber(0, lang)}-তে রিসেট করুন` : 'Clear / Reset'}
                 </button>
               </div>
             </form>
@@ -1133,7 +1244,12 @@ export const CashBalanceView: React.FC<Props> = ({
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">{t('balanceAdjustments', lang)}</h3>
-              <button type="button" onClick={() => setShowAdjModal(false)} className="p-1">
+              <button
+                type="button"
+                onClick={() => setShowAdjModal(false)}
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
+                className="p-1 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1149,33 +1265,38 @@ export const CashBalanceView: React.FC<Props> = ({
                   </option>
                 ))}
               </select>
-              <input
-                type="number"
+              <LocalizedNumberInput
                 step="any"
                 required
                 value={adjAmount}
-                onChange={(e) => setAdjAmount(e.target.value)}
+                onChangeValue={setAdjAmount}
+                lang={lang}
+                onWarningChange={(w) => setAdjWarnings((p) => ({ ...p, amount: w }))}
                 placeholder={lang === 'bn' ? 'সমন্বয় পরিমাণ (+ বা -)' : 'Amount (+ to add, - to deduct)'}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
               />
               <DateInput
                 required
+                lang={lang}
                 ariaLabel={t('date', lang)}
                 value={adjDate}
                 onChange={setAdjDate}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
               />
-              <input
-                type="text"
+              <BanglaTextInput
                 required
                 value={adjReason}
-                onChange={(e) => setAdjReason(e.target.value)}
+                onChangeValue={setAdjReason}
+                lang={lang}
+                domainHint="note"
+                onWarningChange={(w) => setAdjWarnings((p) => ({ ...p, reason: w }))}
                 placeholder={lang === 'bn' ? 'সমন্বয়ের কারণ লিখুন *' : 'Reason for adjustment *'}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
               />
               <button
                 type="submit"
-                className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                disabled={hasAdjBanglaWarning}
+                className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {t('save', lang)}
               </button>
@@ -1192,7 +1313,12 @@ export const CashBalanceView: React.FC<Props> = ({
               <h3 className="text-base font-bold">
                 {lang === 'bn' ? 'ব্যয়ের খাত পরিচালনা' : 'Manage Expense Categories'}
               </h3>
-              <button type="button" onClick={() => setShowCatModal(false)} className="p-1">
+              <button
+                type="button"
+                onClick={() => setShowCatModal(false)}
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
+                className="p-1 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -1206,7 +1332,7 @@ export const CashBalanceView: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => handleDeleteCategory(c.id)}
-                    aria-label={`Remove ${c.name}`}
+                    aria-label={`${lang === 'bn' ? 'মুছুন' : 'Remove'} ${lang === 'bn' ? c.nameBn : c.name}`}
                     className="p-1 text-red-600 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1214,17 +1340,22 @@ export const CashBalanceView: React.FC<Props> = ({
                 </div>
               ))}
             </div>
-            <form onSubmit={handleAddCategory} className="flex gap-2">
-              <input
-                type="text"
-                value={newCatName}
-                onChange={(e) => setNewCatName(e.target.value)}
-                placeholder={lang === 'bn' ? 'নতুন খাতের নাম' : 'New category name'}
-                className="flex-1 min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
-              />
+            <form onSubmit={handleAddCategory} className="flex gap-2 items-start">
+              <div className="flex-1 min-w-0">
+                <BanglaTextInput
+                  value={newCatName}
+                  onChangeValue={setNewCatName}
+                  lang={lang}
+                  domainHint="business"
+                  onWarningChange={setCatWarning}
+                  placeholder={lang === 'bn' ? 'নতুন খাতের নাম' : 'New category name'}
+                  className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                />
+              </div>
               <button
                 type="submit"
-                className="min-h-[42px] px-4 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold inline-flex items-center gap-1 cursor-pointer"
+                disabled={lang === 'bn' && catWarning}
+                className="min-h-[42px] px-4 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
               >
                 <Plus className="w-4 h-4" />
                 <span>{lang === 'bn' ? 'যোগ' : 'Add'}</span>
@@ -1239,14 +1370,17 @@ export const CashBalanceView: React.FC<Props> = ({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-sm rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">{t('makePayment', lang)} · {settleExpense.categoryName}</h3>
+              <h3 className="text-base font-bold">
+                {t('makePayment', lang)} · {getCategoryDisplayName(settleExpense.categoryId, settleExpense.categoryName)}
+              </h3>
               <button
                 type="button"
                 onClick={() => {
                   setSettleExpense(null);
                   setSettleError('');
+                  setSettleWarning(false);
                 }}
-                aria-label="Close"
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-1 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1265,16 +1399,17 @@ export const CashBalanceView: React.FC<Props> = ({
                 <label className="block text-xs font-medium mb-1">
                   {lang === 'bn' ? 'পরিমাণ' : 'Amount'} *
                 </label>
-                <input
-                  type="number"
+                <LocalizedNumberInput
                   min="0.01"
                   step="any"
                   required
                   value={settleAmt}
-                  onChange={(e) => {
-                    setSettleAmt(e.target.value);
+                  onChangeValue={(val) => {
+                    setSettleAmt(val);
                     if (settleError) setSettleError('');
                   }}
+                  lang={lang}
+                  onWarningChange={setSettleWarning}
                   className={`w-full min-h-[44px] px-3 rounded-lg border font-mono-num text-sm ${
                     settleDeficit ? 'border-red-400' : 'border-[var(--border-hairline)]'
                   }`}
@@ -1310,6 +1445,7 @@ export const CashBalanceView: React.FC<Props> = ({
                 <label className="block text-xs font-medium mb-1">{t('date', lang)}</label>
                 <DateInput
                   required
+                  lang={lang}
                   ariaLabel={t('date', lang)}
                   value={settleDate}
                   onChange={(nextIso) => {
@@ -1350,7 +1486,8 @@ export const CashBalanceView: React.FC<Props> = ({
               )}
               <button
                 type="submit"
-                className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                disabled={lang === 'bn' && settleWarning}
+                className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {t('save', lang)}
               </button>

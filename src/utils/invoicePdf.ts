@@ -1,4 +1,6 @@
 import type { BusinessProfile, Language } from '../types/ledger';
+import { toBanglaDigits } from './banglaInput';
+import { localizeLedgerText } from './bilingualEngine';
 import { formatDateDDMMYYYY } from './dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from './i18n';
 import {
@@ -6,6 +8,7 @@ import {
   ConsolidatedInvoice,
   paginateInvoiceItems,
 } from './invoice';
+import { getUnitDisplayLabel } from './units';
 
 function escapeHtml(text: string): string {
   return text
@@ -18,8 +21,18 @@ function escapeHtml(text: string): string {
 
 function getAddressLabel(
   addressType: ConsolidatedInvoice['partyAddressType'],
-  kind: ConsolidatedInvoice['kind']
+  kind: ConsolidatedInvoice['kind'],
+  lang: Language
 ): string {
+  if (lang === 'bn') {
+    if (addressType === 'entity') {
+      return kind === 'sale' ? 'ক্রেতার প্রতিষ্ঠানের ঠিকানা' : 'সরবরাহকারীর প্রতিষ্ঠানের ঠিকানা';
+    }
+    if (addressType === 'home') {
+      return kind === 'sale' ? 'ক্রেতার বাসার ঠিকানা' : 'সরবরাহকারীর বাসার ঠিকানা';
+    }
+    return kind === 'sale' ? 'ক্রেতার ঠিকানা' : 'সরবরাহকারীর ঠিকানা';
+  }
   if (addressType === 'entity') {
     return kind === 'sale' ? 'Customer Entity Address' : 'Supplier Entity Address';
   }
@@ -33,10 +46,11 @@ function getAddressLabel(
  * Generates and downloads an A4 (210 × 297 mm) PDF invoice with crisp vector-like
  * rasterized rendering via html2canvas-pro + jsPDF, supporting:
  *   - Bangla + BDT (৳) glyphs reliably
+ *   - Full Bangla localization when lang === 'bn'
  *   - Clean white background and accounting layout
  *   - Strict 5-column item table: SL | Product Name | Quantity | Unit Price | Total
  *   - Multi-page overflow with repeated table headings on page 2+
- *   - "Prepared by AccountsEZ" footer attribution on every page
+ *   - Footer attribution on every page
  */
 export async function downloadConsolidatedInvoicePdf(params: {
   invoice: ConsolidatedInvoice;
@@ -45,6 +59,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
   lang: Language;
 }): Promise<string> {
   const { invoice, invoiceNumber, businessProfile, lang } = params;
+  const isBn = lang === 'bn';
 
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import('html2canvas-pro'),
@@ -55,21 +70,58 @@ export async function downloadConsolidatedInvoicePdf(params: {
     await document.fonts.ready.catch(() => {});
   }
 
-  const businessName = businessProfile.businessName?.trim() || 'Business Ledger';
+  const rawBusinessName =
+    businessProfile.businessName?.trim() ||
+    (isBn ? 'ব্যবসায়িক হিসাব খাতা' : 'Business Ledger');
+  const businessName = localizeLedgerText(rawBusinessName, lang, 'business');
   const businessPhone = businessProfile.phone?.trim() || '';
   const businessEmail = businessProfile.email?.trim() || '';
-  const businessAddress = businessProfile.address?.trim() || '';
+  const businessAddress = businessProfile.address?.trim()
+    ? localizeLedgerText(businessProfile.address.trim(), lang, 'address')
+    : '';
+  const displayPartyName = localizeLedgerText(invoice.partyName, lang, 'person');
+  const displayPartyEntity = invoice.partyEntity
+    ? localizeLedgerText(invoice.partyEntity, lang, 'business')
+    : '';
+  const displayPartyAddress = invoice.partyAddress
+    ? localizeLedgerText(invoice.partyAddress, lang, 'address')
+    : '';
   const isSale = invoice.kind === 'sale';
-  const docTitle = isSale ? 'SALES INVOICE' : 'PURCHASE INVOICE';
-  const partyRoleTitle = isSale ? 'BILL TO (CUSTOMER)' : 'SUPPLIER DETAILS';
-  const partyNameLabel = isSale ? 'Customer Name' : 'Supplier Name';
-  const formattedDate = formatDateDDMMYYYY(invoice.date);
+  const docTitle = isBn
+    ? isSale
+      ? 'বিক্রয় ইনভয়েস'
+      : 'ক্রয় ইনভয়েস'
+    : isSale
+    ? 'SALES INVOICE'
+    : 'PURCHASE INVOICE';
+  const partyRoleTitle = isBn
+    ? isSale
+      ? 'ক্রেতার বিবরণ'
+      : 'সরবরাহকারীর বিবরণ'
+    : isSale
+    ? 'BILL TO (CUSTOMER)'
+    : 'SUPPLIER DETAILS';
+  const partyNameLabel = isBn
+    ? isSale
+      ? 'ক্রেতার নাম'
+      : 'সরবরাহকারীর নাম'
+    : isSale
+    ? 'Customer Name'
+    : 'Supplier Name';
+  const formattedDate = formatDateDDMMYYYY(invoice.date, lang);
+  const displayInvoiceNumber = isBn ? toBanglaDigits(invoiceNumber) : invoiceNumber;
+  const displayBusinessPhone = isBn ? toBanglaDigits(businessPhone) : businessPhone;
+  const displayPartyPhone = invoice.partyPhone
+    ? isBn
+      ? toBanglaDigits(invoice.partyPhone)
+      : invoice.partyPhone
+    : '';
 
   const pages = paginateInvoiceItems(invoice.items, 11, 16);
   const totalPages = pages.length;
 
   const ps = invoice.paymentSummary;
-  const verb = isSale ? 'Received' : 'Paid';
+  const verb = isBn ? (isSale ? 'গ্রহণ' : 'প্রদান') : isSale ? 'Received' : 'Paid';
   const mfsAccounts = businessProfile.mfsAccounts || [];
   const paymentRows: Array<{
     label: string;
@@ -78,13 +130,22 @@ export async function downloadConsolidatedInvoicePdf(params: {
   }> = [];
 
   if (ps.cash > 0 || ps.immediateTotal === 0) {
-    paymentRows.push({ label: `Cash ${verb}`, value: formatBDT(ps.cash, lang) });
+    paymentRows.push({
+      label: isBn ? `নগদ ${verb}` : `Cash ${verb}`,
+      value: formatBDT(ps.cash, lang),
+    });
   }
   if (ps.bank > 0) {
-    paymentRows.push({ label: `Bank ${verb}`, value: formatBDT(ps.bank, lang) });
+    paymentRows.push({
+      label: isBn ? `ব্যাংক ${verb}` : `Bank ${verb}`,
+      value: formatBDT(ps.bank, lang),
+    });
   }
   if (ps.bkash > 0) {
-    paymentRows.push({ label: `bKash ${verb}`, value: formatBDT(ps.bkash, lang) });
+    paymentRows.push({
+      label: isBn ? `বিকাশ ${verb}` : `bKash ${verb}`,
+      value: formatBDT(ps.bkash, lang),
+    });
   }
   for (const [mfsId, amt] of Object.entries(ps.otherMfs)) {
     if (amt > 0) {
@@ -100,49 +161,73 @@ export async function downloadConsolidatedInvoicePdf(params: {
   ].filter((v) => v > 0).length;
   if (activeInstantChannels > 1) {
     paymentRows.push({
-      label: `Total ${verb}`,
+      label: isBn ? `মোট ${verb}` : `Total ${verb}`,
       value: formatBDT(ps.immediateTotal, lang),
       tone: 'green',
     });
   }
   paymentRows.push({
-    label: isSale ? 'Payments Due' : 'Accounts Payable',
+    label: isBn
+      ? isSale
+        ? 'বকেয়া পাওনা'
+        : 'বকেয়া দেনা'
+      : isSale
+      ? 'Payments Due'
+      : 'Accounts Payable',
     value: formatBDT(ps.credit, lang),
     tone: ps.credit > 0 ? 'amber' : undefined,
   });
   if (ps.credit > 0 && ps.expectedDates.length > 0) {
     paymentRows.push({
-      label: 'Expected Date to Pay',
-      value: ps.expectedDates.map((d) => formatDateDDMMYYYY(d)).join(', '),
+      label: isBn ? 'পরিশোধের সম্ভাব্য তারিখ' : 'Expected Date to Pay',
+      value: ps.expectedDates.map((d) => formatDateDDMMYYYY(d, lang)).join(', '),
       tone: 'strong',
     });
   }
 
   const partyRows: Array<{ label: string; value: string }> = [
-    { label: partyNameLabel, value: invoice.partyName },
+    { label: partyNameLabel, value: displayPartyName },
   ];
-  if (invoice.partyEntity) {
+  if (displayPartyEntity) {
     partyRows.push({
-      label: isSale ? 'Entity / Business' : 'Supplier Business',
-      value: invoice.partyEntity,
+      label: isBn
+        ? isSale
+          ? 'প্রতিষ্ঠানের নাম'
+          : 'সরবরাহকারীর প্রতিষ্ঠান'
+        : isSale
+        ? 'Entity / Business'
+        : 'Supplier Business',
+      value: displayPartyEntity,
     });
   }
-  if (invoice.partyPhone) {
+  if (displayPartyPhone) {
     partyRows.push({
-      label: isSale ? 'Customer Phone' : 'Supplier Phone',
-      value: invoice.partyPhone,
+      label: isBn
+        ? isSale
+          ? 'ক্রেতার মোবাইল'
+          : 'সরবরাহকারীর মোবাইল'
+        : isSale
+        ? 'Customer Phone'
+        : 'Supplier Phone',
+      value: displayPartyPhone,
     });
   }
   if (invoice.partyEmail) {
     partyRows.push({
-      label: isSale ? 'Customer Email' : 'Supplier Email',
+      label: isBn
+        ? isSale
+          ? 'ক্রেতার ইমেইল'
+          : 'সরবরাহকারীর ইমেইল'
+        : isSale
+        ? 'Customer Email'
+        : 'Supplier Email',
       value: invoice.partyEmail,
     });
   }
-  if (invoice.partyAddress) {
+  if (displayPartyAddress) {
     partyRows.push({
-      label: getAddressLabel(invoice.partyAddressType, invoice.kind),
-      value: invoice.partyAddress,
+      label: getAddressLabel(invoice.partyAddressType, invoice.kind, lang),
+      value: displayPartyAddress,
     });
   }
 
@@ -178,36 +263,36 @@ export async function downloadConsolidatedInvoicePdf(params: {
               </div>
               ${
                 businessAddress
-                  ? `<div style="margin-top:4px;font-size:11.5px;color:#475569;font-weight:500;line-height:1.35;">Address: ${escapeHtml(businessAddress)}</div>`
+                  ? `<div style="margin-top:4px;font-size:11.5px;color:#475569;font-weight:500;line-height:1.35;">${isBn ? 'ঠিকানা:' : 'Address:'} ${escapeHtml(businessAddress)}</div>`
                   : ''
               }
               ${
-                businessPhone
-                  ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">Phone: ${escapeHtml(businessPhone)}</div>`
+                displayBusinessPhone
+                  ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">${isBn ? 'মোবাইল:' : 'Phone:'} ${escapeHtml(displayBusinessPhone)}</div>`
                   : ''
               }
               ${
                 businessEmail
-                  ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">Email: ${escapeHtml(businessEmail)}</div>`
+                  ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">${isBn ? 'ইমেইল:' : 'Email:'} ${escapeHtml(businessEmail)}</div>`
                   : ''
               }
             </div>
             <div style="text-align:right;">
-              <div style="display:inline-block;padding:5px 12px;border-radius:6px;background:#ECFDF3;border:1px solid #BBF7D0;color:#0D6E30;font-size:12px;font-weight:800;letter-spacing:0.08em;">
+              <div style="display:inline-block;padding:5px 12px;border-radius:6px;background:#ECFDF3;border:1px solid #BBF7D0;color:#0D6E30;font-size:12px;font-weight:800;letter-spacing:${isBn ? '0' : '0.08em'};">
                 ${docTitle}
               </div>
               <div style="margin-top:8px;font-size:13px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">
-                ${escapeHtml(invoiceNumber)}
+                ${escapeHtml(displayInvoiceNumber)}
               </div>
               <div style="margin-top:2px;font-size:11.5px;color:#475569;font-variant-numeric:tabular-nums;">
-                Date: ${escapeHtml(formattedDate)}
+                ${isBn ? 'তারিখ:' : 'Date:'} ${escapeHtml(formattedDate)}
               </div>
             </div>
           </div>
 
           <div style="display:grid;grid-template-columns:1.35fr 0.9fr;gap:14px;margin-bottom:18px;">
             <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;">
-              <div style="font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:0.07em;text-transform:uppercase;margin-bottom:7px;">
+              <div style="font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};margin-bottom:7px;">
                 ${partyRoleTitle}
               </div>
               <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
@@ -223,25 +308,25 @@ export async function downloadConsolidatedInvoicePdf(params: {
               </table>
             </div>
             <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;">
-              <div style="font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:0.07em;text-transform:uppercase;margin-bottom:7px;">
-                INVOICE DETAILS
+              <div style="font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};margin-bottom:7px;">
+                ${isBn ? 'ইনভয়েসের তথ্য' : 'INVOICE DETAILS'}
               </div>
               <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
                 <tr>
-                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">Invoice No:</td>
-                  <td style="padding:2px 0;color:#0F172A;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(invoiceNumber)}</td>
+                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">${isBn ? 'ইনভয়েস নং:' : 'Invoice No:'}</td>
+                  <td style="padding:2px 0;color:#0F172A;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(displayInvoiceNumber)}</td>
                 </tr>
                 <tr>
-                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">Invoice Date:</td>
+                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">${isBn ? 'ইনভয়েস তারিখ:' : 'Invoice Date:'}</td>
                   <td style="padding:2px 0;color:#0F172A;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(formattedDate)}</td>
                 </tr>
                 <tr>
-                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">Items Count:</td>
-                  <td style="padding:2px 0;color:#0F172A;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;">${invoice.items.length}</td>
+                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">${isBn ? 'মোট পণ্য:' : 'Items Count:'}</td>
+                  <td style="padding:2px 0;color:#0F172A;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;">${escapeHtml(formatNumber(invoice.items.length, lang))}</td>
                 </tr>
                 <tr>
-                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">Currency:</td>
-                  <td style="padding:2px 0;color:#0F172A;font-weight:600;text-align:right;">BDT (৳)</td>
+                  <td style="padding:2px 8px 2px 0;color:#64748B;font-weight:500;">${isBn ? 'মুদ্রা:' : 'Currency:'}</td>
+                  <td style="padding:2px 0;color:#0F172A;font-weight:600;text-align:right;">${isBn ? 'টাকা (৳)' : 'BDT (৳)'}</td>
                 </tr>
               </table>
             </div>
@@ -252,13 +337,13 @@ export async function downloadConsolidatedInvoicePdf(params: {
             <div>
               <div style="font-size:15px;font-weight:800;color:#0F172A;">${escapeHtml(businessName)}</div>
               <div style="font-size:11px;color:#475569;margin-top:2px;">
-                ${escapeHtml(partyNameLabel)}: <strong style="color:#0F172A;">${escapeHtml(invoice.partyName)}</strong>
+                ${escapeHtml(partyNameLabel)}: <strong style="color:#0F172A;">${escapeHtml(displayPartyName)}</strong>
               </div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:11px;font-weight:800;color:#0D6E30;letter-spacing:0.06em;">${docTitle} (CONT.)</div>
+              <div style="font-size:11px;font-weight:800;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.06em'};">${docTitle} ${isBn ? '(চলমান)' : '(CONT.)'}</div>
               <div style="font-size:11px;color:#475569;margin-top:2px;font-variant-numeric:tabular-nums;">
-                ${escapeHtml(invoiceNumber)} · ${escapeHtml(formattedDate)}
+                ${escapeHtml(displayInvoiceNumber)} · ${escapeHtml(formattedDate)}
               </div>
             </div>
           </div>
@@ -267,13 +352,20 @@ export async function downloadConsolidatedInvoicePdf(params: {
       const tableRowsHtml = pageItems
         .map((item, idx) => {
           const zebra = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
-          const qtyStr = item.unit
-            ? `${formatNumber(item.quantity, lang)} ${item.unit}`
+          const displayUnit = getUnitDisplayLabel(item.unit, lang);
+          const qtyStr = displayUnit
+            ? `${formatNumber(item.quantity, lang)} ${displayUnit}`
             : formatNumber(item.quantity, lang);
+          const displayProductName =
+            item.productName === 'Item'
+              ? isBn
+                ? 'পণ্য'
+                : 'Item'
+              : localizeLedgerText(item.productName, lang, 'product');
           return `
             <tr style="background:${zebra};">
-              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#475569;text-align:center;font-variant-numeric:tabular-nums;width:44px;">${item.sl}</td>
-              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;font-weight:600;word-break:break-word;">${escapeHtml(item.productName)}</td>
+              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#475569;text-align:center;font-variant-numeric:tabular-nums;width:44px;">${escapeHtml(formatNumber(item.sl, lang))}</td>
+              <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;font-weight:600;word-break:break-word;">${escapeHtml(displayProductName)}</td>
               <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtml(qtyStr)}</td>
               <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(item.unitPrice, lang))}</td>
               <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#0F172A;text-align:right;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(item.totalPrice, lang))}</td>
@@ -286,8 +378,8 @@ export async function downloadConsolidatedInvoicePdf(params: {
         ? `
           <div style="display:grid;grid-template-columns:1fr 270px;gap:16px;align-items:start;margin-top:16px;">
             <div style="border:1px solid #CBD5E1;border-radius:8px;overflow:hidden;background:#FFFFFF;">
-              <div style="padding:7px 12px;font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:0.07em;text-transform:uppercase;background:#F8FAFC;border-bottom:1px solid #E2E8F0;">
-                PAYMENT SUMMARY
+              <div style="padding:7px 12px;font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};background:#F8FAFC;border-bottom:1px solid #E2E8F0;">
+                ${isBn ? 'পেমেন্ট সারসংক্ষেপ' : 'PAYMENT SUMMARY'}
               </div>
               <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
                 ${paymentRows
@@ -323,11 +415,11 @@ export async function downloadConsolidatedInvoicePdf(params: {
             </div>
             <div style="border:1px solid #CBD5E1;border-radius:8px;overflow:hidden;background:#FFFFFF;">
               <div style="display:flex;justify-content:space-between;padding:8px 12px;font-size:12px;border-bottom:1px solid #E2E8F0;background:#F8FAFC;">
-                <span style="color:#475569;font-weight:500;">Subtotal</span>
+                <span style="color:#475569;font-weight:500;">${isBn ? 'উপ-মোট' : 'Subtotal'}</span>
                 <span style="color:#0F172A;font-weight:600;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.subtotal, lang))}</span>
               </div>
               <div style="display:flex;justify-content:space-between;padding:10px 12px;font-size:14px;background:#ECFDF3;">
-                <span style="color:#0D6E30;font-weight:800;">Grand Total</span>
+                <span style="color:#0D6E30;font-weight:800;">${isBn ? 'সর্বমোট' : 'Grand Total'}</span>
                 <span style="color:#0D6E30;font-weight:800;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.grandTotal, lang))}</span>
               </div>
             </div>
@@ -353,11 +445,11 @@ export async function downloadConsolidatedInvoicePdf(params: {
           <table style="width:100%;border-collapse:collapse;border:1px solid #CBD5E1;font-size:12px;">
             <thead>
               <tr style="background:#0D6E30;color:#FFFFFF;">
-                <th style="padding:9px 10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:0.04em;width:44px;">SL</th>
-                <th style="padding:9px 10px;text-align:left;font-weight:700;font-size:11px;letter-spacing:0.04em;">Product Name</th>
-                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:0.04em;">Quantity</th>
-                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:0.04em;">Unit Price</th>
-                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:0.04em;">Total</th>
+                <th style="padding:9px 10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:${isBn ? '0' : '0.04em'};width:44px;">${isBn ? 'ক্রমিক' : 'SL'}</th>
+                <th style="padding:9px 10px;text-align:left;font-weight:700;font-size:11px;letter-spacing:${isBn ? '0' : '0.04em'};">${isBn ? 'পণ্যের নাম' : 'Product Name'}</th>
+                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:${isBn ? '0' : '0.04em'};">${isBn ? 'পরিমাণ' : 'Quantity'}</th>
+                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:${isBn ? '0' : '0.04em'};">${isBn ? 'একক মূল্য' : 'Unit Price'}</th>
+                <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:${isBn ? '0' : '0.04em'};">${isBn ? 'মোট' : 'Total'}</th>
               </tr>
             </thead>
             <tbody>
@@ -369,12 +461,20 @@ export async function downloadConsolidatedInvoicePdf(params: {
 
         <div style="padding-top:14px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
           <div>
-            Prepared by
-            <span style="color:#0D6E30;margin-left:3px;white-space:nowrap;">
-              <span style="font-family:'Tropika Scripts','Kaushan Script','Brush Script MT',cursive;font-weight:400;font-size:15px;">Accounts</span><span style="font-family:'Canva Sans','Plus Jakarta Sans',system-ui,sans-serif;font-weight:800;font-size:13px;letter-spacing:-0.02em;margin-left:1px;">EZ</span>
-            </span>
+            ${
+              isBn
+                ? `প্রস্তুতকারক <span style="color:#0D6E30;font-weight:700;margin-left:3px;">একাউন্টস ইজি</span>`
+                : `Prepared by
+                  <span style="color:#0D6E30;margin-left:3px;white-space:nowrap;">
+                    <span style="font-family:'Tropika Scripts','Kaushan Script','Brush Script MT',cursive;font-weight:400;font-size:15px;">Accounts</span><span style="font-family:'Canva Sans','Plus Jakarta Sans',system-ui,sans-serif;font-weight:800;font-size:13px;letter-spacing:-0.02em;margin-left:1px;">EZ</span>
+                  </span>`
+            }
           </div>
-          <div style="font-variant-numeric:tabular-nums;">Page ${pageIdx + 1} of ${totalPages}</div>
+          <div style="font-variant-numeric:tabular-nums;">${
+            isBn
+              ? `পৃষ্ঠা ${formatNumber(pageIdx + 1, 'bn')} / ${formatNumber(totalPages, 'bn')}`
+              : `Page ${pageIdx + 1} of ${totalPages}`
+          }</div>
         </div>
       `;
 
@@ -394,7 +494,12 @@ export async function downloadConsolidatedInvoicePdf(params: {
       pdf.addImage(imgData, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
     }
 
-    const fileName = buildInvoicePdfFileName(invoiceNumber, invoice.partyName, invoice.date);
+    const fileName = buildInvoicePdfFileName(
+      invoiceNumber,
+      invoice.partyName,
+      invoice.date,
+      lang
+    );
     pdf.save(fileName);
     return fileName;
   } finally {

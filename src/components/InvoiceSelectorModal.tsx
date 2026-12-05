@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { FileDown, Search, X } from 'lucide-react';
 import type { Language } from '../types/ledger';
+import { normalizeBanglaNFC, toBanglaDigits } from '../utils/banglaInput';
+import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY } from '../utils/dateDhaka';
-import { formatBDT } from '../utils/i18n';
+import { formatBDT, formatNumber } from '../utils/i18n';
 import type { ConsolidatedInvoice } from '../utils/invoice';
+import { BanglaTextInput } from './BanglaInputs';
 
 interface Props {
   invoices: ConsolidatedInvoice[];
@@ -25,16 +28,33 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
   const [query, setQuery] = useState('');
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = normalizeBanglaNFC(query).trim().toLowerCase();
     if (!q) return invoices;
     return invoices.filter((inv) => {
-      const dateStr = formatDateDDMMYYYY(inv.date).toLowerCase();
+      const dateStrEn = formatDateDDMMYYYY(inv.date, 'en').toLowerCase();
+      const dateStrBn = formatDateDDMMYYYY(inv.date, 'bn').toLowerCase();
+      const invNum = (inv.invoiceNumber || '').toLowerCase();
+      const invNumBn = toBanglaDigits(invNum);
+      const nameCandidates = [
+        inv.partyName,
+        localizeLedgerText(inv.partyName, 'en', 'person'),
+        localizeLedgerText(inv.partyName, 'bn', 'person'),
+      ];
+      const entityCandidates = inv.partyEntity
+        ? [
+            inv.partyEntity,
+            localizeLedgerText(inv.partyEntity, 'en', 'business'),
+            localizeLedgerText(inv.partyEntity, 'bn', 'business'),
+          ]
+        : [];
       return (
-        inv.partyName.toLowerCase().includes(q) ||
-        (inv.partyEntity || '').toLowerCase().includes(q) ||
-        dateStr.includes(q) ||
+        nameCandidates.some((n) => normalizeBanglaNFC(n).toLowerCase().includes(q)) ||
+        entityCandidates.some((e) => normalizeBanglaNFC(e).toLowerCase().includes(q)) ||
+        dateStrEn.includes(q) ||
+        dateStrBn.includes(q) ||
         inv.date.includes(q) ||
-        (inv.invoiceNumber || '').toLowerCase().includes(q)
+        invNum.includes(q) ||
+        invNumBn.includes(q)
       );
     });
   }, [invoices, query]);
@@ -70,7 +90,7 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close invoice selector"
+            aria-label={lang === 'bn' ? 'ইনভয়েস তালিকা বন্ধ করুন' : 'Close invoice selector'}
             className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -79,18 +99,20 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
 
         <div className="px-5 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40">
           <div className="relative">
-            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-3 pointer-events-none z-10" />
+            <BanglaTextInput
               type="text"
+              lang={lang}
+              domainHint="person"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChangeValue={setQuery}
               placeholder={
                 kind === 'sale'
                   ? lang === 'bn'
-                    ? 'ক্রেতার নাম বা তারিখ (dd/mm/yyyy) দিয়ে খুঁজুন...'
+                    ? 'ক্রেতার নাম বা তারিখ (দিন/মাস/বছর) দিয়ে খুঁজুন...'
                     : 'Search by customer name or date (dd/mm/yyyy)...'
                   : lang === 'bn'
-                  ? 'সরবরাহকারীর নাম বা তারিখ (dd/mm/yyyy) দিয়ে খুঁজুন...'
+                  ? 'সরবরাহকারীর নাম বা তারিখ (দিন/মাস/বছর) দিয়ে খুঁজুন...'
                   : 'Search by supplier name or date (dd/mm/yyyy)...'
               }
               className="w-full min-h-[40px] pl-9 pr-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
@@ -114,21 +136,23 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm text-[var(--text-primary)] truncate">
-                        {inv.partyName}
+                        {localizeLedgerText(inv.partyName, lang, 'person')}
                       </span>
                       {inv.invoiceNumber && (
                         <span className="text-[11px] font-mono-num font-semibold px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-ink)]">
-                          {inv.invoiceNumber}
+                          {lang === 'bn' ? toBanglaDigits(inv.invoiceNumber) : inv.invoiceNumber}
                         </span>
                       )}
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--text-muted)] flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                       <span className="font-mono-num text-[var(--text-secondary)]">
-                        {formatDateDDMMYYYY(inv.date)}
+                        {formatDateDDMMYYYY(inv.date, lang)}
                       </span>
-                      {inv.partyEntity && <span>· {inv.partyEntity}</span>}
+                      {inv.partyEntity && (
+                        <span>· {localizeLedgerText(inv.partyEntity, lang, 'business')}</span>
+                      )}
                       <span>
-                        · {inv.items.length}{' '}
+                        · {formatNumber(inv.items.length, lang)}{' '}
                         {lang === 'bn'
                           ? 'টি পণ্য'
                           : inv.items.length === 1
@@ -150,7 +174,7 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
                       className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                     >
                       <FileDown className="w-3.5 h-3.5" />
-                      <span>{lang === 'bn' ? 'PDF' : 'Download'}</span>
+                      <span>{lang === 'bn' ? 'পিডিএফ' : 'Download'}</span>
                     </button>
                   </div>
                 </div>

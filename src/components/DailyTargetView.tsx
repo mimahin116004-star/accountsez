@@ -3,7 +3,8 @@ import { CalendarDays, SlidersHorizontal } from 'lucide-react';
 import type { Language } from '../types/ledger';
 import { MonthSnapshot, round2 } from '../utils/accounting';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
-import { formatBDT, t } from '../utils/i18n';
+import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { LocalizedNumberInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 
 interface Props {
@@ -24,13 +25,19 @@ export const DailyTargetView: React.FC<Props> = ({
   const dt = monthSnapshot.dailyTarget;
   const [adjAmount, setAdjAmount] = useState(String(dt.todaysManualAdjustment || ''));
   const [adjReason, setAdjReason] = useState('');
+  const [adjWarning, setAdjWarning] = useState(false);
 
   const todaysSalesGp = round2(dt.todaysActualGrossProfit - dt.todaysManualAdjustment);
 
   const handleAdjSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (lang === 'bn' && adjWarning) return;
     const num = Number(adjAmount) || 0;
-    onSetManualAdjustment(dt.asOfDate, num, adjReason.trim() || 'Manual GP adjustment');
+    onSetManualAdjustment(
+      dt.asOfDate,
+      num,
+      adjReason.trim() || (lang === 'bn' ? 'হাতে সমন্বয়কৃত গ্রস মুনাফা' : 'Manual GP adjustment')
+    );
     setAdjReason('');
   };
 
@@ -60,13 +67,14 @@ export const DailyTargetView: React.FC<Props> = ({
             ) : (
               <span>
                 {lang === 'bn' ? 'মূল' : 'Base'} {formatBDT(dt.baseDailyTarget, lang)} + ({lang === 'bn' ? 'ঘাটতি' : 'Deficit'}{' '}
-                {formatBDT(dt.accumulatedDeficitBeforeToday, lang)} ÷ {dt.remainingWorkingDaysIncludingToday}d)
+                {formatBDT(dt.accumulatedDeficitBeforeToday, lang)} ÷ {formatNumber(dt.remainingWorkingDaysIncludingToday, lang)}
+                {lang === 'bn' ? ' দিন' : 'd'})
               </span>
             )}
           </div>
           {!dt.isHolidayToday && (
             <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-              {t('workingDaysLeft', lang)}: {dt.remainingWorkingDaysIncludingToday}
+              {t('workingDaysLeft', lang)}: {formatNumber(dt.remainingWorkingDaysIncludingToday, lang)}
             </div>
           )}
         </div>
@@ -77,7 +85,7 @@ export const DailyTargetView: React.FC<Props> = ({
             {formatBDT(dt.todaysActualGrossProfit, lang)}
           </div>
           <div className="mt-1.5 text-xs text-[var(--text-secondary)] font-mono-num">
-            {lang === 'bn' ? 'বিক্রয় GP' : 'Sales GP'} {formatBDT(todaysSalesGp, lang)}
+            {lang === 'bn' ? 'বিক্রয় গ্রস লাভ' : 'Sales GP'} {formatBDT(todaysSalesGp, lang)}
             {dt.todaysManualAdjustment !== 0 && (
               <>
                 {' '}
@@ -86,7 +94,7 @@ export const DailyTargetView: React.FC<Props> = ({
               </>
             )}
           </div>
-          <div className="mt-0.5 text-[11px] text-[var(--text-muted)] font-mono-num">{formatDateDDMMYYYY(dt.asOfDate)}</div>
+          <div className="mt-0.5 text-[11px] text-[var(--text-muted)] font-mono-num">{formatDateDDMMYYYY(dt.asOfDate, lang)}</div>
         </div>
 
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
@@ -122,7 +130,7 @@ export const DailyTargetView: React.FC<Props> = ({
                 {formatBDT(dt.baseDailyTarget, lang)}
               </div>
               <p className="mt-1 text-xs text-white/85 font-mono-num">
-                {formatBDT(dt.monthlyFixedOperatingCosts, lang)} ÷ {dt.totalWorkingDays}{' '}
+                {formatBDT(dt.monthlyFixedOperatingCosts, lang)} ÷ {formatNumber(dt.totalWorkingDays, lang)}{' '}
                 {lang === 'bn' ? 'কর্মদিবস' : 'working days'}
               </p>
             </div>
@@ -153,7 +161,7 @@ export const DailyTargetView: React.FC<Props> = ({
                 <dt className="text-white/80">
                   {lang === 'bn' ? 'মাসের মোট কর্মদিবস' : 'Total Working Days in Month'}
                 </dt>
-                <dd className="font-mono-num font-semibold text-white">{dt.totalWorkingDays}</dd>
+                <dd className="font-mono-num font-semibold text-white">{formatNumber(dt.totalWorkingDays, lang)}</dd>
               </div>
               <div className="flex justify-between gap-2">
                 <dt className="text-white/80">{t('accumulatedDeficit', lang)}</dt>
@@ -175,22 +183,27 @@ export const DailyTargetView: React.FC<Props> = ({
           <form onSubmit={handleAdjSubmit} className="pt-3 border-t border-white/20 space-y-2.5">
             <label htmlFor="daily-manual-adj" className="block text-xs font-medium text-white/90">
               {lang === 'bn'
-                ? `আজকের (${formatDateDDMMYYYY(dt.asOfDate)}) মোট মুনাফায় ম্যানুয়াল সমন্বয়`
-                : `Manual Gross Profit Adjustment for ${formatDateDDMMYYYY(dt.asOfDate)}`}
+                ? `আজকের (${formatDateDDMMYYYY(dt.asOfDate, lang)}) মোট মুনাফায় ম্যানুয়াল সমন্বয়`
+                : `Manual Gross Profit Adjustment for ${formatDateDDMMYYYY(dt.asOfDate, lang)}`}
             </label>
-            <div className="flex gap-2">
-              <input
-                id="daily-manual-adj"
-                type="number"
-                step="any"
-                value={adjAmount}
-                onChange={(e) => setAdjAmount(e.target.value)}
-                placeholder="0"
-                className="flex-1 min-h-[42px] px-3 rounded-lg border border-white/30 bg-white/15 text-white placeholder:text-white/60 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-white/60"
-              />
+            <div className="flex gap-2 items-start">
+              <div className="flex-1 min-w-0">
+                <LocalizedNumberInput
+                  id="daily-manual-adj"
+                  step="any"
+                  value={adjAmount}
+                  onChangeValue={setAdjAmount}
+                  lang={lang}
+                  onWarningChange={setAdjWarning}
+                  warningClassName="mt-1 text-[11px] font-semibold text-amber-200 leading-snug"
+                  placeholder="0"
+                  className="w-full min-h-[42px] px-3 rounded-lg border border-white/30 bg-white/15 text-white placeholder:text-white/60 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-white/60"
+                />
+              </div>
               <button
                 type="submit"
-                className="min-h-[42px] px-4 rounded-lg bg-white text-[var(--accent)] hover:bg-white/90 text-xs font-bold cursor-pointer"
+                disabled={lang === 'bn' && adjWarning}
+                className="min-h-[42px] px-4 rounded-lg bg-white text-[var(--accent)] hover:bg-white/90 text-xs font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
               >
                 {t('save', lang)}
               </button>
@@ -223,8 +236,12 @@ export const DailyTargetView: React.FC<Props> = ({
                   onClick={() => onToggleHoliday(selectedMonth, row.date, !row.isWorkingDay)}
                   title={
                     row.isWorkingDay
-                      ? `${formatDateDDMMYYYY(row.date)}: Working Day (Target ${formatBDT(row.adjustedTarget, lang)})`
-                      : `${formatDateDDMMYYYY(row.date)}: ${row.holidayNameEn || 'Holiday'}`
+                      ? lang === 'bn'
+                        ? `${formatDateDDMMYYYY(row.date, lang)}: কর্মদিবস (লক্ষ্য ${formatBDT(row.adjustedTarget, lang)})`
+                        : `${formatDateDDMMYYYY(row.date, lang)}: Working Day (Target ${formatBDT(row.adjustedTarget, lang)})`
+                      : lang === 'bn'
+                      ? `${formatDateDDMMYYYY(row.date, lang)}: ${row.holidayNameBn || 'ছুটির দিন'}`
+                      : `${formatDateDDMMYYYY(row.date, lang)}: ${row.holidayNameEn || 'Holiday'}`
                   }
                   className={`min-h-[48px] p-1.5 rounded-lg border flex flex-col items-center justify-center cursor-pointer transition-colors ${
                     !row.isWorkingDay
@@ -234,7 +251,7 @@ export const DailyTargetView: React.FC<Props> = ({
                       : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)]'
                   }`}
                 >
-                  <span className="font-mono-num text-xs font-semibold">{dayNum}</span>
+                  <span className="font-mono-num text-xs font-semibold">{formatNumber(dayNum, lang)}</span>
                   <span className="text-[9px] leading-tight truncate max-w-full">
                     {!row.isWorkingDay
                       ? lang === 'bn' ? 'ছুটি' : 'Off'

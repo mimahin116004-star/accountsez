@@ -11,6 +11,11 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, googleProvider } from '../firebase';
 import type { BusinessWorkspaceSummary, Language, LedgerData, UserAccount } from '../types/ledger';
 import {
+  BANGLA_ONLY_WARNING,
+  isStrictBanglaTextValid,
+  normalizeBanglaNFC,
+} from '../utils/banglaInput';
+import {
   ensureUserCloudBootstrap,
   formatFirebaseAuthError,
   registerPendingDisplayName,
@@ -18,6 +23,7 @@ import {
 import { localDemoAuth } from '../utils/localAuthFallback';
 import { AccountsEZBannerLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
+import { BanglaTextInput } from './BanglaInputs';
 import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 
 export interface AuthCompletedPayload {
@@ -43,6 +49,7 @@ type AuthMode = 'login' | 'register' | 'forgot';
 export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticated }) => {
   const [mode, setMode] = useState<AuthMode>('login');
   const [fullName, setFullName] = useState('');
+  const [fullNameWarning, setFullNameWarning] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -52,6 +59,8 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
   const [successMsg, setSuccessMsg] = useState('');
   const [loadingAction, setLoadingAction] = useState<'submit' | 'google' | 'demo' | null>(null);
   const loading = loadingAction !== null;
+  const hasFullNameBanglaBlock =
+    mode === 'register' && lang === 'bn' && fullNameWarning;
 
   const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 
@@ -104,7 +113,12 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
     }
 
     if (mode === 'register') {
-      if (!fullName.trim()) {
+      const normalizedName = normalizeBanglaNFC(fullName.trim());
+      if (lang === 'bn' && (fullNameWarning || !isStrictBanglaTextValid(normalizedName))) {
+        setError(BANGLA_ONLY_WARNING);
+        return;
+      }
+      if (!normalizedName) {
         setError(lang === 'bn' ? 'পূর্ণ নাম আবশ্যক।' : 'Full Name is required.');
         return;
       }
@@ -136,7 +150,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
           migratedLocalData: boot.migratedLocalData,
         });
       } else if (mode === 'register') {
-        const cleanName = fullName.trim();
+        const cleanName = normalizeBanglaNFC(fullName.trim());
         registerPendingDisplayName(cleanEmail, cleanName);
         const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
@@ -207,11 +221,11 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           className="relative z-10 rounded-lg flex items-center cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-          aria-label="Accounts EZ Home"
+          aria-label={lang === 'bn' ? 'একাউন্টস ইজি হোম' : 'Accounts EZ Home'}
         >
           <AccountsEZBannerLogo
             className="h-[44px] sm:h-[52px] w-auto"
-            alt="Accounts EZ"
+            alt={lang === 'bn' ? 'একাউন্টস ইজি' : 'Accounts EZ'}
           />
         </button>
         <button
@@ -336,7 +350,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                   >
                     <span>
                       {lang === 'bn'
-                        ? 'Firebase Console-এ Email/Password চালু করুন'
+                        ? 'ফায়ারবেস কনসোলে ইমেইল ও পাসওয়ার্ড লগইন চালু করুন'
                         : 'Open Firebase Console Sign-in Providers'}
                     </span>
                     <ExternalLink className="w-3 h-3" />
@@ -359,12 +373,14 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                   <label htmlFor="auth-fullname" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                     {lang === 'bn' ? 'পূর্ণ নাম *' : 'Full Name *'}
                   </label>
-                  <input
+                  <BanglaTextInput
                     id="auth-fullname"
                     type="text"
                     required
+                    lang={lang}
                     value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
+                    onChangeValue={setFullName}
+                    onWarningChange={setFullNameWarning}
                     placeholder={lang === 'bn' ? 'আপনার নাম লিখুন' : 'e.g. Tariqul Islam'}
                     className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
@@ -413,7 +429,15 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-label={
+                        showPassword
+                          ? lang === 'bn'
+                            ? 'পাসওয়ার্ড লুকান'
+                            : 'Hide password'
+                          : lang === 'bn'
+                          ? 'পাসওয়ার্ড দেখান'
+                          : 'Show password'
+                      }
                       className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -442,8 +466,8 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
 
               <button
                 type="submit"
-                disabled={loading}
-                className="aez-btn-brush w-full min-h-[46px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 cursor-pointer"
+                disabled={loading || hasFullNameBanglaBlock}
+                className="aez-btn-brush w-full min-h-[46px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center transition-colors disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
               >
                 {loadingAction === 'submit' ? (
                   <AccountsEZLoader
@@ -500,7 +524,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                     <AccountsEZLoader
                       variant="button"
                       tone="brand"
-                      label={lang === 'bn' ? 'Google সংযোগ হচ্ছে...' : 'Connecting Google...'}
+                      label={lang === 'bn' ? 'গুগল সংযোগ হচ্ছে...' : 'Connecting Google...'}
                     />
                   ) : (
                     <>
@@ -522,7 +546,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                           d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                         />
                       </svg>
-                      <span>{lang === 'bn' ? 'Google দিয়ে প্রবেশ করুন' : 'Continue with Google'}</span>
+                      <span>{lang === 'bn' ? 'গুগল দিয়ে প্রবেশ করুন' : 'Continue with Google'}</span>
                     </>
                   )}
                 </button>

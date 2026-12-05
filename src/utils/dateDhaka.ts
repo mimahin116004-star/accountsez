@@ -1,3 +1,6 @@
+import type { Language } from '../types/ledger.ts';
+import { toAsciiDigits, toBanglaDigits } from './banglaInput.ts';
+
 export const DHAKA_TZ = 'Asia/Dhaka';
 
 /**
@@ -20,8 +23,8 @@ export function getDhakaMonthKey(now: Date = new Date()): string {
   return getDhakaToday(now).slice(0, 7);
 }
 
-export function getDhakaTimeLabel(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-GB', {
+export function getDhakaTimeLabel(now: Date = new Date(), lang: Language = 'en'): string {
+  return new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-GB', {
     timeZone: DHAKA_TZ,
     hour: '2-digit',
     minute: '2-digit',
@@ -87,28 +90,34 @@ export function formatMonthLabel(monthKey: string, lang: 'en' | 'bn'): string {
 
 /**
  * Formats an ISO YYYY-MM-DD string (or ISO timestamp starting with YYYY-MM-DD)
- * into dd/mm/yyyy for UI display.
+ * into dd/mm/yyyy for UI display (with Bangla numerals when lang === 'bn').
  */
-export function formatDateDDMMYYYY(isoDate?: string | null): string {
+export function formatDateDDMMYYYY(
+  isoDate?: string | null,
+  lang: Language = 'en'
+): string {
   if (!isoDate) return '';
-  const trimmed = String(isoDate).trim();
+  const trimmed = toAsciiDigits(String(isoDate).trim());
+  let formatted = trimmed;
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
   if (isoMatch) {
-    return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+    formatted = `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+  } else {
+    const ddmmyyyyMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
+    if (ddmmyyyyMatch) {
+      formatted = `${ddmmyyyyMatch[1].padStart(2, '0')}/${ddmmyyyyMatch[2].padStart(2, '0')}/${ddmmyyyyMatch[3]}`;
+    }
   }
-  const ddmmyyyyMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
-  if (ddmmyyyyMatch) {
-    return `${ddmmyyyyMatch[1].padStart(2, '0')}/${ddmmyyyyMatch[2].padStart(2, '0')}/${ddmmyyyyMatch[3]}`;
-  }
-  return trimmed;
+  return lang === 'bn' ? toBanglaDigits(formatted) : formatted;
 }
 
 /**
  * Parses a dd/mm/yyyy (or d/m/yyyy, dd-mm-yyyy, ddmmyyyy) string into canonical YYYY-MM-DD.
+ * Supports both ASCII and Bangla numerals (০-৯).
  * Returns null if the input is incomplete or not a valid calendar date.
  */
 export function parseDDMMYYYYToISO(input: string): string | null {
-  const trimmed = input.trim();
+  const trimmed = toAsciiDigits(input).trim();
   if (!trimmed) return null;
 
   let day: number;

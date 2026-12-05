@@ -1,11 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Calendar } from 'lucide-react';
+import type { Language } from '../types/ledger';
+import {
+  BANGLA_ONLY_WARNING,
+  containsEnglishLetters,
+  toAsciiDigits,
+  toBanglaDigits,
+} from '../utils/banglaInput';
 import { formatDateDDMMYYYY, parseDDMMYYYYToISO } from '../utils/dateDhaka';
 
 export interface DateInputProps {
   id?: string;
   value: string; // Canonical YYYY-MM-DD or ''
   onChange: (isoDate: string) => void;
+  lang?: Language;
   required?: boolean;
   placeholder?: string;
   className?: string;
@@ -16,35 +24,51 @@ export interface DateInputProps {
   max?: string;
 }
 
-function autoFormatTyping(raw: string, prev: string): string {
-  const cleaned = raw.replace(/[^\d/-]/g, '').replace(/-/g, '/');
+function resolveLang(lang?: Language): Language {
+  if (lang) return lang;
+  if (typeof document !== 'undefined' && document.documentElement.lang === 'bn') {
+    return 'bn';
+  }
+  return 'en';
+}
+
+function autoFormatTyping(raw: string, prev: string): { formatted: string; hadEnglish: boolean } {
+  const hadEnglish = containsEnglishLetters(raw);
+  const asciiRaw = toAsciiDigits(raw);
+  const asciiPrev = toAsciiDigits(prev);
+  const cleaned = asciiRaw.replace(/[^\d/-]/g, '').replace(/-/g, '/');
+
   // Avoid re-inserting slash if user is deleting characters
-  if (cleaned.length < prev.length) {
-    return cleaned.slice(0, 10);
+  if (cleaned.length < asciiPrev.length) {
+    return { formatted: cleaned.slice(0, 10), hadEnglish };
   }
 
   // If user pasted or typed 8 continuous digits without slashes, format cleanly
   if (/^\d{8}$/.test(cleaned)) {
-    return `${cleaned.slice(0, 2)}/${cleaned.slice(2, 4)}/${cleaned.slice(4, 8)}`;
+    return {
+      formatted: `${cleaned.slice(0, 2)}/${cleaned.slice(2, 4)}/${cleaned.slice(4, 8)}`,
+      hadEnglish,
+    };
   }
 
   // Auto-insert slashes after dd and dd/mm when typing digits sequentially
-  if (/^\d{2}$/.test(cleaned) && prev.length === 1) {
-    return `${cleaned}/`;
+  if (/^\d{2}$/.test(cleaned) && asciiPrev.length === 1) {
+    return { formatted: `${cleaned}/`, hadEnglish };
   }
-  if (/^\d{2}\/\d{2}$/.test(cleaned) && prev.length === 4) {
-    return `${cleaned}/`;
+  if (/^\d{2}\/\d{2}$/.test(cleaned) && asciiPrev.length === 4) {
+    return { formatted: `${cleaned}/`, hadEnglish };
   }
 
-  return cleaned.slice(0, 10);
+  return { formatted: cleaned.slice(0, 10), hadEnglish };
 }
 
 export const DateInput: React.FC<DateInputProps> = ({
   id,
   value,
   onChange,
+  lang,
   required = false,
-  placeholder = 'dd/mm/yyyy',
+  placeholder,
   className = 'w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num',
   wrapperClassName = 'relative flex items-center w-full',
   ariaLabel,
@@ -52,25 +76,49 @@ export const DateInput: React.FC<DateInputProps> = ({
   min,
   max,
 }) => {
+  const activeLang = resolveLang(lang);
+  const isBangla = activeLang === 'bn';
+  const resolvedPlaceholder =
+    placeholder && placeholder !== 'dd/mm/yyyy'
+      ? placeholder
+      : isBangla
+      ? 'দিন/মাস/বছর'
+      : 'dd/mm/yyyy';
+
+  const isComposingRef = useRef(false);
   const [focused, setFocused] = useState(false);
-  const [draft, setDraft] = useState(() => formatDateDDMMYYYY(value));
+  const [draft, setDraft] = useState(() => formatDateDDMMYYYY(value, activeLang));
+  const [hasBanglaWarning, setHasBanglaWarning] = useState(false);
 
   useEffect(() => {
     if (!focused) {
-      setDraft(formatDateDDMMYYYY(value));
+      setDraft(formatDateDDMMYYYY(value, activeLang));
     }
-  }, [value, focused]);
+  }, [value, focused, activeLang]);
 
-  const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const next = autoFormatTyping(e.target.value, draft);
-    setDraft(next);
+  useEffect(() => {
+    if (!isBangla && hasBanglaWarning) {
+      setHasBanglaWarning(false);
+    }
+  }, [isBangla, hasBanglaWarning]);
 
-    if (next.trim() === '' && !required) {
+  const applyCommittedDateText = (raw: string) => {
+    const { formatted, hadEnglish } = autoFormatTyping(raw, draft);
+    const displayNext = isBangla ? toBanglaDigits(formatted) : formatted;
+    setDraft(displayNext);
+
+    if (isBangla && hadEnglish) {
+      setHasBanglaWarning(true);
+    } else if (!hadEnglish) {
+      setHasBanglaWarning(false);
+    }
+
+    if (formatted.trim() === '' && !required) {
       onChange('');
       return;
     }
 
-    const parsedIso = parseDDMMYYYYToISO(next);
+    const parsedIso = parseDDMMYYYYToISO(formatted);
     if (parsedIso) {
       if (min && parsedIso < min) return;
       if (max && parsedIso > max) return;
@@ -78,15 +126,30 @@ export const DateInput: React.FC<DateInputProps> = ({
     }
   };
 
+  const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    const nativeEvent = e.nativeEvent as InputEvent | undefined;
+    const isIme =
+      isBangla &&
+      (isComposingRef.current || Boolean(nativeEvent && nativeEvent.isComposing));
+    if (isIme) {
+      setDraft(raw);
+      return;
+    }
+    applyCommittedDateText(raw);
+  };
+
   const handleBlur = () => {
     setFocused(false);
-    const trimmed = draft.trim();
+    isComposingRef.current = false;
+    setHasBanglaWarning(false);
+    const trimmed = toAsciiDigits(draft).trim();
     if (!trimmed) {
       if (!required) {
         onChange('');
         setDraft('');
       } else {
-        setDraft(formatDateDDMMYYYY(value));
+        setDraft(formatDateDDMMYYYY(value, activeLang));
       }
       return;
     }
@@ -94,50 +157,70 @@ export const DateInput: React.FC<DateInputProps> = ({
     const parsedIso = parseDDMMYYYYToISO(trimmed);
     if (parsedIso && (!min || parsedIso >= min) && (!max || parsedIso <= max)) {
       onChange(parsedIso);
-      setDraft(formatDateDDMMYYYY(parsedIso));
+      setDraft(formatDateDDMMYYYY(parsedIso, activeLang));
     } else {
-      setDraft(formatDateDDMMYYYY(value));
+      setDraft(formatDateDDMMYYYY(value, activeLang));
     }
   };
 
   return (
-    <div className={wrapperClassName}>
-      <input
-        id={id}
-        type="text"
-        inputMode="numeric"
-        required={required}
-        disabled={disabled}
-        placeholder={placeholder}
-        maxLength={10}
-        aria-label={ariaLabel}
-        value={draft}
-        onFocus={() => setFocused(true)}
-        onChange={handleTextChange}
-        onBlur={handleBlur}
-        className={`${className} pr-10`}
-      />
-      <div
-        className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-        title={placeholder}
-      >
-        <Calendar className="w-4 h-4 pointer-events-none" />
+    <div className="w-full">
+      <div className={wrapperClassName}>
         <input
-          type="date"
-          tabIndex={-1}
+          id={id}
+          type="text"
+          inputMode="numeric"
+          required={required}
           disabled={disabled}
-          min={min}
-          max={max}
-          value={value}
-          aria-label="Choose date from calendar"
-          onChange={(e) => {
-            const iso = e.target.value;
-            onChange(iso);
-            setDraft(formatDateDDMMYYYY(iso));
+          placeholder={resolvedPlaceholder}
+          maxLength={10}
+          aria-label={ariaLabel}
+          aria-invalid={isBangla && hasBanglaWarning ? true : undefined}
+          value={draft}
+          onFocus={() => setFocused(true)}
+          onChange={handleTextChange}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
           }}
-          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          onCompositionEnd={(e) => {
+            isComposingRef.current = false;
+            applyCommittedDateText(e.currentTarget.value);
+          }}
+          onBlur={handleBlur}
+          className={`${className} pr-10 ${
+            isBangla && hasBanglaWarning ? 'border-red-500 focus:ring-red-500/20' : ''
+          }`}
         />
+        <div
+          className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+          title={resolvedPlaceholder}
+        >
+          <Calendar className="w-4 h-4 pointer-events-none" />
+          <input
+            type="date"
+            tabIndex={-1}
+            disabled={disabled}
+            min={min}
+            max={max}
+            value={value}
+            aria-label={
+              isBangla ? 'ক্যালেন্ডার থেকে তারিখ নির্বাচন করুন' : 'Choose date from calendar'
+            }
+            onChange={(e) => {
+              const iso = e.target.value;
+              onChange(iso);
+              setHasBanglaWarning(false);
+              setDraft(formatDateDDMMYYYY(iso, activeLang));
+            }}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          />
+        </div>
       </div>
+      {isBangla && hasBanglaWarning && (
+        <p role="alert" className="mt-1 text-[11px] font-semibold text-red-600 leading-snug">
+          {BANGLA_ONLY_WARNING}
+        </p>
+      )}
     </div>
   );
 };

@@ -1,12 +1,30 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Edit2, History, Plus, Trash2, X } from 'lucide-react';
 import type { Language, LedgerData, OpeningInventoryItem, Product, UnitType } from '../types/ledger';
 import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { round2 } from '../utils/accounting';
+import {
+  BANGLA_ONLY_WARNING,
+  isStrictBanglaTextValid,
+  normalizeBanglaNFC,
+} from '../utils/banglaInput';
+import { localizeLedgerText, registerBilingualPair } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
-import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { buildProductSearchItems } from '../utils/fuzzySearch';
+import {
+  formatBDT,
+  formatNumber,
+  getMovementTypeLabel,
+  getPartyDisplayLabel,
+  t,
+} from '../utils/i18n';
+import { getUnitDisplayLabel, isPresetUnit } from '../utils/units';
+import { extractVocabularyWords } from '../utils/wordAutocomplete';
+import { LocalizedNumberInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { FuzzySearchDropdown } from './FuzzySearchDropdown';
 import { UnitSelector } from './UnitSelector';
+import { WordAutocompleteInput } from './WordAutocompleteInput';
 
 interface Props {
   ledger: LedgerData;
@@ -46,11 +64,21 @@ export const InventoryView: React.FC<Props> = ({
   const [openQty, setOpenQty] = useState('');
   const [openTotalCost, setOpenTotalCost] = useState('');
   const [openError, setOpenError] = useState('');
+  const [openWarnings, setOpenWarnings] = useState({
+    name: false,
+    unit: false,
+    qty: false,
+    cost: false,
+  });
 
   // New fixed product modal state
   const [newProdName, setNewProdName] = useState('');
   const [newProdUnit, setNewProdUnit] = useState<UnitType>('Piece');
   const [newProdError, setNewProdError] = useState('');
+  const [newProdWarnings, setNewProdWarnings] = useState({
+    name: false,
+    unit: false,
+  });
 
   // Edit product modal state
   const [editName, setEditName] = useState('');
@@ -59,6 +87,19 @@ export const InventoryView: React.FC<Props> = ({
   const [editOpeningQty, setEditOpeningQty] = useState('');
   const [editOpeningCost, setEditOpeningCost] = useState('');
   const [editError, setEditError] = useState('');
+  const [editWarnings, setEditWarnings] = useState({
+    name: false,
+    unit: false,
+    qty: false,
+    cost: false,
+  });
+
+  const hasOpenBanglaWarning =
+    lang === 'bn' && Object.values(openWarnings).some(Boolean);
+  const hasNewProdBanglaWarning =
+    lang === 'bn' && Object.values(newProdWarnings).some(Boolean);
+  const hasEditBanglaWarning =
+    lang === 'bn' && Object.values(editWarnings).some(Boolean);
 
   const isFirstMonth = selectedMonth === ledger.profile.initialMonthKey;
   const openQtyNum = Math.max(0, Number(openQty) || 0);
@@ -68,12 +109,23 @@ export const InventoryView: React.FC<Props> = ({
   const handleSaveOpening = (e: React.FormEvent) => {
     e.preventDefault();
     setOpenError('');
-    if (!openGoodName.trim()) {
+    const normalizedGoodName = normalizeBanglaNFC(openGoodName.trim());
+    const normalizedUnit = normalizeBanglaNFC(openUnit.trim());
+    if (!normalizedGoodName) {
       setOpenError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Name of Good is required.');
       return;
     }
-    if (!openUnit.trim()) {
+    if (!normalizedUnit) {
       setOpenError(lang === 'bn' ? 'একক নির্বাচন বা লিখুন।' : 'Unit is required.');
+      return;
+    }
+    if (
+      lang === 'bn' &&
+      (hasOpenBanglaWarning ||
+        !isStrictBanglaTextValid(normalizedGoodName) ||
+        !isStrictBanglaTextValid(normalizedUnit))
+    ) {
+      setOpenError(BANGLA_ONLY_WARNING);
       return;
     }
     if (openQtyNum <= 0 || openCostNum <= 0) {
@@ -85,14 +137,19 @@ export const InventoryView: React.FC<Props> = ({
       return;
     }
 
-    const existingProd = ledger.products.find(
-      (p) => p.name.trim().toLowerCase() === openGoodName.trim().toLowerCase()
-    );
+    const existingProd = ledger.products.find((p) => {
+      const target = normalizedGoodName.toLowerCase();
+      return [
+        p.name,
+        localizeLedgerText(p.name, 'en', 'product'),
+        localizeLedgerText(p.name, 'bn', 'product'),
+      ].some((cand) => normalizeBanglaNFC(cand.trim()).toLowerCase() === target);
+    });
     const now = new Date().toISOString();
     const product: Product = existingProd || {
       id: `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: openGoodName.trim(),
-      unit: openUnit.trim(),
+      name: normalizedGoodName,
+      unit: normalizedUnit,
       createdAt: now,
     };
     const opening: OpeningInventoryItem = {
@@ -110,46 +167,73 @@ export const InventoryView: React.FC<Props> = ({
     setOpenUnit('Piece');
     setOpenQty('');
     setOpenTotalCost('');
+    setOpenWarnings({ name: false, unit: false, qty: false, cost: false });
     setShowOpeningModal(false);
   };
 
   const handleSaveNewProduct = (e: React.FormEvent) => {
     e.preventDefault();
     setNewProdError('');
-    if (!newProdName.trim()) {
+    const normalizedName = normalizeBanglaNFC(newProdName.trim());
+    const normalizedUnit = normalizeBanglaNFC(newProdUnit.trim());
+    if (!normalizedName) {
       setNewProdError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Product name is required.');
       return;
     }
-    if (!newProdUnit.trim()) {
+    if (!normalizedUnit) {
       setNewProdError(lang === 'bn' ? 'একক আবশ্যক।' : 'Unit is required.');
       return;
     }
-    if (ledger.products.some((p) => p.name.trim().toLowerCase() === newProdName.trim().toLowerCase())) {
+    if (
+      lang === 'bn' &&
+      (hasNewProdBanglaWarning ||
+        !isStrictBanglaTextValid(normalizedName) ||
+        !isStrictBanglaTextValid(normalizedUnit))
+    ) {
+      setNewProdError(BANGLA_ONLY_WARNING);
+      return;
+    }
+    if (
+      ledger.products.some((p) => {
+        const target = normalizedName.toLowerCase();
+        return [
+          p.name,
+          localizeLedgerText(p.name, 'en', 'product'),
+          localizeLedgerText(p.name, 'bn', 'product'),
+        ].some((cand) => normalizeBanglaNFC(cand.trim()).toLowerCase() === target);
+      })
+    ) {
       setNewProdError(lang === 'bn' ? 'এই নামের পণ্য ইতিমধ্যেই আছে।' : 'A product with this name already exists.');
       return;
     }
     const product: Product = {
       id: `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: newProdName.trim(),
-      unit: newProdUnit.trim(),
+      name: normalizedName,
+      unit: normalizedUnit,
       createdAt: new Date().toISOString(),
     };
     onAddProduct(product);
     setSelectedProductId(product.id);
     setNewProdName('');
     setNewProdUnit('Piece');
+    setNewProdWarnings({ name: false, unit: false });
     setShowNewProductModal(false);
   };
 
   const openEditModal = (product: Product) => {
     const existingOpen = ledger.openingInventory.find((o) => o.productId === product.id);
     setEditingProduct(product);
-    setEditName(product.name);
-    setEditUnit(product.unit);
+    setEditName(localizeLedgerText(product.name, lang, 'product'));
+    setEditUnit(
+      isPresetUnit(product.unit)
+        ? product.unit
+        : localizeLedgerText(product.unit, lang, 'product')
+    );
     setEditOpeningId(existingOpen?.id || null);
     setEditOpeningQty(existingOpen ? String(existingOpen.quantity) : '');
     setEditOpeningCost(existingOpen ? String(existingOpen.totalCost) : '');
     setEditError('');
+    setEditWarnings({ name: false, unit: false, qty: false, cost: false });
   };
 
   const handleSaveEditProduct = (e: React.FormEvent) => {
@@ -157,8 +241,8 @@ export const InventoryView: React.FC<Props> = ({
     if (!editingProduct) return;
     setEditError('');
 
-    const trimmedName = editName.trim();
-    const trimmedUnit = editUnit.trim();
+    const trimmedName = normalizeBanglaNFC(editName.trim());
+    const trimmedUnit = normalizeBanglaNFC(editUnit.trim());
     if (!trimmedName) {
       setEditError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Product name is required.');
       return;
@@ -168,12 +252,31 @@ export const InventoryView: React.FC<Props> = ({
       return;
     }
     if (
+      lang === 'bn' &&
+      (hasEditBanglaWarning ||
+        !isStrictBanglaTextValid(trimmedName) ||
+        !isStrictBanglaTextValid(trimmedUnit))
+    ) {
+      setEditError(BANGLA_ONLY_WARNING);
+      return;
+    }
+    if (
       ledger.products.some(
-        (p) => p.id !== editingProduct.id && p.name.trim().toLowerCase() === trimmedName.toLowerCase()
+        (p) =>
+          p.id !== editingProduct.id &&
+          [
+            p.name,
+            localizeLedgerText(p.name, 'en', 'product'),
+            localizeLedgerText(p.name, 'bn', 'product'),
+          ].some((cand) => normalizeBanglaNFC(cand.trim()).toLowerCase() === trimmedName.toLowerCase())
       )
     ) {
       setEditError(lang === 'bn' ? 'এই নামের আরেকটি পণ্য ইতিমধ্যেই আছে।' : 'Another product with this name already exists.');
       return;
+    }
+
+    if (editingProduct.name !== trimmedName) {
+      registerBilingualPair(editingProduct.name, trimmedName);
     }
 
     let updatedOpening: OpeningInventoryItem | null = null;
@@ -220,6 +323,21 @@ export const InventoryView: React.FC<Props> = ({
   const selectedProduct = ledger.products.find((p) => p.id === selectedProductId) || null;
   const movements = selectedProductId ? ledgerState.productMovements[selectedProductId] || [] : [];
 
+  const inventorySearchItems = useMemo(
+    () =>
+      buildProductSearchItems(
+        ledger.products,
+        (id) => monthSnapshot.closingInventoryByProduct[id],
+        lang
+      ),
+    [ledger.products, monthSnapshot.closingInventoryByProduct, lang]
+  );
+
+  const productCorpusWords = useMemo(
+    () => extractVocabularyWords(ledger.products.map((p) => p.name), lang),
+    [ledger.products, lang]
+  );
+
   const deletingStats = deletingProduct
     ? {
         purchasesCount: ledger.purchases.filter((p) => p.productId === deletingProduct.id).length,
@@ -233,7 +351,7 @@ export const InventoryView: React.FC<Props> = ({
         <div>
           <p className="text-xs text-[var(--text-muted)]">
             {formatMonthLabel(selectedMonth, lang)} ·{' '}
-            {lang === 'bn' ? 'চলমান গড় ক্রয়মূল্য পদ্ধতি (Moving Weighted Average)' : 'Moving Weighted Average Cost Method'}
+            {lang === 'bn' ? 'চলমান গড় ক্রয়মূল্য পদ্ধতি' : 'Moving Weighted Average Cost Method'}
           </p>
           <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('inventory', lang)}</h2>
           <PageHeaderBrush />
@@ -243,7 +361,11 @@ export const InventoryView: React.FC<Props> = ({
           {isFirstMonth && (
             <button
               type="button"
-              onClick={() => setShowOpeningModal(true)}
+              onClick={() => {
+                setOpenWarnings({ name: false, unit: false, qty: false, cost: false });
+                setOpenError('');
+                setShowOpeningModal(true);
+              }}
               className="aez-btn-brush min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -252,7 +374,11 @@ export const InventoryView: React.FC<Props> = ({
           )}
           <button
             type="button"
-            onClick={() => setShowNewProductModal(true)}
+            onClick={() => {
+              setNewProdWarnings({ name: false, unit: false });
+              setNewProdError('');
+              setShowNewProductModal(true);
+            }}
             className="min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -267,7 +393,7 @@ export const InventoryView: React.FC<Props> = ({
           <div className="text-xs text-[var(--text-muted)]">
             {lang === 'bn' ? 'মোট পণ্য সংখ্যা' : 'Total Products'}
           </div>
-          <div className="mt-1 text-2xl font-bold font-mono-num">{ledger.products.length}</div>
+          <div className="mt-1 text-2xl font-bold font-mono-num">{formatNumber(ledger.products.length, lang)}</div>
         </div>
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
           <div className="text-xs text-[var(--text-muted)]">
@@ -289,22 +415,49 @@ export const InventoryView: React.FC<Props> = ({
       </div>
 
       {/* Spreadsheet-style Inventory Valuation Sheet */}
-      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
+      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] rounded-t-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
             {lang === 'bn'
               ? 'পণ্য তালিকা (বিস্তারিত দেখতে যেকোনো পণ্যের সারিতে ক্লিক করুন)'
               : 'Inventory Valuation Sheet (Click any product row to view movement history)'}
           </h3>
+          {ledger.products.length > 0 && (
+            <FuzzySearchDropdown
+              id="inventory-product-search"
+              testId="inventory-product-search"
+              items={inventorySearchItems}
+              corpusWords={productCorpusWords}
+              selectedId={selectedProductId}
+              syncInputWithSelected={false}
+              onSelect={(item) => {
+                setSelectedProductId(item.id);
+                window.setTimeout(() => {
+                  const rowEl = document.querySelector(`[data-testid="inventory-row-${item.id}"]`);
+                  rowEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                }, 20);
+              }}
+              lang={lang}
+              ariaLabel={lang === 'bn' ? 'ইনভেন্টরি পণ্য খুঁজুন' : 'Search inventory items'}
+              placeholder={
+                lang === 'bn'
+                  ? 'নাম বা কোড দিয়ে পণ্য খুঁজুন...'
+                  : 'Search inventory by name or SKU...'
+              }
+              inputClassName="!min-h-[40px]"
+              dropdownClassName="sm:left-auto sm:right-0 sm:min-w-[360px]"
+              className="w-full sm:w-80 shrink-0"
+            />
+          )}
         </div>
         {ledger.products.length === 0 ? (
-          <p className="p-6 text-sm text-[var(--text-muted)] text-center">
+          <p className="p-6 text-sm text-[var(--text-muted)] text-center rounded-b-2xl">
             {lang === 'bn'
               ? 'কোনো পণ্য যুক্ত করা হয়নি। শুরু করতে "প্রারম্ভিক ব্যালেন্স" অথবা "নতুন পণ্য যোগ করুন" বাটনে ক্লিক করুন।'
               : 'No products yet. Click "Opening Balance" or "Add New Product" to start.'}
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded-b-2xl">
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-b border-[var(--border-hairline)]">
@@ -345,10 +498,10 @@ export const InventoryView: React.FC<Props> = ({
                           }}
                           className="text-left font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] underline-offset-2 hover:underline cursor-pointer"
                         >
-                          {p.name}
+                          {localizeLedgerText(p.name, lang, 'product')}
                         </button>
                       </td>
-                      <td className="py-2.5 px-4 text-[var(--text-secondary)]">{p.unit}</td>
+                      <td className="py-2.5 px-4 text-[var(--text-secondary)]">{getUnitDisplayLabel(p.unit, lang)}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num">
                         {formatNumber(st.quantity, lang)}
                       </td>
@@ -368,7 +521,7 @@ export const InventoryView: React.FC<Props> = ({
                             e.stopPropagation();
                             openEditModal(p);
                           }}
-                          aria-label={`Edit ${p.name}`}
+                          aria-label={`${lang === 'bn' ? 'সম্পাদনা' : 'Edit'} ${localizeLedgerText(p.name, lang, 'product')}`}
                           className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                         >
                           <Edit2 className="w-4 h-4" />
@@ -379,7 +532,7 @@ export const InventoryView: React.FC<Props> = ({
                             e.stopPropagation();
                             setDeletingProduct(p);
                           }}
-                          aria-label={`Delete ${p.name}`}
+                          aria-label={`${lang === 'bn' ? 'মুছুন' : 'Delete'} ${localizeLedgerText(p.name, lang, 'product')}`}
                           className="p-2 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -401,7 +554,7 @@ export const InventoryView: React.FC<Props> = ({
             <div className="flex items-center gap-2">
               <History className="w-4 h-4 text-[var(--accent-ink)]" />
               <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                {t('movementHistory', lang)} · {selectedProduct.name} ({selectedProduct.unit})
+                {t('movementHistory', lang)} · {localizeLedgerText(selectedProduct.name, lang, 'product')} ({getUnitDisplayLabel(selectedProduct.unit, lang)})
               </h3>
             </div>
           </div>
@@ -428,9 +581,9 @@ export const InventoryView: React.FC<Props> = ({
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {movements.map((m) => (
                     <tr key={m.id} className="hover:bg-[var(--bg-subtle)]/40">
-                      <td className="py-2 px-3 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(m.date)}</td>
-                      <td className="py-2 px-3 font-medium capitalize">{m.type}</td>
-                      <td className="py-2 px-3">{m.partyName}</td>
+                      <td className="py-2 px-3 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(m.date, lang)}</td>
+                      <td className="py-2 px-3 font-medium capitalize">{getMovementTypeLabel(m.type, lang)}</td>
+                      <td className="py-2 px-3">{getPartyDisplayLabel(m.partyName, lang)}</td>
                       <td className="py-2 px-3 text-right font-mono-num text-emerald-700">
                         {m.qtyAdded > 0 ? `+${formatNumber(m.qtyAdded, lang)}` : '—'}
                       </td>
@@ -466,7 +619,7 @@ export const InventoryView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowOpeningModal(false)}
-                aria-label="Close"
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -484,13 +637,15 @@ export const InventoryView: React.FC<Props> = ({
                 <label htmlFor="open-good-name" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('goodsName', lang)} *
                 </label>
-                <input
+                <WordAutocompleteInput
                   id="open-good-name"
-                  type="text"
                   required
+                  corpusWords={productCorpusWords}
                   value={openGoodName}
-                  onChange={(e) => setOpenGoodName(e.target.value)}
-                  placeholder={lang === 'bn' ? 'যেমন: মিনিকেট চাল' : 'e.g. Miniket Rice'}
+                  onChangeValue={setOpenGoodName}
+                  lang={lang}
+                  onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, name: w }))}
+                  placeholder={lang === 'bn' ? 'যেমন: মিনিকেট চাল' : 'e.g. Drill Machine / Miniket Rice'}
                   className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
                 />
               </div>
@@ -504,6 +659,7 @@ export const InventoryView: React.FC<Props> = ({
                   value={openUnit}
                   onChange={setOpenUnit}
                   lang={lang}
+                  onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, unit: w }))}
                 />
               </div>
 
@@ -512,14 +668,15 @@ export const InventoryView: React.FC<Props> = ({
                   <label htmlFor="open-qty" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                     {t('quantity', lang)} *
                   </label>
-                  <input
+                  <LocalizedNumberInput
                     id="open-qty"
-                    type="number"
                     min="0.01"
                     step="any"
                     required
                     value={openQty}
-                    onChange={(e) => setOpenQty(e.target.value)}
+                    onChangeValue={setOpenQty}
+                    lang={lang}
+                    onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, qty: w }))}
                     className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
                   />
                 </div>
@@ -527,14 +684,15 @@ export const InventoryView: React.FC<Props> = ({
                   <label htmlFor="open-cost" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                     {t('totalPurchaseCost', lang)} *
                   </label>
-                  <input
+                  <LocalizedNumberInput
                     id="open-cost"
-                    type="number"
                     min="0.01"
                     step="any"
                     required
                     value={openTotalCost}
-                    onChange={(e) => setOpenTotalCost(e.target.value)}
+                    onChangeValue={setOpenTotalCost}
+                    lang={lang}
+                    onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, cost: w }))}
                     className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
                   />
                 </div>
@@ -549,7 +707,8 @@ export const InventoryView: React.FC<Props> = ({
 
               <button
                 type="submit"
-                className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                disabled={hasOpenBanglaWarning}
+                className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {t('save', lang)}
               </button>
@@ -567,7 +726,7 @@ export const InventoryView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowNewProductModal(false)}
-                aria-label="Close"
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -583,12 +742,15 @@ export const InventoryView: React.FC<Props> = ({
                 <label htmlFor="new-prod-name" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('goodsName', lang)} *
                 </label>
-                <input
+                <WordAutocompleteInput
                   id="new-prod-name"
-                  type="text"
                   required
+                  corpusWords={productCorpusWords}
                   value={newProdName}
-                  onChange={(e) => setNewProdName(e.target.value)}
+                  onChangeValue={setNewProdName}
+                  lang={lang}
+                  onWarningChange={(w) => setNewProdWarnings((p) => ({ ...p, name: w }))}
+                  placeholder={lang === 'bn' ? 'যেমন: ড্রিল মেশিন' : 'e.g. Drill Machine'}
                   className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
                 />
               </div>
@@ -601,11 +763,13 @@ export const InventoryView: React.FC<Props> = ({
                   value={newProdUnit}
                   onChange={setNewProdUnit}
                   lang={lang}
+                  onWarningChange={(w) => setNewProdWarnings((p) => ({ ...p, unit: w }))}
                 />
               </div>
               <button
                 type="submit"
-                className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                disabled={hasNewProdBanglaWarning}
+                className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {t('save', lang)}
               </button>
@@ -625,7 +789,7 @@ export const InventoryView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setEditingProduct(null)}
-                aria-label="Close"
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -641,12 +805,14 @@ export const InventoryView: React.FC<Props> = ({
                 <label htmlFor="edit-prod-name" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('goodsName', lang)} *
                 </label>
-                <input
+                <WordAutocompleteInput
                   id="edit-prod-name"
-                  type="text"
                   required
+                  corpusWords={productCorpusWords}
                   value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
+                  onChangeValue={setEditName}
+                  lang={lang}
+                  onWarningChange={(w) => setEditWarnings((p) => ({ ...p, name: w }))}
                   className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
                 />
               </div>
@@ -659,6 +825,7 @@ export const InventoryView: React.FC<Props> = ({
                   value={editUnit}
                   onChange={setEditUnit}
                   lang={lang}
+                  onWarningChange={(w) => setEditWarnings((p) => ({ ...p, unit: w }))}
                 />
               </div>
 
@@ -672,13 +839,14 @@ export const InventoryView: React.FC<Props> = ({
                       <label htmlFor="edit-open-qty" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                         {lang === 'bn' ? 'প্রারম্ভিক পরিমাণ' : 'Opening Qty'}
                       </label>
-                      <input
+                      <LocalizedNumberInput
                         id="edit-open-qty"
-                        type="number"
                         min="0"
                         step="any"
                         value={editOpeningQty}
-                        onChange={(e) => setEditOpeningQty(e.target.value)}
+                        onChangeValue={setEditOpeningQty}
+                        lang={lang}
+                        onWarningChange={(w) => setEditWarnings((p) => ({ ...p, qty: w }))}
                         className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
                       />
                     </div>
@@ -686,13 +854,14 @@ export const InventoryView: React.FC<Props> = ({
                       <label htmlFor="edit-open-cost" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                         {lang === 'bn' ? 'প্রারম্ভিক মোট খরচ' : 'Opening Total Cost'}
                       </label>
-                      <input
+                      <LocalizedNumberInput
                         id="edit-open-cost"
-                        type="number"
                         min="0"
                         step="any"
                         value={editOpeningCost}
-                        onChange={(e) => setEditOpeningCost(e.target.value)}
+                        onChangeValue={setEditOpeningCost}
+                        lang={lang}
+                        onWarningChange={(w) => setEditWarnings((p) => ({ ...p, cost: w }))}
                         className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
                       />
                     </div>
@@ -710,7 +879,8 @@ export const InventoryView: React.FC<Props> = ({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer"
+                  disabled={hasEditBanglaWarning}
+                  className="flex-1 min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {t('save', lang)}
                 </button>
@@ -736,7 +906,7 @@ export const InventoryView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setDeletingProduct(null)}
-                aria-label="Close"
+                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -744,13 +914,13 @@ export const InventoryView: React.FC<Props> = ({
             </div>
             <p className="text-sm text-[var(--text-primary)]">
               {lang === 'bn'
-                ? `আপনি কি নিশ্চিতভাবে "${deletingProduct.name}" (${deletingProduct.unit}) মুছে ফেলতে চান?`
-                : `Are you sure you want to delete "${deletingProduct.name}" (${deletingProduct.unit})?`}
+                ? `আপনি কি নিশ্চিতভাবে "${localizeLedgerText(deletingProduct.name, 'bn', 'product')}" (${getUnitDisplayLabel(deletingProduct.unit, lang)}) মুছে ফেলতে চান?`
+                : `Are you sure you want to delete "${localizeLedgerText(deletingProduct.name, 'en', 'product')}" (${deletingProduct.unit})?`}
             </p>
             {(deletingStats.purchasesCount > 0 || deletingStats.salesCount > 0) && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 {lang === 'bn'
-                  ? `সতর্কতা: এই পণ্যের সাথে ${deletingStats.purchasesCount}টি ক্রয় ও ${deletingStats.salesCount}টি বিক্রয় রেকর্ড রয়েছে। মুছে ফেললে সেগুলোও মুছে যাবে।`
+                  ? `সতর্কতা: এই পণ্যের সাথে ${formatNumber(deletingStats.purchasesCount, lang)}টি ক্রয় ও ${formatNumber(deletingStats.salesCount, lang)}টি বিক্রয় রেকর্ড রয়েছে। মুছে ফেললে সেগুলোও মুছে যাবে।`
                   : `Notice: This item has ${deletingStats.purchasesCount} purchase(s) and ${deletingStats.salesCount} sale(s). Deleting it will also remove those linked records.`}
               </div>
             )}

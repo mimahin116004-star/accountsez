@@ -1,5 +1,6 @@
 import type { Language, MfsAccount } from '../types/ledger';
 import type { PaymentBalanceDeficit } from './accounting';
+import { localizeLedgerText } from './bilingualEngine';
 
 export const CURRENCY_SYMBOL = '৳';
 
@@ -19,6 +20,33 @@ export function formatNumber(val: number, lang: Language = 'en', decimals = 2): 
     minimumFractionDigits: safe % 1 === 0 ? 0 : decimals,
     maximumFractionDigits: decimals,
   }).format(safe);
+}
+
+export function formatPercent(val: number, lang: Language = 'en', decimals = 1): string {
+  return `${formatNumber(val, lang, decimals)}%`;
+}
+
+export function getMovementTypeLabel(type: string, lang: Language): string {
+  if (lang !== 'bn') return type;
+  if (type === 'opening') return 'প্রারম্ভিক';
+  if (type === 'purchase') return 'ক্রয়';
+  if (type === 'sale') return 'বিক্রয়';
+  return type;
+}
+
+export function getSettlementStatusLabel(status: string, lang: Language): string {
+  if (lang !== 'bn') return status;
+  if (status === 'Paid') return 'পরিশোধিত';
+  if (status === 'Received') return 'আদায়';
+  if (status === 'Partial') return 'আংশিক';
+  if (status === 'Unpaid') return 'বকেয়া';
+  return status;
+}
+
+export function getPartyDisplayLabel(name: string, lang: Language): string {
+  if (lang === 'bn' && name === 'Opening Balance') return 'প্রারম্ভিক মজুদ';
+  if (lang === 'en' && name === 'প্রারম্ভিক মজুদ') return 'Opening Balance';
+  return localizeLedgerText(name, lang, 'person');
 }
 
 const dict = {
@@ -180,8 +208,8 @@ const dict = {
     inventory: 'মজুদ পণ্য',
     cashBalance: 'নগদ ও ব্যাংক ব্যালেন্স',
     dailyTarget: 'দৈনিক মুনাফার লক্ষ্য',
-    payables: 'দেনা (Payable)',
-    receivables: 'পাওনা (Receivable)',
+    payables: 'দেনা',
+    receivables: 'পাওনা',
     reports: 'মাসিক রিপোর্ট',
     settings: 'ব্যবহারকারী ও সেটিংস',
     more: 'আরও',
@@ -231,18 +259,18 @@ const dict = {
     updatedStock: 'নতুন মজুদ পরিমাণ',
     updatedAvgCost: 'নতুন গড় ক্রয়মূল্য / একক',
     updatedStockValue: 'নতুন মজুদ মূল্য',
-    cogs: 'বিক্রীত পণ্যের ব্যয় (COGS)',
+    cogs: 'বিক্রীত পণ্যের ব্যয়',
     grossProfitPerUnit: 'প্রতি একক মোট মুনাফা',
     totalGrossProfit: 'মোট গ্রস মুনাফা',
     grossMargin: 'মোট মুনাফার হার',
     contribution: 'কন্ট্রিবিউশন (পরিবর্তনশীল ব্যয় বাদে)',
     variableCost: 'পরিবর্তনশীল ব্যয় (ঐচ্ছিক)',
     paymentAllocation: 'পেমেন্ট বিভাজন',
-    cashReceived: 'নগদ গ্রহণ',
+    cashReceived: 'নগদ ক্যাশ গ্রহণ',
     bankReceived: 'ব্যাংক গ্রহণ',
     bkashReceived: 'বিকাশ গ্রহণ',
     receiveLater: 'পাওনা / বাকি বিক্রয়',
-    cashPaid: 'নগদ প্রদান',
+    cashPaid: 'নগদ ক্যাশ প্রদান',
     bankPaid: 'ব্যাংক প্রদান',
     bkashPaid: 'বিকাশ প্রদান',
     payLater: 'দেনা / বাকি ক্রয়',
@@ -294,7 +322,7 @@ const dict = {
     byProductSummary: 'তাৎক্ষণিক পণ্যের সারসংক্ষেপ',
     allocationMismatch: 'পেমেন্ট বিভাজনের যোগফল অবশ্যই মোট মূল্যের সমান হতে হবে।',
     insufficientStock: 'বিক্রয়ের পরিমাণ বর্তমান মজুদের চেয়ে বেশি!',
-    advanceRent: 'অগ্রিম ভাড়া (প্রিপেইড)',
+    advanceRent: 'অগ্রিম ভাড়া',
     advanceMonths: 'কত মাসের জন্য',
     prepaidRentCarried: 'পরবর্তী মাসে স্থানান্তরিত অগ্রিম ভাড়া',
     holidayCalendar: 'মাসিক ছুটির ক্যালেন্ডার',
@@ -311,7 +339,7 @@ const dict = {
     switchBusiness: 'ব্যবসা পরিবর্তন',
     addBusiness: 'নতুন ব্যবসা যোগ করুন',
     totalRow: 'মোট হিসাব',
-    generateInvoice: 'Generate Invoice',
+    generateInvoice: 'ইনভয়েস তৈরি করুন',
     customerEmail: 'ক্রেতার ইমেইল ঠিকানা (ঐচ্ছিক)',
     supplierEmail: 'সরবরাহকারীর ইমেইল ঠিকানা (ঐচ্ছিক)',
     customerAddress: 'ক্রেতার ঠিকানা (ঐচ্ছিক)',
@@ -337,7 +365,10 @@ export function getAccountDisplayName(
   if (accountId === 'bank') return t('bank', lang);
   if (accountId === 'bkash') return t('bkash', lang);
   const m = mfsAccounts.find((acc) => acc.id === accountId);
-  if (m) return lang === 'bn' && m.nameBn ? m.nameBn : m.name;
+  if (m) {
+    if (lang === 'bn') return m.nameBn || localizeLedgerText(m.name, 'bn', 'business');
+    return localizeLedgerText(m.name, 'en', 'business');
+  }
   return accountId;
 }
 

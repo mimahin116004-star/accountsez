@@ -1,0 +1,447 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Sparkles } from 'lucide-react';
+import type { Language } from '../types/ledger';
+import {
+  BANGLA_ONLY_WARNING,
+  containsEnglishLetters,
+  normalizeBanglaNFC,
+  sanitizeStrictBanglaNumber,
+  sanitizeStrictBanglaPhone,
+  sanitizeStrictBanglaText,
+  toBanglaDigits,
+} from '../utils/banglaInput';
+import {
+  type BilingualDomainHint,
+  convertTrailingEnglishWordOnSpace,
+  registerBilingualPair,
+  suggestBanglaConversion,
+} from '../utils/bilingualEngine';
+
+export interface BanglaTextInputProps
+  extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
+  value: string;
+  onChangeValue: (nextValue: string) => void;
+  lang: Language;
+  validationMode?: 'text' | 'phone' | 'exempt';
+  domainHint?: BilingualDomainHint;
+  onWarningChange?: (hasWarning: boolean) => void;
+  warningClassName?: string;
+  showWarningInline?: boolean;
+}
+
+/**
+ * IME-safe text input supporting phonetic & mobile Bangla keyboards (Avro, Ridmik, Gboard)
+ * plus built-in Gboard-style Space/Enter/chip conversion in Bangla Mode:
+ * - While composing (compositionStart -> compositionEnd), raw keystrokes stay untouched.
+ * - When typing English letters in Bangla text mode (e.g. "Abdul karim" or "mahagony door"),
+ *   pressing Space/Enter or clicking the live conversion chip converts to natural Bangla
+ *   and registers the pair for instant EN <-> BN toggling.
+ * - Raw unconverted English still keeps `hasWarning = true` so forms cannot be submitted
+ *   with raw English text.
+ */
+export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
+  value,
+  onChangeValue,
+  lang,
+  validationMode = 'text',
+  domainHint = 'generic',
+  onWarningChange,
+  warningClassName,
+  showWarningInline = true,
+  className = '',
+  onCompositionStart,
+  onCompositionUpdate,
+  onCompositionEnd,
+  onKeyDown,
+  onBlur,
+  onPaste,
+  ...rest
+}) => {
+  const isStrict = lang === 'bn' && validationMode !== 'exempt';
+  const isSmartText = isStrict && validationMode === 'text';
+  const isComposingRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [draftValue, setDraftValue] = useState<string | null>(null);
+  const [hasWarning, setHasWarning] = useState(false);
+
+  const reportWarning = (next: boolean) => {
+    setHasWarning(next);
+    onWarningChange?.(next);
+  };
+
+  useEffect(() => {
+    if (!isStrict && hasWarning) {
+      reportWarning(false);
+    }
+    if (!isStrict && draftValue !== null) {
+      setDraftValue(null);
+      isComposingRef.current = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStrict]);
+
+  useEffect(() => {
+    if (draftValue !== null && value === draftValue) {
+      setDraftValue(null);
+    }
+  }, [value, draftValue]);
+
+  const displayedValue =
+    draftValue !== null
+      ? draftValue
+      : isStrict && validationMode === 'phone'
+      ? toBanglaDigits(value)
+      : value;
+
+  const gboardSuggestion = useMemo(() => {
+    if (!isSmartText) return null;
+    return suggestBanglaConversion(displayedValue, domainHint);
+  }, [isSmartText, displayedValue, domainHint]);
+
+  const applyGboardSuggestion = (bnText: string) => {
+    registerBilingualPair(displayedValue, bnText);
+    const sanitized = sanitizeStrictBanglaText(bnText);
+    setDraftValue(null);
+    onChangeValue(sanitized.value);
+    reportWarning(containsEnglishLetters(sanitized.value) || sanitized.hadDisallowed);
+    inputRef.current?.focus();
+  };
+
+  const commitStrictValue = (raw: string, clearOnValid: boolean) => {
+    if (!isStrict) {
+      onChangeValue(raw);
+      return;
+    }
+    if (isSmartText && containsEnglishLetters(raw)) {
+      setDraftValue(raw);
+      onChangeValue(raw);
+      reportWarning(true);
+      return;
+    }
+    const sanitized =
+      validationMode === 'phone'
+        ? sanitizeStrictBanglaPhone(raw)
+        : sanitizeStrictBanglaText(raw);
+
+    if (sanitized.hadDisallowed) {
+      reportWarning(true);
+    } else if (clearOnValid && sanitized.value.length > 0) {
+      reportWarning(false);
+    } else if (clearOnValid && raw.length === 0 && !containsEnglishLetters(raw)) {
+      reportWarning(false);
+    }
+
+    onChangeValue(sanitized.value);
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    if (!isStrict) {
+      onChangeValue(raw);
+      return;
+    }
+
+    const nativeEvent = e.nativeEvent as InputEvent | undefined;
+    const isIme =
+      isComposingRef.current || Boolean(nativeEvent && nativeEvent.isComposing);
+
+    if (isIme) {
+      setDraftValue(raw);
+      if (containsEnglishLetters(raw)) {
+        onWarningChange?.(true);
+      }
+      return;
+    }
+
+    setDraftValue(null);
+    commitStrictValue(raw, true);
+  };
+
+  const handleCompositionStart = (e: React.CompositionEvent<HTMLInputElement>) => {
+    isComposingRef.current = true;
+    setDraftValue(e.currentTarget.value);
+    onCompositionStart?.(e);
+  };
+
+  const handleCompositionUpdate = (e: React.CompositionEvent<HTMLInputElement>) => {
+    setDraftValue(e.currentTarget.value);
+    onCompositionUpdate?.(e);
+  };
+
+  const handleCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
+    isComposingRef.current = false;
+    const raw = e.currentTarget.value;
+    setDraftValue(null);
+    commitStrictValue(raw, true);
+    onCompositionEnd?.(e);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isSmartText && !isComposingRef.current) {
+      if (e.key === ' ' && containsEnglishLetters(displayedValue)) {
+        const el = e.currentTarget;
+        const caretAtEnd =
+          el.selectionStart === null || el.selectionStart === displayedValue.length;
+        if (caretAtEnd && /[A-Za-z]$/.test(displayedValue)) {
+          e.preventDefault();
+          const { nextValue } = convertTrailingEnglishWordOnSpace(displayedValue, domainHint);
+          const cleaned = sanitizeStrictBanglaText(nextValue).value;
+          setDraftValue(null);
+          onChangeValue(cleaned);
+          reportWarning(containsEnglishLetters(cleaned));
+          return;
+        }
+      }
+      if (e.key === 'Enter' && containsEnglishLetters(displayedValue) && gboardSuggestion) {
+        e.preventDefault();
+        applyGboardSuggestion(gboardSuggestion);
+        return;
+      }
+    }
+    onKeyDown?.(e);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    onPaste?.(e);
+    if (!isStrict || e.defaultPrevented) return;
+    const pasted = e.clipboardData?.getData('text') ?? '';
+    if (pasted) {
+      const check =
+        validationMode === 'phone'
+          ? sanitizeStrictBanglaPhone(pasted)
+          : sanitizeStrictBanglaText(pasted);
+      if (check.hadDisallowed) {
+        reportWarning(true);
+      }
+    }
+  };
+
+  const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {
+    if (isComposingRef.current) {
+      isComposingRef.current = false;
+      const raw = e.currentTarget.value;
+      setDraftValue(null);
+      commitStrictValue(raw, false);
+    } else if (isStrict && value) {
+      const normalized = normalizeBanglaNFC(value);
+      if (normalized !== value) {
+        onChangeValue(normalized);
+      }
+      if (!containsEnglishLetters(normalized) && hasWarning && normalized.length > 0) {
+        reportWarning(false);
+      }
+    }
+    onBlur?.(e);
+  };
+
+  return (
+    <div className="w-full">
+      <input
+        ref={inputRef}
+        {...rest}
+        value={displayedValue}
+        onChange={handleChange}
+        onCompositionStart={handleCompositionStart}
+        onCompositionUpdate={handleCompositionUpdate}
+        onCompositionEnd={handleCompositionEnd}
+        onKeyDown={handleKeyDown}
+        onPaste={handlePaste}
+        onBlur={handleBlur}
+        aria-invalid={isStrict && hasWarning ? true : undefined}
+        className={`${className} ${
+          isStrict && hasWarning ? 'border-red-500 focus:ring-red-500/20' : ''
+        }`}
+      />
+      {isSmartText && gboardSuggestion && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onMouseDown={(ev) => ev.preventDefault()}
+            onClick={() => applyGboardSuggestion(gboardSuggestion)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-xs font-bold text-[var(--accent-ink)] hover:brightness-95 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>বাংলায় রূপান্তর: {gboardSuggestion}</span>
+          </button>
+        </div>
+      )}
+      {isStrict && showWarningInline && hasWarning && (
+        <p
+          role="alert"
+          className={
+            warningClassName ||
+            'mt-1 text-[11px] font-semibold text-red-600 leading-snug'
+          }
+        >
+          {BANGLA_ONLY_WARNING}
+          {isSmartText && gboardSuggestion
+            ? ' (Space বা Enter চেপে বাংলায় রূপান্তর করুন)'
+            : ''}
+        </p>
+      )}
+    </div>
+  );
+};
+
+export interface LocalizedNumberInputProps
+  extends Omit<
+    React.InputHTMLAttributes<HTMLInputElement>,
+    'type' | 'value' | 'onChange' | 'min' | 'max' | 'step'
+  > {
+  value: string | number;
+  onChangeValue: (asciiNumericString: string) => void;
+  lang: Language;
+  min?: string | number;
+  max?: string | number;
+  step?: string | number;
+  onWarningChange?: (hasWarning: boolean) => void;
+  warningClassName?: string;
+  showWarningInline?: boolean;
+}
+
+/**
+ * Numeric input that renders and accepts Bangla numerals (০-৯) in Bangla Mode
+ * while preserving full numeric behavior in English Mode and emitting standard
+ * ASCII numeric strings ('125.5') to calculation handlers.
+ */
+export const LocalizedNumberInput: React.FC<LocalizedNumberInputProps> = ({
+  value,
+  onChangeValue,
+  lang,
+  min,
+  max,
+  step,
+  onWarningChange,
+  warningClassName,
+  showWarningInline = true,
+  className = '',
+  placeholder,
+  onCompositionStart,
+  onCompositionUpdate,
+  onCompositionEnd,
+  onBlur,
+  ...rest
+}) => {
+  const isBangla = lang === 'bn';
+  const allowNegative =
+    min === undefined || (typeof min === 'number' ? min < 0 : Number(min) < 0);
+  const isComposingRef = useRef(false);
+  const [draftValue, setDraftValue] = useState<string | null>(null);
+  const [hasWarning, setHasWarning] = useState(false);
+
+  const reportWarning = (next: boolean) => {
+    setHasWarning(next);
+    onWarningChange?.(next);
+  };
+
+  useEffect(() => {
+    if (!isBangla && hasWarning) {
+      reportWarning(false);
+    }
+    if (!isBangla && draftValue !== null) {
+      setDraftValue(null);
+      isComposingRef.current = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBangla]);
+
+  if (!isBangla) {
+    return (
+      <input
+        {...rest}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChangeValue(e.target.value)}
+        onBlur={onBlur}
+        className={className}
+      />
+    );
+  }
+
+  const commitBanglaNumber = (raw: string) => {
+    const res = sanitizeStrictBanglaNumber(raw, allowNegative);
+    if (res.hadDisallowed) {
+      reportWarning(true);
+    } else if (!containsEnglishLetters(raw)) {
+      reportWarning(false);
+    }
+    onChangeValue(res.asciiValue);
+  };
+
+  const localizedPlaceholder = placeholder ? toBanglaDigits(placeholder) : undefined;
+  const displayedValue =
+    draftValue !== null ? draftValue : toBanglaDigits(String(value ?? ''));
+
+  return (
+    <div className="w-full">
+      <input
+        {...rest}
+        type="text"
+        inputMode="decimal"
+        value={displayedValue}
+        placeholder={localizedPlaceholder}
+        onChange={(e) => {
+          const raw = e.target.value;
+          const nativeEvent = e.nativeEvent as InputEvent | undefined;
+          const isIme =
+            isComposingRef.current || Boolean(nativeEvent && nativeEvent.isComposing);
+          if (isIme) {
+            setDraftValue(raw);
+            if (containsEnglishLetters(raw)) {
+              onWarningChange?.(true);
+            }
+            return;
+          }
+          setDraftValue(null);
+          commitBanglaNumber(raw);
+        }}
+        onCompositionStart={(e) => {
+          isComposingRef.current = true;
+          setDraftValue(e.currentTarget.value);
+          onCompositionStart?.(e);
+        }}
+        onCompositionUpdate={(e) => {
+          setDraftValue(e.currentTarget.value);
+          onCompositionUpdate?.(e);
+        }}
+        onCompositionEnd={(e) => {
+          isComposingRef.current = false;
+          const raw = e.currentTarget.value;
+          setDraftValue(null);
+          commitBanglaNumber(raw);
+          onCompositionEnd?.(e);
+        }}
+        onBlur={(e) => {
+          if (isComposingRef.current) {
+            isComposingRef.current = false;
+            const raw = e.currentTarget.value;
+            setDraftValue(null);
+            commitBanglaNumber(raw);
+          } else if (!containsEnglishLetters(String(value ?? ''))) {
+            reportWarning(false);
+          }
+          onBlur?.(e);
+        }}
+        aria-invalid={hasWarning ? true : undefined}
+        className={`${className} ${
+          hasWarning ? 'border-red-500 focus:ring-red-500/20' : ''
+        }`}
+      />
+      {showWarningInline && hasWarning && (
+        <p
+          role="alert"
+          className={
+            warningClassName ||
+            'mt-1 text-[11px] font-semibold text-red-600 leading-snug'
+          }
+        >
+          {BANGLA_ONLY_WARNING}
+        </p>
+      )}
+    </div>
+  );
+};

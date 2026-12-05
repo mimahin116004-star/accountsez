@@ -2,8 +2,11 @@ import React, { useMemo } from 'react';
 import { Building2, Phone, User, X } from 'lucide-react';
 import type { Language, LedgerData } from '../types/ledger';
 import { buildPartyProfileSummary, ComputedLedgerState } from '../utils/accounting';
+import { toBanglaDigits } from '../utils/banglaInput';
+import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import { getUnitDisplayLabel } from '../utils/units';
 import { CardBrushAccents } from './BrandDecoration';
 
 interface Props {
@@ -47,7 +50,7 @@ export const PartyProfileModal: React.FC<Props> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`${profile.name} profile`}
+      aria-label={lang === 'bn' ? `${profile.name} প্রোফাইল` : `${profile.name} profile`}
     >
       <div className="w-full max-w-2xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
@@ -64,13 +67,13 @@ export const PartyProfileModal: React.FC<Props> = ({
                   : lang === 'bn' ? 'ক্রেতা প্রোফাইল' : 'Customer Profile'}
               </p>
               <h3 className="text-lg font-bold text-[var(--text-primary)] truncate">
-                {profile.name}
+                {localizeLedgerText(profile.name, lang, 'person')}
               </h3>
               <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
                 {profile.entityName && (
                   <span className="inline-flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                    <span>{profile.entityName}</span>
+                    <span>{localizeLedgerText(profile.entityName, lang, 'business')}</span>
                   </span>
                 )}
                 {profile.phone ? (
@@ -79,7 +82,7 @@ export const PartyProfileModal: React.FC<Props> = ({
                     className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-ink)] hover:underline"
                   >
                     <Phone className="w-3.5 h-3.5" />
-                    <span>{profile.phone}</span>
+                    <span>{lang === 'bn' ? toBanglaDigits(profile.phone) : profile.phone}</span>
                   </a>
                 ) : (
                   <span className="text-[var(--text-muted)]">
@@ -93,7 +96,7 @@ export const PartyProfileModal: React.FC<Props> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close profile"
+            aria-label={lang === 'bn' ? 'প্রোফাইল বন্ধ করুন' : 'Close profile'}
             className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -120,7 +123,7 @@ export const PartyProfileModal: React.FC<Props> = ({
           </div>
           <div className="rounded-xl border border-[var(--border-hairline)] p-3">
             <div className="text-[var(--text-muted)]">
-              {lang === 'bn' ? 'বকেয়া দেনা (Payable)' : 'Outstanding Payable'}
+              {lang === 'bn' ? 'বকেয়া দেনা' : 'Outstanding Payable'}
             </div>
             <div className="mt-1 text-sm font-bold font-mono-num text-amber-700">
               {formatBDT(profile.outstandingPayable, lang)}
@@ -128,7 +131,7 @@ export const PartyProfileModal: React.FC<Props> = ({
           </div>
           <div className="rounded-xl border border-[var(--border-hairline)] p-3">
             <div className="text-[var(--text-muted)]">
-              {lang === 'bn' ? 'বকেয়া পাওনা (Receivable)' : 'Outstanding Receivable'}
+              {lang === 'bn' ? 'বকেয়া পাওনা' : 'Outstanding Receivable'}
             </div>
             <div className="mt-1 text-sm font-bold font-mono-num text-emerald-700">
               {formatBDT(profile.outstandingReceivable, lang)}
@@ -139,7 +142,7 @@ export const PartyProfileModal: React.FC<Props> = ({
         {/* Chronological Records */}
         <div className="flex-1 overflow-y-auto p-4">
           <h4 className="text-xs font-bold uppercase tracking-wide text-[var(--text-secondary)] mb-3">
-            {lang === 'bn' ? 'তারিখ অনুযায়ী লেনদেন ও বকেয়া রেকর্ড' : 'Date-wise Purchase, Sales, Payables & Receivables Records'} ({profile.records.length})
+            {lang === 'bn' ? 'তারিখ অনুযায়ী লেনদেন ও বকেয়া রেকর্ড' : 'Date-wise Purchase, Sales, Payables & Receivables Records'} ({formatNumber(profile.records.length, lang)})
           </h4>
           {profile.records.length === 0 ? (
             <p className="py-6 text-center text-sm text-[var(--text-muted)]">
@@ -162,15 +165,18 @@ export const PartyProfileModal: React.FC<Props> = ({
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {profile.records.map((rec) => (
                     <tr key={rec.id} className="hover:bg-[var(--bg-subtle)]/40">
-                      <td className="py-2 px-3 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(rec.date)}</td>
+                      <td className="py-2 px-3 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(rec.date, lang)}</td>
                       <td className={`py-2 px-3 font-semibold whitespace-nowrap ${kindColor(rec.kind)}`}>
                         {kindLabel(rec.kind)}
                       </td>
                       <td className="py-2 px-3">
-                        <span className="text-[var(--text-primary)]">{rec.productName}</span>
+                        <span className="text-[var(--text-primary)]">
+                          {localizeLedgerText(rec.productName, lang, 'product')}
+                        </span>
                         {rec.quantity !== undefined && (
                           <span className="ml-1.5 text-[var(--text-muted)] font-mono-num">
-                            ({formatNumber(rec.quantity, lang)} {rec.unit || ''})
+                            ({formatNumber(rec.quantity, lang)}{' '}
+                            {rec.unit ? getUnitDisplayLabel(rec.unit, lang) : ''})
                           </span>
                         )}
                       </td>
@@ -182,7 +188,7 @@ export const PartyProfileModal: React.FC<Props> = ({
                         {rec.outstandingAmount > 0.005 ? formatBDT(rec.outstandingAmount, lang) : '—'}
                       </td>
                       <td className="py-2 px-3 font-mono-num whitespace-nowrap text-[var(--text-muted)]">
-                        {rec.dueDate ? formatDateDDMMYYYY(rec.dueDate) : '—'}
+                        {rec.dueDate ? formatDateDDMMYYYY(rec.dueDate, lang) : '—'}
                       </td>
                     </tr>
                   ))}

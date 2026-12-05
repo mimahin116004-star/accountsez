@@ -21,7 +21,15 @@ import {
   round2,
   sumPaymentAllocation,
 } from '../utils/accounting';
+import {
+  containsEnglishLetters,
+  isStrictBanglaTextValid,
+  normalizeBanglaNFC,
+  toBanglaDigits,
+} from '../utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
+import { localizeLedgerText } from '../utils/bilingualEngine';
+import { buildProductSearchItems } from '../utils/fuzzySearch';
 import { formatBDT, formatDeficitSummary, formatNumber, t } from '../utils/i18n';
 import {
   buildConsolidatedInvoices,
@@ -29,12 +37,17 @@ import {
   findConsolidatedInvoiceForRow,
 } from '../utils/invoice';
 import { downloadConsolidatedInvoicePdf } from '../utils/invoicePdf';
+import { getUnitDisplayLabel } from '../utils/units';
+import { extractVocabularyWords } from '../utils/wordAutocomplete';
+import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { FuzzySearchDropdown } from './FuzzySearchDropdown';
 import { InvoiceSelectorModal } from './InvoiceSelectorModal';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 import { UnitSelector } from './UnitSelector';
+import { WordAutocompleteInput } from './WordAutocompleteInput';
 
 interface PurchaseLineDraft {
   key: string;
@@ -111,6 +124,14 @@ export const PurchasesView: React.FC<Props> = ({
   const [showInvoiceSelector, setShowInvoiceSelector] = useState(false);
   const [generatingInvoiceKey, setGeneratingInvoiceKey] = useState<string | null>(null);
   const [invoiceFeedback, setInvoiceFeedback] = useState<string>('');
+  const [banglaWarnings, setBanglaWarnings] = useState<Record<string, boolean>>({});
+  const setFieldWarning = (key: string, next: boolean) => {
+    setBanglaWarnings((prev) => {
+      if (Boolean(prev[key]) === next) return prev;
+      return { ...prev, [key]: next };
+    });
+  };
+  const hasBanglaWarning = lang === 'bn' && Object.values(banglaWarnings).some(Boolean);
 
   // Saved suppliers combined with historical suppliers (saved directory takes priority)
   const knownSuppliers = useMemo<SavedParty[]>(() => {
@@ -142,12 +163,23 @@ export const PurchasesView: React.FC<Props> = ({
 
   const handleSupplierNameChange = (val: string) => {
     setSupplierName(val);
-    const match = knownSuppliers.find((s) => s.name.trim().toLowerCase() === val.trim().toLowerCase());
+    const normVal = val.trim().toLowerCase();
+    const match = knownSuppliers.find((s) =>
+      [
+        s.name,
+        localizeLedgerText(s.name, 'en', 'person'),
+        localizeLedgerText(s.name, 'bn', 'person'),
+      ].some((candidate) => candidate.trim().toLowerCase() === normVal)
+    );
     if (match) {
-      setSupplierEntity(match.entityName || '');
+      setSupplierEntity(
+        match.entityName ? localizeLedgerText(match.entityName, lang, 'business') : ''
+      );
       setPhone(match.phone || '');
       setSupplierEmail(match.email || '');
-      setSupplierAddress(match.address || '');
+      setSupplierAddress(
+        match.address ? localizeLedgerText(match.address, lang, 'address') : ''
+      );
       setSupplierAddressType(match.addressType);
     }
   };
@@ -172,7 +204,7 @@ export const PurchasesView: React.FC<Props> = ({
       setShowInvoiceSelector(false);
       setInvoiceFeedback(
         lang === 'bn'
-          ? `ইনভয়েস ${invoiceNumber} (${fileName}) ডাউনলোড হয়েছে।`
+          ? `ইনভয়েস ${toBanglaDigits(invoiceNumber)} (${fileName}) ডাউনলোড হয়েছে।`
           : `Downloaded invoice ${invoiceNumber} (${fileName}).`
       );
     } catch {
@@ -216,6 +248,21 @@ export const PurchasesView: React.FC<Props> = ({
     }
   };
 
+  const purchaseSearchItems = useMemo(
+    () =>
+      buildProductSearchItems(
+        ledger.products,
+        (id) => ledgerState.currentStockByProduct[id],
+        lang
+      ),
+    [ledger.products, ledgerState.currentStockByProduct, lang]
+  );
+
+  const productCorpusWords = useMemo(
+    () => extractVocabularyWords(ledger.products.map((p) => p.name), lang),
+    [ledger.products, lang]
+  );
+
   // Keep existing-product lines synced if products are added/deleted outside
   useEffect(() => {
     setLines((prev) =>
@@ -237,9 +284,14 @@ export const PurchasesView: React.FC<Props> = ({
     return lines.map((line) => {
       const matchedExisting =
         line.isNewProduct && line.newGoodName.trim()
-          ? ledger.products.find(
-              (p) => p.name.trim().toLowerCase() === line.newGoodName.trim().toLowerCase()
-            )
+          ? ledger.products.find((p) => {
+              const target = line.newGoodName.trim().toLowerCase();
+              return [
+                p.name,
+                localizeLedgerText(p.name, 'en', 'product'),
+                localizeLedgerText(p.name, 'bn', 'product'),
+              ].some((candidate) => candidate.trim().toLowerCase() === target);
+            })
           : undefined;
       const selectedProduct = line.isNewProduct
         ? matchedExisting || {
@@ -315,16 +367,21 @@ export const PurchasesView: React.FC<Props> = ({
     setLines([makeLine(ledger.products.length === 0)]);
     setExpectedPaymentDate('');
     setPayments(emptyPaymentAllocation(mfsAccounts));
+    setBanglaWarnings({});
     setError('');
   };
 
   const handleEdit = (p: PurchaseTransaction) => {
     setEditingId(p.id);
-    setSupplierName(p.supplierName);
-    setSupplierEntity(p.supplierEntity || '');
+    setSupplierName(localizeLedgerText(p.supplierName, lang, 'person'));
+    setSupplierEntity(
+      p.supplierEntity ? localizeLedgerText(p.supplierEntity, lang, 'business') : ''
+    );
     setPhone(p.phone || '');
     setSupplierEmail(p.supplierEmail || '');
-    setSupplierAddress(p.supplierAddress || '');
+    setSupplierAddress(
+      p.supplierAddress ? localizeLedgerText(p.supplierAddress, lang, 'address') : ''
+    );
     setSupplierAddressType(p.supplierAddressType);
     setDate(p.date);
     setLines([
@@ -364,6 +421,23 @@ export const PurchasesView: React.FC<Props> = ({
     e.preventDefault();
     setError('');
 
+    if (lang === 'bn') {
+      const textFields = [
+        supplierName,
+        supplierEntity,
+        supplierAddress,
+        ...lines.flatMap((l) => (l.isNewProduct ? [l.newGoodName, l.newGoodUnit] : [])),
+      ];
+      if (
+        hasBanglaWarning ||
+        textFields.some((v) => v && !isStrictBanglaTextValid(v)) ||
+        containsEnglishLetters(phone)
+      ) {
+        setError('অনুগ্রহ করে বাংলায় লিখুন — ইংরেজি গ্রহণযোগ্য নয়।');
+        return;
+      }
+    }
+
     if (!supplierName.trim()) {
       setError(lang === 'bn' ? 'সরবরাহকারীর নাম আবশ্যক।' : 'Supplier Name is required.');
       return;
@@ -378,14 +452,22 @@ export const PurchasesView: React.FC<Props> = ({
       let resolvedId = line.productId;
 
       if (line.isNewProduct) {
-        const trimmedName = line.newGoodName.trim();
-        const trimmedUnit = line.newGoodUnit.trim();
+        const trimmedName = normalizeBanglaNFC(line.newGoodName).trim();
+        const trimmedUnit = normalizeBanglaNFC(line.newGoodUnit).trim();
         if (!trimmedName) {
-          setError(lang === 'bn' ? `পণ্য #${i + 1}: নতুন পণ্যের নাম লিখুন।` : `Item #${i + 1}: Please enter the new goods name.`);
+          setError(
+            lang === 'bn'
+              ? `পণ্য #${formatNumber(i + 1, lang)}: নতুন পণ্যের নাম লিখুন।`
+              : `Item #${i + 1}: Please enter the new goods name.`
+          );
           return;
         }
         if (!trimmedUnit) {
-          setError(lang === 'bn' ? `পণ্য #${i + 1}: একক লিখুন।` : `Item #${i + 1}: Please select or enter a unit.`);
+          setError(
+            lang === 'bn'
+              ? `পণ্য #${formatNumber(i + 1, lang)}: একক লিখুন।`
+              : `Item #${i + 1}: Please select or enter a unit.`
+          );
           return;
         }
         const alreadyCreatedInBatch = newlyCreatedProducts.find(
@@ -408,7 +490,7 @@ export const PurchasesView: React.FC<Props> = ({
       } else if (!resolvedId || !ledger.products.some((p) => p.id === resolvedId)) {
         setError(
           lang === 'bn'
-            ? `পণ্য #${i + 1}: একটি পণ্য নির্বাচন করুন অথবা নতুন পণ্য লিখুন।`
+            ? `পণ্য #${formatNumber(i + 1, lang)}: একটি পণ্য নির্বাচন করুন অথবা নতুন পণ্য লিখুন।`
             : `Item #${i + 1}: Please select a product or add a new one.`
         );
         return;
@@ -417,7 +499,7 @@ export const PurchasesView: React.FC<Props> = ({
       if (qtyNum <= 0 || totalNum <= 0) {
         setError(
           lang === 'bn'
-            ? `পণ্য #${i + 1}: পরিমাণ এবং মোট ক্রয় মূল্য ০-এর বেশি হতে হবে।`
+            ? `পণ্য #${formatNumber(i + 1, lang)}: পরিমাণ এবং মোট ক্রয় মূল্য ০-এর বেশি হতে হবে।`
             : `Item #${i + 1}: Quantity and Total Purchase Price must be greater than zero.`
         );
         return;
@@ -450,11 +532,11 @@ export const PurchasesView: React.FC<Props> = ({
       return {
         id: editingId || `pur_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
         invoiceGroupId: groupId,
-        supplierName: supplierName.trim(),
-        supplierEntity: supplierEntity.trim() || undefined,
+        supplierName: normalizeBanglaNFC(supplierName).trim(),
+        supplierEntity: normalizeBanglaNFC(supplierEntity).trim() || undefined,
         phone: phone.trim() || undefined,
         supplierEmail: supplierEmail.trim() || undefined,
-        supplierAddress: supplierAddress.trim() || undefined,
+        supplierAddress: normalizeBanglaNFC(supplierAddress).trim() || undefined,
         supplierAddressType: supplierAddress.trim() ? supplierAddressType : undefined,
         date,
         productId: resolvedProductIds[idx],
@@ -468,11 +550,11 @@ export const PurchasesView: React.FC<Props> = ({
     });
 
     onSavePurchases(records, !!editingId, newlyCreatedProducts, {
-      name: supplierName.trim(),
-      entityName: supplierEntity.trim() || undefined,
+      name: normalizeBanglaNFC(supplierName).trim(),
+      entityName: normalizeBanglaNFC(supplierEntity).trim() || undefined,
       phone: phone.trim() || undefined,
       email: supplierEmail.trim() || undefined,
-      address: supplierAddress.trim() || undefined,
+      address: normalizeBanglaNFC(supplierAddress).trim() || undefined,
       addressType: supplierAddress.trim() ? supplierAddressType : undefined,
     });
     resetForm();
@@ -565,9 +647,9 @@ export const PurchasesView: React.FC<Props> = ({
                   onClick={() => handleSelectOutOfStockForPurchase(p.id)}
                   className="min-h-[36px] px-3 py-1.5 hover:bg-amber-100/70 text-xs font-semibold text-amber-950 inline-flex items-center gap-2 cursor-pointer transition-colors"
                 >
-                  <span>{p.name}</span>
+                  <span>{localizeLedgerText(p.name, lang, 'product')}</span>
                   <span className="font-mono-num text-[11px] text-red-700 font-bold">
-                    0 {p.unit}
+                    {formatNumber(0, lang)} {getUnitDisplayLabel(p.unit, lang)}
                   </span>
                 </button>
                 <button
@@ -575,8 +657,8 @@ export const PurchasesView: React.FC<Props> = ({
                   onClick={() => handleDismissOutOfStock(p.id)}
                   aria-label={
                     lang === 'bn'
-                      ? `${p.name} রিমাইন্ডার সরান`
-                      : `Dismiss ${p.name} out of stock reminder`
+                      ? `${localizeLedgerText(p.name, 'bn', 'product')} রিমাইন্ডার সরান`
+                      : `Dismiss ${localizeLedgerText(p.name, 'en', 'product')} out of stock reminder`
                   }
                   title={lang === 'bn' ? 'রিমাইন্ডার সরান' : 'Dismiss reminder'}
                   className="min-w-[34px] min-h-[36px] px-2 border-l border-amber-200 text-amber-700 hover:bg-red-50 hover:text-red-700 inline-flex items-center justify-center cursor-pointer transition-colors"
@@ -629,20 +711,28 @@ export const PurchasesView: React.FC<Props> = ({
               <label htmlFor="pur-supplier" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 {t('supplierName', lang)} *
               </label>
-              <input
+              <BanglaTextInput
                 id="pur-supplier"
                 type="text"
+                lang={lang}
+                domainHint="person"
                 list="saved-suppliers-list"
                 required
                 value={supplierName}
-                onChange={(e) => handleSupplierNameChange(e.target.value)}
+                onChangeValue={handleSupplierNameChange}
+                onWarningChange={(w) => setFieldWarning('supplierName', w)}
                 placeholder={lang === 'bn' ? 'নাম লিখুন বা সেভ করা সরবরাহকারী বাছুন' : 'Type name or pick saved supplier'}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
               />
               <datalist id="saved-suppliers-list">
                 {knownSuppliers.map((s) => (
-                  <option key={s.id} value={s.name}>
-                    {[s.entityName, s.phone].filter(Boolean).join(' · ')}
+                  <option key={s.id} value={localizeLedgerText(s.name, lang, 'person')}>
+                    {[
+                      s.entityName ? localizeLedgerText(s.entityName, lang, 'business') : '',
+                      s.phone || '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </option>
                 ))}
               </datalist>
@@ -651,11 +741,14 @@ export const PurchasesView: React.FC<Props> = ({
               <label htmlFor="pur-entity" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 {t('supplierEntity', lang)}
               </label>
-              <input
+              <BanglaTextInput
                 id="pur-entity"
                 type="text"
+                lang={lang}
+                domainHint="business"
                 value={supplierEntity}
-                onChange={(e) => setSupplierEntity(e.target.value)}
+                onChangeValue={setSupplierEntity}
+                onWarningChange={(w) => setFieldWarning('supplierEntity', w)}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
               />
             </div>
@@ -663,11 +756,14 @@ export const PurchasesView: React.FC<Props> = ({
               <label htmlFor="pur-phone" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                 {t('phone', lang)}
               </label>
-              <input
+              <BanglaTextInput
                 id="pur-phone"
                 type="tel"
+                lang={lang}
+                validationMode="phone"
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChangeValue={setPhone}
+                onWarningChange={(w) => setFieldWarning('phone', w)}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
               />
             </div>
@@ -677,6 +773,7 @@ export const PurchasesView: React.FC<Props> = ({
               </label>
               <DateInput
                 id="pur-date"
+                lang={lang}
                 required
                 value={date}
                 onChange={setDate}
@@ -691,7 +788,7 @@ export const PurchasesView: React.FC<Props> = ({
                 type="email"
                 value={supplierEmail}
                 onChange={(e) => setSupplierEmail(e.target.value)}
-                placeholder="supplier@example.com"
+                placeholder={lang === 'bn' ? 'সরবরাহকারীর ইমেইল (ঐচ্ছিক)' : 'supplier@example.com'}
                 className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
               />
             </div>
@@ -725,11 +822,14 @@ export const PurchasesView: React.FC<Props> = ({
                   </label>
                 </div>
               </div>
-              <input
+              <BanglaTextInput
                 id="pur-address"
                 type="text"
+                lang={lang}
+                domainHint="address"
                 value={supplierAddress}
-                onChange={(e) => setSupplierAddress(e.target.value)}
+                onChangeValue={setSupplierAddress}
+                onWarningChange={(w) => setFieldWarning('supplierAddress', w)}
                 placeholder={
                   supplierAddressType === 'home'
                     ? lang === 'bn' ? 'বাসার ঠিকানা লিখুন' : 'Enter home address'
@@ -746,7 +846,7 @@ export const PurchasesView: React.FC<Props> = ({
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
-                {lang === 'bn' ? 'পণ্য সমূহ' : 'Products'} ({lines.length})
+                {lang === 'bn' ? 'পণ্য সমূহ' : 'Products'} ({formatNumber(lines.length, lang)})
               </span>
               {!editingId && (
                 <button
@@ -769,7 +869,10 @@ export const PurchasesView: React.FC<Props> = ({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[var(--text-primary)]">
-                      {lang === 'bn' ? `পণ্য #${idx + 1}` : `Item #${idx + 1}`} · {t('goodsName', lang)} &amp; {t('unit', lang)} *
+                      {lang === 'bn'
+                        ? `পণ্য #${formatNumber(idx + 1, lang)}`
+                        : `Item #${idx + 1}`}{' '}
+                      · {t('goodsName', lang)} &amp; {t('unit', lang)} *
                     </span>
                     <div className="flex items-center gap-2">
                       {ledger.products.length > 0 && (
@@ -808,7 +911,11 @@ export const PurchasesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => handleRemoveLine(line.key)}
-                          aria-label={`Remove purchase item ${idx + 1}`}
+                          aria-label={
+                            lang === 'bn'
+                              ? `ক্রয় পণ্য ${formatNumber(idx + 1, lang)} সরান`
+                              : `Remove purchase item ${idx + 1}`
+                          }
                           className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -826,22 +933,24 @@ export const PurchasesView: React.FC<Props> = ({
                         >
                           {lang === 'bn' ? 'নতুন পণ্যের নাম *' : 'New Goods Name *'}
                         </label>
-                        <input
+                        <WordAutocompleteInput
                           id={`pur-new-good-${idx}`}
-                          type="text"
+                          lang={lang}
+                          corpusWords={productCorpusWords}
                           required
                           value={line.newGoodName}
-                          onChange={(e) => updateLine(line.key, { newGoodName: e.target.value })}
-                          placeholder={lang === 'bn' ? 'যেমন: অলিভ অয়েল (৫০০ মিলি)' : 'e.g. Olive Oil (500ml Bottle)'}
+                          onChangeValue={(val) => updateLine(line.key, { newGoodName: val })}
+                          onWarningChange={(w) => setFieldWarning(`newName-${idx}`, w)}
+                          placeholder={lang === 'bn' ? 'যেমন: অলিভ অয়েল (৫০০ মিলি)' : 'e.g. Drill Machine / Olive Oil'}
                           className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
                         />
                         <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                           {matchedExisting
                             ? lang === 'bn'
-                              ? `বিদ্যমান পণ্য "${matchedExisting.name}" (${matchedExisting.unit})-এর সাথে যুক্ত হবে।`
-                              : `Matches existing inventory item "${matchedExisting.name}" (${matchedExisting.unit}).`
+                              ? `বিদ্যমান পণ্য "${localizeLedgerText(matchedExisting.name, 'bn', 'product')}" (${getUnitDisplayLabel(matchedExisting.unit, lang)})-এর সাথে যুক্ত হবে।`
+                              : `Matches existing inventory item "${localizeLedgerText(matchedExisting.name, 'en', 'product')}" (${matchedExisting.unit}).`
                             : lang === 'bn'
-                            ? 'সংরক্ষণ করলে পণ্যটি স্বয়ংক্রিয়ভাবে মজুদ তালিকায় (Inventory) যুক্ত হবে।'
+                            ? 'সংরক্ষণ করলে পণ্যটি স্বয়ংক্রিয়ভাবে মজুদ তালিকায় যুক্ত হবে।'
                             : 'Automatically added to your Inventory Valuation Sheet on save.'}
                         </p>
                       </div>
@@ -854,13 +963,14 @@ export const PurchasesView: React.FC<Props> = ({
                         </label>
                         {matchedExisting ? (
                           <div className="min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-center text-sm font-medium text-[var(--text-secondary)]">
-                            {matchedExisting.unit}
+                            {getUnitDisplayLabel(matchedExisting.unit, lang)}
                           </div>
                         ) : (
                           <UnitSelector
                             id={`pur-new-unit-${idx}`}
                             value={line.newGoodUnit}
                             onChange={(val) => updateLine(line.key, { newGoodUnit: val })}
+                            onWarningChange={(w) => setFieldWarning(`newUnit-${idx}`, w)}
                             lang={lang}
                           />
                         )}
@@ -875,36 +985,36 @@ export const PurchasesView: React.FC<Props> = ({
                         >
                           {t('goodsName', lang)} *
                         </label>
-                        <select
+                        <FuzzySearchDropdown
                           id={`pur-product-${idx}`}
+                          testId={`purchase-product-search-${idx}`}
+                          items={purchaseSearchItems}
+                          corpusWords={productCorpusWords}
+                          selectedId={line.productId}
+                          onSelect={(item) =>
+                            updateLine(line.key, { productId: item.id, isNewProduct: false })
+                          }
+                          lang={lang}
                           required
-                          value={line.productId}
-                          onChange={(e) => {
-                            if (e.target.value === '__new__') {
-                              updateLine(line.key, { isNewProduct: true });
-                            } else {
-                              updateLine(line.key, { productId: e.target.value });
-                            }
+                          ariaLabel={`${t('goodsName', lang)} ${formatNumber(idx + 1, lang)}`}
+                          placeholder={
+                            lang === 'bn'
+                              ? 'পণ্যের নাম বা কোড লিখে খুঁজুন...'
+                              : 'Search product by name or SKU...'
+                          }
+                          footerAction={{
+                            label:
+                              lang === 'bn' ? '+ নতুন পণ্য যোগ করুন...' : '+ Add New Goods...',
+                            onClick: () => updateLine(line.key, { isNewProduct: true }),
                           }}
-                          className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
-                        >
-                          <option value="">{t('selectGood', lang)}</option>
-                          {ledger.products.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.unit})
-                            </option>
-                          ))}
-                          <option value="__new__">
-                            {lang === 'bn' ? '+ নতুন পণ্য যোগ করুন...' : '+ Add New Goods...'}
-                          </option>
-                        </select>
+                        />
                       </div>
                       <div className="sm:col-span-4">
                         <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                           {t('unit', lang)}
                         </label>
                         <div className="min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] flex items-center text-sm font-medium text-[var(--text-secondary)]">
-                          {selectedProduct?.unit || '—'}
+                          {selectedProduct?.unit ? getUnitDisplayLabel(selectedProduct.unit, lang) : '—'}
                         </div>
                       </div>
                     </div>
@@ -916,16 +1026,17 @@ export const PurchasesView: React.FC<Props> = ({
                         htmlFor={`pur-qty-${idx}`}
                         className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
                       >
-                        {t('quantity', lang)} ({selectedProduct?.unit || line.newGoodUnit}) *
+                        {t('quantity', lang)} ({getUnitDisplayLabel(selectedProduct?.unit || line.newGoodUnit, lang)}) *
                       </label>
-                      <input
+                      <LocalizedNumberInput
                         id={`pur-qty-${idx}`}
-                        type="number"
+                        lang={lang}
                         min="0.01"
                         step="any"
                         required
                         value={line.quantity}
-                        onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                        onChangeValue={(val) => updateLine(line.key, { quantity: val })}
+                        onWarningChange={(w) => setFieldWarning(`qty-${idx}`, w)}
                         className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
                       />
                     </div>
@@ -936,14 +1047,15 @@ export const PurchasesView: React.FC<Props> = ({
                       >
                         {t('totalPurchasePrice', lang)} *
                       </label>
-                      <input
+                      <LocalizedNumberInput
                         id={`pur-total-${idx}`}
-                        type="number"
+                        lang={lang}
                         min="0.01"
                         step="any"
                         required
                         value={line.totalPrice}
-                        onChange={(e) => updateLine(line.key, { totalPrice: e.target.value })}
+                        onChangeValue={(val) => updateLine(line.key, { totalPrice: val })}
+                        onWarningChange={(w) => setFieldWarning(`total-${idx}`, w)}
                         className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
                       />
                     </div>
@@ -970,6 +1082,7 @@ export const PurchasesView: React.FC<Props> = ({
             paidVerb={lang === 'bn' ? 'প্রদান' : 'Paid'}
             lang={lang}
             availableBalances={availableBalances}
+            onWarningChange={(w) => setFieldWarning('payments', w)}
           />
 
           {payments.credit > 0 && (
@@ -979,6 +1092,7 @@ export const PurchasesView: React.FC<Props> = ({
               </label>
               <DateInput
                 id="pur-due-date"
+                lang={lang}
                 value={expectedPaymentDate}
                 onChange={setExpectedPaymentDate}
               />
@@ -997,7 +1111,8 @@ export const PurchasesView: React.FC<Props> = ({
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="submit"
-              className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold cursor-pointer"
+              disabled={hasBanglaWarning}
+              className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {editingId ? t('updatePurchase', lang) : t('recordPurchase', lang)}
             </button>
@@ -1021,7 +1136,7 @@ export const PurchasesView: React.FC<Props> = ({
           <dl className="space-y-2.5 text-xs">
             <div className="flex justify-between gap-2">
               <dt className="text-[var(--text-secondary)]">
-                {t('totalPurchasePrice', lang)} ({lines.length} {lang === 'bn' ? 'টি পণ্য' : 'items'})
+                {t('totalPurchasePrice', lang)} ({formatNumber(lines.length, lang)} {lang === 'bn' ? 'টি পণ্য' : 'items'})
               </dt>
               <dd className="font-mono-num font-bold text-[var(--text-primary)]">
                 {formatBDT(grandTotal, lang)}
@@ -1031,7 +1146,7 @@ export const PurchasesView: React.FC<Props> = ({
               <div key={c.line.key} className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
                 {lines.length > 1 && (
                   <div className="font-semibold text-[var(--text-primary)] truncate">
-                    #{idx + 1} · {c.selectedProduct?.name}
+                    #{formatNumber(idx + 1, lang)} · {c.selectedProduct?.name ? localizeLedgerText(c.selectedProduct.name, lang, 'product') : ''}
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
@@ -1043,7 +1158,8 @@ export const PurchasesView: React.FC<Props> = ({
                 <div className="flex justify-between gap-2">
                   <dt className="text-[var(--text-secondary)]">{t('updatedStock', lang)}</dt>
                   <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                    {formatNumber(c.newQty, lang)} {c.selectedProduct?.unit || ''}
+                    {formatNumber(c.newQty, lang)}{' '}
+                    {c.selectedProduct?.unit ? getUnitDisplayLabel(c.selectedProduct.unit, lang) : ''}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
@@ -1068,13 +1184,13 @@ export const PurchasesView: React.FC<Props> = ({
       {summaryProd && summaryStock && (
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <h3 className="text-sm font-bold text-[var(--text-primary)] mb-3">
-            {t('byProductSummary', lang)} · {summaryProd.name}
+            {t('byProductSummary', lang)} · {localizeLedgerText(summaryProd.name, lang, 'product')}
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             <div>
               <div className="text-[var(--text-muted)]">{t('updatedStock', lang)}</div>
               <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
-                {formatNumber(summaryStock.quantity, lang)} {summaryProd.unit}
+                {formatNumber(summaryStock.quantity, lang)} {getUnitDisplayLabel(summaryProd.unit, lang)}
               </div>
             </div>
             <div>
@@ -1097,7 +1213,7 @@ export const PurchasesView: React.FC<Props> = ({
       <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
         <div className="px-5 py-4 border-b border-[var(--border-hairline)]">
           <h3 className="text-base font-bold text-[var(--text-primary)]">
-            {lang === 'bn' ? 'ক্রয় তালিকা' : 'Recorded Purchases'} ({monthPurchases.length})
+            {lang === 'bn' ? 'ক্রয় তালিকা' : 'Recorded Purchases'} ({formatNumber(monthPurchases.length, lang)})
           </h3>
         </div>
         {monthPurchases.length === 0 ? (
@@ -1124,22 +1240,26 @@ export const PurchasesView: React.FC<Props> = ({
                   const prod = ledger.products.find((pr) => pr.id === p.productId);
                   return (
                     <tr key={p.id} className="hover:bg-[var(--bg-subtle)]/40">
-                      <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date)}</td>
+                      <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date, lang)}</td>
                       <td className="py-2.5 px-4">
                         <button
                           type="button"
                           onClick={() => setProfileSupplierName(p.supplierName)}
                           className="text-left font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
                         >
-                          {p.supplierName}
+                          {localizeLedgerText(p.supplierName, lang, 'person')}
                         </button>
                         {p.supplierEntity && (
-                          <div className="text-xs text-[var(--text-muted)]">{p.supplierEntity}</div>
+                          <div className="text-xs text-[var(--text-muted)]">
+                            {localizeLedgerText(p.supplierEntity, lang, 'business')}
+                          </div>
                         )}
                       </td>
-                      <td className="py-2.5 px-4">{prod?.name || '—'}</td>
+                      <td className="py-2.5 px-4">
+                        {prod ? localizeLedgerText(prod.name, lang, 'product') : '—'}
+                      </td>
                       <td className="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">
-                        {formatNumber(p.quantity, lang)} {prod?.unit}
+                        {formatNumber(p.quantity, lang)} {prod?.unit ? getUnitDisplayLabel(prod.unit, lang) : ''}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-num">{formatBDT(p.unitCost, lang)}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num font-semibold">
@@ -1153,7 +1273,11 @@ export const PurchasesView: React.FC<Props> = ({
                           type="button"
                           disabled={generatingInvoiceKey !== null}
                           onClick={() => handleDownloadRowPdf(p.id)}
-                          aria-label={`Download PDF invoice for purchase from ${p.supplierName}`}
+                          aria-label={
+                            lang === 'bn'
+                              ? `${localizeLedgerText(p.supplierName, 'bn', 'person')}-এর ক্রয় ইনভয়েস পিডিএফ ডাউনলোড`
+                              : `Download PDF invoice for purchase from ${localizeLedgerText(p.supplierName, 'en', 'person')}`
+                          }
                           title={t('downloadPdf', lang)}
                           className="p-2 text-[var(--accent-ink)] hover:text-[var(--accent)] disabled:opacity-50 cursor-pointer"
                         >
@@ -1162,7 +1286,11 @@ export const PurchasesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => handleEdit(p)}
-                          aria-label={`Edit purchase from ${p.supplierName}`}
+                          aria-label={
+                            lang === 'bn'
+                              ? `${localizeLedgerText(p.supplierName, 'bn', 'person')}-এর ক্রয় সম্পাদনা`
+                              : `Edit purchase from ${localizeLedgerText(p.supplierName, 'en', 'person')}`
+                          }
                           className="p-2 text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
                         >
                           <Edit2 className="w-4 h-4" />
@@ -1170,7 +1298,11 @@ export const PurchasesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onDeletePurchase(p.id)}
-                          aria-label={`Delete purchase from ${p.supplierName}`}
+                          aria-label={
+                            lang === 'bn'
+                              ? `${localizeLedgerText(p.supplierName, 'bn', 'person')}-এর ক্রয় মুছুন`
+                              : `Delete purchase from ${localizeLedgerText(p.supplierName, 'en', 'person')}`
+                          }
                           className="p-2 text-red-600 hover:text-red-800 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -1183,7 +1315,7 @@ export const PurchasesView: React.FC<Props> = ({
               <tfoot>
                 <tr className="bg-[var(--accent-soft)]/50 border-t-2 border-[var(--border-hairline)] font-bold text-[var(--text-primary)]">
                   <td colSpan={3} className="py-3 px-4">
-                    {t('totalRow', lang)} ({monthPurchases.length})
+                    {t('totalRow', lang)} ({formatNumber(monthPurchases.length, lang)})
                   </td>
                   <td className="py-3 px-4 text-right font-mono-num">
                     {formatNumber(tableTotals.qty, lang)}

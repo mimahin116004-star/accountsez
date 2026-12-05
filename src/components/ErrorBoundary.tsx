@@ -29,12 +29,16 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       } catch {
         // plain string error
       }
+      const isBn =
+        typeof document !== 'undefined' && document.documentElement.lang === 'bn';
       return (
         <div className="min-h-screen bg-[var(--bg-canvas)] flex items-center justify-center p-4">
           <div className="max-w-md w-full rounded-2xl border border-red-200 bg-[var(--bg-surface)] p-6 space-y-4 shadow-sm">
             <div className="flex items-center gap-2.5 text-red-700">
               <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h1 className="text-base font-bold">Something went wrong</h1>
+              <h1 className="text-base font-bold">
+                {isBn ? 'কিছু একটা সমস্যা হয়েছে' : 'Something went wrong'}
+              </h1>
             </div>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed break-words">
               {friendly}
@@ -46,7 +50,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
                 className="w-full min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <RefreshCw className="w-4 h-4" />
-                <span>Reload Accounts EZ</span>
+                <span>{isBn ? 'অ্যাপ পুনরায় লোড করুন' : 'Reload Accounts EZ'}</span>
               </button>
               <button
                 type="button"
@@ -64,7 +68,11 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
                 }}
                 className="w-full min-h-[42px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-90"
               >
-                <span>Reset App Cache &amp; Reload (Keeps Login)</span>
+                <span>
+                  {isBn
+                    ? 'অ্যাপ ক্যাশ রিসেট করে পুনরায় লোড করুন (লগইন থাকবে)'
+                    : 'Reset App Cache & Reload (Keeps Login)'}
+                </span>
               </button>
             </div>
           </div>

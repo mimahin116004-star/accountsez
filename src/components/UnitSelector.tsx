@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { Language } from '../types/ledger';
 import { COMMON_UNITS, isPresetUnit } from '../utils/units';
+import { BanglaTextInput } from './BanglaInputs';
 
 interface Props {
   id?: string;
@@ -8,6 +9,7 @@ interface Props {
   onChange: (unit: string) => void;
   lang: Language;
   required?: boolean;
+  onWarningChange?: (hasWarning: boolean) => void;
 }
 
 export const UnitSelector: React.FC<Props> = ({
@@ -16,6 +18,7 @@ export const UnitSelector: React.FC<Props> = ({
   onChange,
   lang,
   required = true,
+  onWarningChange,
 }) => {
   const initialCustom = Boolean(value && !isPresetUnit(value));
   const [customMode, setCustomMode] = useState(initialCustom);
@@ -30,6 +33,7 @@ export const UnitSelector: React.FC<Props> = ({
       }
     } else {
       setCustomMode(false);
+      onWarningChange?.(false);
       onChange(next);
     }
   };
@@ -48,16 +52,19 @@ export const UnitSelector: React.FC<Props> = ({
           </option>
         ))}
         <option value="__custom__">
-          {lang === 'bn' ? '+ নিজস্ব একক লিখুন (Custom)...' : '+ Custom Unit...'}
+          {lang === 'bn' ? '+ নিজস্ব একক লিখুন...' : '+ Custom Unit...'}
         </option>
       </select>
 
       {(customMode || selectValue === '__custom__') && (
-        <input
+        <BanglaTextInput
           type="text"
+          lang={lang}
+          domainHint="product"
           required={required}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChangeValue={onChange}
+          onWarningChange={onWarningChange}
           placeholder={lang === 'bn' ? 'যেমন: ড্রাম, কৌটা, স্কয়ার ফিট' : 'Enter custom unit (e.g. Drum, Sqft, Tray)'}
           aria-label={lang === 'bn' ? 'কাস্টম একক' : 'Custom unit'}
           className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--accent-border)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"

@@ -7,8 +7,18 @@ import {
   round2,
   sumAllAccountBalances,
 } from '../utils/accounting';
+import { toBanglaDigits } from '../utils/banglaInput';
+import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
-import { formatBDT, formatNumber, t } from '../utils/i18n';
+import {
+  formatBDT,
+  formatNumber,
+  getMovementTypeLabel,
+  getPartyDisplayLabel,
+  getSettlementStatusLabel,
+  t,
+} from '../utils/i18n';
+import { getUnitDisplayLabel } from '../utils/units';
 import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
@@ -38,6 +48,7 @@ export const ReportsView: React.FC<Props> = ({
   const [customEndDate, setCustomEndDate] = useState(ledgerState.asOfDate);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfMessage, setPdfMessage] = useState('');
+  const secNum = (n: string) => (lang === 'bn' ? toBanglaDigits(n) : n);
 
   const mfsAccounts = ledger.profile.mfsAccounts;
   const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
@@ -80,7 +91,7 @@ export const ReportsView: React.FC<Props> = ({
       const tm = tDate.slice(0, 7);
       targetMonths = ordered.filter((mk) => mk >= fm && mk <= tm);
       if (targetMonths.length === 0) targetMonths = [selectedMonth];
-      periodLabel = `${formatDateDDMMYYYY(f)} – ${formatDateDDMMYYYY(tDate)}`;
+      periodLabel = `${formatDateDDMMYYYY(f, lang)} – ${formatDateDDMMYYYY(tDate, lang)}`;
     }
 
     const firstSnap = ledgerState.months[targetMonths[0]];
@@ -241,14 +252,14 @@ export const ReportsView: React.FC<Props> = ({
       pdf.save(`accounts-ez-report-${safePeriod}-${mode}.pdf`);
       setPdfMessage(
         lang === 'bn'
-          ? 'PDF ফাইল সফলভাবে ডাউনলোড হয়েছে।'
+          ? 'পিডিএফ ফাইল সফলভাবে ডাউনলোড হয়েছে।'
           : 'PDF report downloaded successfully.'
       );
       setTimeout(() => setPdfMessage(''), 4000);
     } catch {
       setPdfMessage(
         lang === 'bn'
-          ? 'PDF তৈরি করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+          ? 'পিডিএফ তৈরি করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
           : 'Could not generate PDF file. Please try again.'
       );
     } finally {
@@ -264,14 +275,14 @@ export const ReportsView: React.FC<Props> = ({
       if (Date.now() - before < 120 && window.self !== window.top) {
         setPdfMessage(
           lang === 'bn'
-            ? 'এমবেডেড ভিউতে ব্রাউজার প্রিন্ট ডায়ালগ সীমিত হতে পারে; সরাসরি PDF ডাউনলোড করতে "PDF ডাউনলোড করুন" বাটনে ক্লিক করুন।'
+            ? 'এমবেডেড ভিউতে ব্রাউজার প্রিন্ট ডায়ালগ সীমিত হতে পারে; সরাসরি পিডিএফ ডাউনলোড করতে "পিডিএফ ডাউনলোড করুন" বাটনে ক্লিক করুন।'
             : 'Direct print dialog may be restricted in this embedded view; please click "Save PDF" to download your report.'
         );
       }
     } catch {
       setPdfMessage(
         lang === 'bn'
-          ? 'এই ব্রাউজারে সরাসরি প্রিন্ট সীমিত হতে পারে; পাশে থাকা Save PDF বাটনে ক্লিক করে PDF ডাউনলোড করুন।'
+          ? 'এই ব্রাউজারে সরাসরি প্রিন্ট সীমিত হতে পারে; পাশে থাকা পিডিএফ ডাউনলোড বাটনে ক্লিক করে পিডিএফ ডাউনলোড করুন।'
           : 'Direct print may be restricted in this embedded view; please use Save PDF to download the report.'
       );
     }
@@ -298,7 +309,7 @@ export const ReportsView: React.FC<Props> = ({
             <PageHeaderBrush />
             <p className="mt-1 text-xs text-[var(--text-muted)]">
               {lang === 'bn'
-                ? 'A4 প্রিন্ট ও PDF ডাউনলোডের জন্য উপযুক্ত সম্পূর্ণ ১৪-অংশের ব্যবসার রিপোর্ট'
+                ? 'এ৪ প্রিন্ট ও পিডিএফ ডাউনলোডের জন্য উপযুক্ত সম্পূর্ণ ১৪-অংশের ব্যবসার রিপোর্ট'
                 : 'Complete 14-section A4 printable financial report & PDF export'}
             </p>
           </div>
@@ -313,12 +324,12 @@ export const ReportsView: React.FC<Props> = ({
                 <AccountsEZLoader
                   variant="button"
                   tone="on-accent"
-                  label={lang === 'bn' ? 'PDF তৈরি হচ্ছে...' : 'Generating PDF...'}
+                  label={lang === 'bn' ? 'পিডিএফ তৈরি হচ্ছে...' : 'Generating PDF...'}
                 />
               ) : (
                 <>
                   <FileDown className="w-4 h-4" />
-                  <span>{lang === 'bn' ? 'PDF ডাউনলোড করুন' : 'Save PDF'}</span>
+                  <span>{lang === 'bn' ? 'পিডিএফ ডাউনলোড করুন' : 'Save PDF'}</span>
                 </>
               )}
             </button>
@@ -336,7 +347,7 @@ export const ReportsView: React.FC<Props> = ({
               className="min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'ব্যাকআপ (JSON)' : 'Backup JSON'}</span>
+              <span>{lang === 'bn' ? 'ব্যাকআপ ফাইল' : 'Backup JSON'}</span>
             </button>
           </div>
         </div>
@@ -345,12 +356,12 @@ export const ReportsView: React.FC<Props> = ({
             variant="report"
             label={
               lang === 'bn'
-                ? 'আর্থিক প্রতিবেদন ও PDF তৈরি হচ্ছে...'
+                ? 'আর্থিক প্রতিবেদন ও পিডিএফ তৈরি হচ্ছে...'
                 : 'Generating financial report & PDF...'
             }
             sublabel={
               lang === 'bn'
-                ? 'সমস্ত ১৪টি অংশ A4 পৃষ্ঠায় সাজানো হচ্ছে'
+                ? 'সমস্ত ১৪টি অংশ এ৪ পৃষ্ঠায় সাজানো হচ্ছে'
                 : 'Rendering complete multi-section A4 statement'
             }
           />
@@ -420,6 +431,7 @@ export const ReportsView: React.FC<Props> = ({
               ariaLabel={lang === 'bn' ? 'শুরুর তারিখ' : 'Start Date'}
               value={customStartDate}
               onChange={setCustomStartDate}
+              lang={lang}
               wrapperClassName="relative flex items-center w-44"
               className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-num"
             />
@@ -428,6 +440,7 @@ export const ReportsView: React.FC<Props> = ({
               ariaLabel={lang === 'bn' ? 'শেষের তারিখ' : 'End Date'}
               value={customEndDate}
               onChange={setCustomEndDate}
+              lang={lang}
               wrapperClassName="relative flex items-center w-44"
               className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-num"
             />
@@ -438,7 +451,7 @@ export const ReportsView: React.FC<Props> = ({
           <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] pt-1">
             <Archive className="w-4 h-4" />
             <span>
-              {t('archivedRecords', lang)}: {archivedMonths.length}{' '}
+              {t('archivedRecords', lang)}: {formatNumber(archivedMonths.length, lang)}{' '}
               {lang === 'bn' ? 'টি পুরোনো মাস সংরক্ষিত আছে (কখনো মুছে ফেলা হয় না)।' : 'older months archived safely (never deleted).'}
             </span>
           </div>
@@ -453,13 +466,16 @@ export const ReportsView: React.FC<Props> = ({
         {/* Report Header */}
         <div className="border-b-2 border-[var(--text-primary)] pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
           <div className="flex items-center gap-3">
-            <AccountsEZWordmarkLogo height={42} alt="Accounts EZ" />
+            <AccountsEZWordmarkLogo height={42} alt={t('appName', lang)} />
             <div>
               <h1 className="text-2xl font-bold text-[var(--text-primary)]">
-                {ledger.profile.businessName || t('appName', lang)}
+                {ledger.profile.businessName
+                  ? localizeLedgerText(ledger.profile.businessName, lang, 'business')
+                  : t('appName', lang)}
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
-                {ledger.profile.phone} · {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
+                {lang === 'bn' ? toBanglaDigits(ledger.profile.phone) : ledger.profile.phone} ·{' '}
+                {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
               </p>
               <BrandBrushstroke
                 variant="section-arc"
@@ -470,7 +486,7 @@ export const ReportsView: React.FC<Props> = ({
           <div className="text-left sm:text-right text-xs">
             <div className="font-semibold text-[var(--text-primary)]">{reportData.periodLabel}</div>
             <div className="text-[var(--text-muted)]">
-              {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {formatDateDDMMYYYY(ledgerState.asOfDate)}
+              {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {formatDateDDMMYYYY(ledgerState.asOfDate, lang)}
             </div>
           </div>
         </div>
@@ -478,15 +494,15 @@ export const ReportsView: React.FC<Props> = ({
         {/* Sections 11, 12, 13: Executive Profit & Cash Summary */}
         <div className="print-section grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl bg-[var(--bg-subtle)]/60 border border-[var(--border-hairline)]">
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">11. {t('totalGrossProfit', lang)}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{secNum('11')}. {t('totalGrossProfit', lang)}</div>
             <div className="text-base font-bold font-mono-num">{formatBDT(reportData.grossProfit, lang)}</div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">10. {lang === 'bn' ? 'পরিচালন ব্যয়' : 'Operating Expenses'}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{secNum('10')}. {lang === 'bn' ? 'পরিচালন ব্যয়' : 'Operating Expenses'}</div>
             <div className="text-base font-bold font-mono-num">{formatBDT(reportData.operatingExpenses, lang)}</div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">12. {t('accrualNetProfit', lang)}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{secNum('12')}. {t('accrualNetProfit', lang)}</div>
             <div
               className={`text-base font-bold font-mono-num ${
                 reportData.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'
@@ -496,7 +512,7 @@ export const ReportsView: React.FC<Props> = ({
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">13. {t('cashOperatingSurplus', lang)}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">{secNum('13')}. {t('cashOperatingSurplus', lang)}</div>
             <div
               className={`text-base font-bold font-mono-num ${
                 reportData.cashSurplus >= 0 ? 'text-emerald-700' : 'text-red-700'
@@ -510,7 +526,7 @@ export const ReportsView: React.FC<Props> = ({
         {/* 1. Monthly Sales Report */}
         <section className="print-section space-y-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            01. {lang === 'bn' ? 'বিক্রয় প্রতিবেদন (Sales Report)' : 'Sales Report'}
+            {secNum('01')}. {lang === 'bn' ? 'বিক্রয় প্রতিবেদন' : 'Sales Report'}
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -537,11 +553,13 @@ export const ReportsView: React.FC<Props> = ({
                     const p = ledger.products.find((pr) => pr.id === s.productId);
                     return (
                       <tr key={s.id}>
-                        <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(s.date)}</td>
-                        <td className="py-1.5 px-2">{s.customerName}</td>
-                        <td className="py-1.5 px-2">{p?.name || '—'}</td>
+                        <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(s.date, lang)}</td>
+                        <td className="py-1.5 px-2">{localizeLedgerText(s.customerName, lang, 'person')}</td>
+                        <td className="py-1.5 px-2">
+                          {p ? localizeLedgerText(p.name, lang, 'product') : '—'}
+                        </td>
                         <td className="py-1.5 px-2 text-right font-mono-num">
-                          {formatNumber(s.quantity, lang)} {p?.unit}
+                          {formatNumber(s.quantity, lang)} {getUnitDisplayLabel(p?.unit || '', lang)}
                         </td>
                         <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(s.totalPrice, lang)}</td>
                         <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(s.cogs, lang)}</td>
@@ -566,7 +584,7 @@ export const ReportsView: React.FC<Props> = ({
         {/* 2. Monthly Purchase Report */}
         <section className="print-section space-y-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            02. {lang === 'bn' ? 'ক্রয় প্রতিবেদন (Purchase Report)' : 'Purchase Report'}
+            {secNum('02')}. {lang === 'bn' ? 'ক্রয় প্রতিবেদন' : 'Purchase Report'}
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -592,11 +610,13 @@ export const ReportsView: React.FC<Props> = ({
                     const pr = ledger.products.find((x) => x.id === p.productId);
                     return (
                       <tr key={p.id}>
-                        <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date)}</td>
-                        <td className="py-1.5 px-2">{p.supplierName}</td>
-                        <td className="py-1.5 px-2">{pr?.name || '—'}</td>
+                        <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date, lang)}</td>
+                        <td className="py-1.5 px-2">{localizeLedgerText(p.supplierName, lang, 'person')}</td>
+                        <td className="py-1.5 px-2">
+                          {pr ? localizeLedgerText(pr.name, lang, 'product') : '—'}
+                        </td>
                         <td className="py-1.5 px-2 text-right font-mono-num">
-                          {formatNumber(p.quantity, lang)} {pr?.unit}
+                          {formatNumber(p.quantity, lang)} {getUnitDisplayLabel(pr?.unit || '', lang)}
                         </td>
                         <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(p.unitCost, lang)}</td>
                         <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(p.totalPrice, lang)}</td>
@@ -618,7 +638,7 @@ export const ReportsView: React.FC<Props> = ({
         {/* 3. Inventory Opening and Closing Report */}
         <section className="print-section space-y-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            03. {lang === 'bn' ? 'মজুদ পণ্যের প্রারম্ভিক ও সমাপনী প্রতিবেদন' : 'Inventory Opening and Closing Report'}
+            {secNum('03')}. {lang === 'bn' ? 'মজুদ পণ্যের প্রারম্ভিক ও সমাপনী প্রতিবেদন' : 'Inventory Opening and Closing Report'}
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -645,7 +665,9 @@ export const ReportsView: React.FC<Props> = ({
                   };
                   return (
                     <tr key={prod.id}>
-                      <td className="py-1.5 px-2 font-medium">{prod.name} ({prod.unit})</td>
+                      <td className="py-1.5 px-2 font-medium">
+                        {localizeLedgerText(prod.name, lang, 'product')} ({getUnitDisplayLabel(prod.unit, lang)})
+                      </td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(openSt.quantity, lang)}</td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(openSt.totalValue, lang)}</td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(closeSt.quantity, lang)}</td>
@@ -662,7 +684,7 @@ export const ReportsView: React.FC<Props> = ({
         {/* 4. Inventory Movement Report */}
         <section className="print-section space-y-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            04. {lang === 'bn' ? 'মজুদ পণ্য চলাচল প্রতিবেদন' : 'Inventory Movement Report'}
+            {secNum('04')}. {lang === 'bn' ? 'মজুদ পণ্য চলাচল প্রতিবেদন' : 'Inventory Movement Report'}
           </h3>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -686,12 +708,14 @@ export const ReportsView: React.FC<Props> = ({
                 ) : (
                   reportData.movements.map((m) => (
                     <tr key={m.id}>
-                      <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(m.date)}</td>
-                      <td className="py-1.5 px-2">{m.productName}</td>
-                      <td className="py-1.5 px-2 capitalize">{m.type} · {m.partyName}</td>
+                      <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(m.date, lang)}</td>
+                      <td className="py-1.5 px-2">{localizeLedgerText(m.productName, lang, 'product')}</td>
+                      <td className="py-1.5 px-2 capitalize">
+                        {getMovementTypeLabel(m.type, lang)} · {getPartyDisplayLabel(m.partyName, lang)}
+                      </td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{m.qtyAdded > 0 ? formatNumber(m.qtyAdded, lang) : '—'}</td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{m.qtyDeducted > 0 ? formatNumber(m.qtyDeducted, lang) : '—'}</td>
-                      <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(m.closingQty, lang)} {m.unit}</td>
+                      <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(m.closingQty, lang)} {getUnitDisplayLabel(m.unit, lang)}</td>
                     </tr>
                   ))
                 )}
@@ -703,7 +727,7 @@ export const ReportsView: React.FC<Props> = ({
         {/* 5, 6, 7. Cash, Bank, bKash and Other MFS Balance Reports */}
         <section className="print-section space-y-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            05–07. {lang === 'bn' ? 'নগদ, ব্যাংক, বিকাশ ও অন্যান্য এমএফএস ব্যালেন্স প্রতিবেদন' : 'Cash, Bank, bKash & Other MFS Balance Reports'}
+            {secNum('05–07')}. {lang === 'bn' ? 'নগদ, ব্যাংক, বিকাশ ও অন্যান্য এমএফএস ব্যালেন্স প্রতিবেদন' : 'Cash, Bank, bKash & Other MFS Balance Reports'}
           </h3>
           {reportData.firstSnap && reportData.lastSnap && (
             <div className="overflow-x-auto">
@@ -717,12 +741,16 @@ export const ReportsView: React.FC<Props> = ({
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {[
-                    { id: 'cash', label: `05. ${t('cash', lang)}` },
-                    { id: 'bank', label: `06. ${t('bank', lang)}` },
-                    { id: 'bkash', label: `07. ${t('bkash', lang)}` },
+                    { id: 'cash', label: `${secNum('05')}. ${t('cash', lang)}` },
+                    { id: 'bank', label: `${secNum('06')}. ${t('bank', lang)}` },
+                    { id: 'bkash', label: `${secNum('07')}. ${t('bkash', lang)}` },
                     ...enabledOtherMfs.map((m) => ({
                       id: m.id,
-                      label: `07. ${lang === 'bn' && m.nameBn ? m.nameBn : m.name}`,
+                      label: `${secNum('07')}. ${
+                        lang === 'bn'
+                          ? m.nameBn || localizeLedgerText(m.name, 'bn', 'business')
+                          : localizeLedgerText(m.name, 'en', 'business')
+                      }`,
                     })),
                   ].map((acc) => (
                     <tr key={acc.id}>
@@ -756,7 +784,7 @@ export const ReportsView: React.FC<Props> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <section className="print-section space-y-2">
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
-              08. {t('payablesCard', lang)}
+              {secNum('08')}. {t('payablesCard', lang)}
             </h3>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -769,9 +797,9 @@ export const ReportsView: React.FC<Props> = ({
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {ledgerState.payables.map((p) => (
                   <tr key={p.purchaseId}>
-                    <td className="py-1.5 px-2">{p.supplierName}</td>
+                    <td className="py-1.5 px-2">{localizeLedgerText(p.supplierName, lang, 'person')}</td>
                     <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(p.outstandingAmount, lang)}</td>
-                    <td className="py-1.5 px-2">{p.status}</td>
+                    <td className="py-1.5 px-2">{getSettlementStatusLabel(p.status, lang)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -789,7 +817,7 @@ export const ReportsView: React.FC<Props> = ({
 
           <section className="print-section space-y-2">
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
-              09. {t('receivablesCard', lang)}
+              {secNum('09')}. {t('receivablesCard', lang)}
             </h3>
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -802,9 +830,9 @@ export const ReportsView: React.FC<Props> = ({
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {ledgerState.receivables.map((r) => (
                   <tr key={r.saleId}>
-                    <td className="py-1.5 px-2">{r.customerName}</td>
+                    <td className="py-1.5 px-2">{localizeLedgerText(r.customerName, lang, 'person')}</td>
                     <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(r.outstandingAmount, lang)}</td>
-                    <td className="py-1.5 px-2">{r.status}</td>
+                    <td className="py-1.5 px-2">{getSettlementStatusLabel(r.status, lang)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -824,7 +852,7 @@ export const ReportsView: React.FC<Props> = ({
         {/* 10 & 14. Operating Expenses + Daily Profit Target Summary */}
         <section className="print-section space-y-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            10. {lang === 'bn' ? 'মাসিক পরিচালন ব্যয়' : 'Monthly Operating Expenses'}
+            {secNum('10')}. {lang === 'bn' ? 'মাসিক পরিচালন ব্যয়' : 'Monthly Operating Expenses'}
           </h3>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -836,21 +864,28 @@ export const ReportsView: React.FC<Props> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
-              {reportData.expenseRows.map((e) => (
-                <tr key={`${e.expenseId}-${e.monthKey}`}>
-                  <td className="py-1.5 px-2 font-mono-num">{e.monthKey}</td>
-                  <td className="py-1.5 px-2">{e.categoryName}</td>
-                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(e.recognizedAmount, lang)}</td>
-                  <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(e.unpaidAmount, lang)}</td>
-                </tr>
-              ))}
+              {reportData.expenseRows.map((e) => {
+                const cat = ledger.profile.expenseCategories.find((c) => c.id === e.categoryId);
+                const catLabel =
+                  lang === 'bn'
+                    ? cat?.nameBn || localizeLedgerText(e.categoryName, 'bn', 'note')
+                    : cat?.name || localizeLedgerText(e.categoryName, 'en', 'note');
+                return (
+                  <tr key={`${e.expenseId}-${e.monthKey}`}>
+                    <td className="py-1.5 px-2 font-mono-num">{formatMonthLabel(e.monthKey, lang)}</td>
+                    <td className="py-1.5 px-2">{catLabel}</td>
+                    <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(e.recognizedAmount, lang)}</td>
+                    <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(e.unpaidAmount, lang)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </section>
 
         <section className="print-section space-y-2">
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            14. {lang === 'bn' ? 'দৈনিক মুনাফার লক্ষ্য ও অর্জন সারসংক্ষেপ' : 'Daily Profit Target and Achievement Summary'}
+            {secNum('14')}. {lang === 'bn' ? 'দৈনিক মুনাফার লক্ষ্য ও অর্জন সারসংক্ষেপ' : 'Daily Profit Target and Achievement Summary'}
           </h3>
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -866,8 +901,8 @@ export const ReportsView: React.FC<Props> = ({
             <tbody className="divide-y divide-[var(--border-hairline)]">
               {reportData.dailyTargetSummaries.map((d) => (
                 <tr key={d.monthKey}>
-                  <td className="py-1.5 px-2 font-mono-num">{d.monthKey}</td>
-                  <td className="py-1.5 px-2 text-right font-mono-num">{d.workingDays}</td>
+                  <td className="py-1.5 px-2 font-mono-num">{formatMonthLabel(d.monthKey, lang)}</td>
+                  <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(d.workingDays, lang)}</td>
                   <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(d.baseDailyTarget, lang)}</td>
                   <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(d.fixedCosts, lang)}</td>
                   <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(d.achievedGP, lang)}</td>
@@ -879,8 +914,12 @@ export const ReportsView: React.FC<Props> = ({
         </section>
 
         <footer className="pt-4 border-t border-[var(--border-hairline)] flex justify-between text-[11px] text-[var(--text-muted)]">
-          <span>{ledger.profile.businessName || 'Accounts EZ'}</span>
-          <span>{lang === 'bn' ? 'পৃষ্ঠা ১' : 'Page 1 · Accounts EZ Financial Record'}</span>
+          <span>
+            {ledger.profile.businessName
+              ? localizeLedgerText(ledger.profile.businessName, lang, 'business')
+              : t('appName', lang)}
+          </span>
+          <span>{lang === 'bn' ? 'পৃষ্ঠা ১ · একাউন্টস ইজি আর্থিক প্রতিবেদন' : 'Page 1 · Accounts EZ Financial Record'}</span>
         </footer>
       </div>
     </div>

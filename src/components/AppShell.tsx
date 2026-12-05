@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type { BusinessWorkspaceSummary, Language, ModuleId } from '../types/ledger';
+import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatMonthLabel } from '../utils/dateDhaka';
 import { t } from '../utils/i18n';
 import { AccountsEZBannerLogo, AccountsEZSquareIcon } from './AccountsEZBrand';
@@ -100,14 +101,16 @@ export const AppShell: React.FC<Props> = ({
           <div className="relative z-10 flex items-center gap-3">
             <AccountsEZSquareIcon
               size={38}
-              alt="Accounts EZ"
+              alt={t('appName', lang)}
               className="border border-[var(--border-hairline)] shadow-xs"
             />
             <div className="min-w-0">
               <div className="text-sm font-bold text-[var(--text-primary)] truncate">
-                {businessName || t('appName', lang)}
+                {businessName ? localizeLedgerText(businessName, lang, 'business') : t('appName', lang)}
               </div>
-              <div className="text-xs text-[var(--text-muted)] truncate">{userFullName}</div>
+              <div className="text-xs text-[var(--text-muted)] truncate">
+                {localizeLedgerText(userFullName, lang, 'person')}
+              </div>
             </div>
           </div>
 
@@ -129,7 +132,9 @@ export const AppShell: React.FC<Props> = ({
                     >
                       {businesses.map((biz) => (
                         <option key={biz.id} value={biz.id}>
-                          {biz.businessName || (lang === 'bn' ? 'অসম্পূর্ণ ব্যবসা' : 'Unnamed Business')}
+                          {biz.businessName
+                            ? localizeLedgerText(biz.businessName, lang, 'business')
+                            : lang === 'bn' ? 'অসম্পূর্ণ ব্যবসা' : 'Unnamed Business'}
                         </option>
                       ))}
                     </select>
@@ -150,7 +155,10 @@ export const AppShell: React.FC<Props> = ({
           )}
         </div>
 
-        <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+        <nav
+          aria-label={lang === 'bn' ? 'মূল নেভিগেশন' : 'Main navigation'}
+          className="flex-1 overflow-y-auto px-3 py-3 space-y-1"
+        >
           {navItems.map((item) => {
             const active = activeModule === item.id;
             return (
@@ -202,11 +210,11 @@ export const AppShell: React.FC<Props> = ({
               type="button"
               onClick={() => onNavigate('dashboard')}
               className="relative z-10 rounded-lg flex items-center justify-center shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              aria-label={`Accounts EZ — ${t('dashboard', lang)}`}
+              aria-label={`${t('appName', lang)} — ${t('dashboard', lang)}`}
             >
               <AccountsEZBannerLogo
                 className="h-[42px] sm:h-[46px] lg:h-[48px] w-auto"
-                alt="Accounts EZ"
+                alt={t('appName', lang)}
               />
             </button>
             <h1 className="relative z-10 flex-1 min-w-0 text-sm sm:text-lg font-bold text-[var(--text-primary)] tracking-tight truncate">
@@ -272,11 +280,11 @@ export const AppShell: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onToggleLang}
-                aria-label="Toggle Language"
+                aria-label={lang === 'bn' ? 'ভাষা পরিবর্তন করুন' : 'Toggle Language'}
                 className="inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Languages className="w-3.5 h-3.5" />
-                <span>{lang === 'en' ? 'বাংলা' : 'EN'}</span>
+                <span>{lang === 'en' ? 'বাংলা' : 'English'}</span>
               </button>
             </div>
           </div>
@@ -298,7 +306,7 @@ export const AppShell: React.FC<Props> = ({
 
       {/* Mobile Fixed Bottom Navigation Bar (height 56px -> total sticky height 108px <= 13% of 844px) */}
       <nav
-        aria-label="Mobile Navigation"
+        aria-label={lang === 'bn' ? 'মোবাইল নেভিগেশন' : 'Mobile Navigation'}
         className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[58px] bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-5 items-center"
       >
         {[
@@ -350,18 +358,29 @@ export const AppShell: React.FC<Props> = ({
                   data-testid="more-menu-brand-wordmark"
                   className="aez-brand-wordmark text-xl sm:text-2xl leading-tight mb-0.5 select-none"
                 >
-                  <span className="aez-brand-accounts">Accounts</span>{' '}
-                  <span className="aez-brand-ez text-lg sm:text-xl">EZ</span>
+                  {lang === 'bn' ? (
+                    <>
+                      <span className="aez-brand-accounts">একাউন্টস</span>{' '}
+                      <span className="aez-brand-ez text-lg sm:text-xl">ইজি</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="aez-brand-accounts">Accounts</span>{' '}
+                      <span className="aez-brand-ez text-lg sm:text-xl">EZ</span>
+                    </>
+                  )}
                 </div>
                 <div className="text-base font-bold text-[var(--text-primary)] truncate">
-                  {businessName || t('appName', lang)}
+                  {businessName ? localizeLedgerText(businessName, lang, 'business') : t('appName', lang)}
                 </div>
-                <div className="text-xs text-[var(--text-muted)] truncate">{userFullName}</div>
+                <div className="text-xs text-[var(--text-muted)] truncate">
+                  {localizeLedgerText(userFullName, lang, 'person')}
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMoreOpen(false)}
-                aria-label="Close menu"
+                aria-label={lang === 'bn' ? 'মেনু বন্ধ করুন' : 'Close menu'}
                 className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] shrink-0 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -389,7 +408,9 @@ export const AppShell: React.FC<Props> = ({
                     >
                       {businesses.map((biz) => (
                         <option key={biz.id} value={biz.id}>
-                          {biz.businessName || (lang === 'bn' ? 'অসম্পূর্ণ ব্যবসা' : 'Unnamed Business')}
+                          {biz.businessName
+                            ? localizeLedgerText(biz.businessName, lang, 'business')
+                            : lang === 'bn' ? 'অসম্পূর্ণ ব্যবসা' : 'Unnamed Business'}
                         </option>
                       ))}
                     </select>

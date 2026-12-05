@@ -37,7 +37,7 @@ export const PWAInstallButton: React.FC<Props> = ({ lang, compact = false }) => 
           className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3 py-2 rounded-lg text-xs font-medium border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-4 h-4 shrink-0" />
-          {!compact && <span>{lang === 'bn' ? 'অ্যাপ ইনস্টল (iOS)' : 'Install App (iOS)'}</span>}
+          {!compact && <span>{lang === 'bn' ? 'অ্যাপ ইনস্টল' : 'Install App (iOS)'}</span>}
         </button>
 
         {showIOSGuide && (
@@ -50,7 +50,7 @@ export const PWAInstallButton: React.FC<Props> = ({ lang, compact = false }) => 
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  aria-label="Close"
+                  aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                   className="p-2 rounded-lg hover:bg-[var(--bg-subtle)]"
                 >
                   <X className="w-4 h-4" />
@@ -58,7 +58,7 @@ export const PWAInstallButton: React.FC<Props> = ({ lang, compact = false }) => 
               </div>
               <p className="mt-3 text-sm text-[var(--text-secondary)] leading-relaxed">
                 {lang === 'bn'
-                  ? '১. সাফারি ব্রাউজারের Share বাটনে ট্যাপ করুন। ২. নিচে স্ক্রল করে "Add to Home Screen" নির্বাচন করুন।'
+                  ? '১. সাফারি ব্রাউজারের শেয়ার বাটনে ট্যাপ করুন। ২. নিচে স্ক্রল করে "হোম স্ক্রিনে যোগ করুন" নির্বাচন করুন।'
                   : '1. Tap the Share button in Safari toolbar. 2. Scroll down and tap "Add to Home Screen".'}
               </p>
               <button

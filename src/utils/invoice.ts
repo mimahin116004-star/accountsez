@@ -429,13 +429,15 @@ export function paginateInvoiceItems<T>(
 export function buildInvoicePdfFileName(
   invoiceNumber: string,
   partyName: string,
-  date: string
+  date: string,
+  lang: 'en' | 'bn' = 'en'
 ): string {
+  const fallback = lang === 'bn' ? 'পক্ষ' : 'Party';
   const safeParty =
     partyName
       .trim()
       .replace(/[^a-zA-Z0-9\u0980-\u09FF_-]+/g, '_')
       .replace(/^_+|_+$/g, '')
-      .slice(0, 32) || 'Party';
+      .slice(0, 32) || fallback;
   return `${invoiceNumber}_${safeParty}_${date}.pdf`;
 }
