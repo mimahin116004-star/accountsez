@@ -5,6 +5,7 @@ import {
   allocateGroupCreditEdit,
   allocateInvoicePayments,
   buildGroupSettlements,
+  buildPartyLedgerStatement,
   buildPartyProfileSummary,
   computeDailyTargetForMonth,
   findPaymentBalanceDeficits,
@@ -1067,4 +1068,117 @@ test('dd/mm/yyyy date formatter and parser convert cleanly and reject invalid ca
   assert.equal(parseDDMMYYYYToISO('32/13/2026'), null);
   assert.equal(parseDDMMYYYYToISO('01/12'), null);
   assert.equal(parseDDMMYYYYToISO(''), null);
+});
+
+test('buildPartyLedgerStatement computes 3 summary totals and 4-column running balance entries cleanly', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-11';
+  ledger.products = [
+    { id: 'p1', name: 'Soybean Oil', unit: 'Liter', createdAt: '2026-11-01T08:00:00Z' },
+    { id: 'p2', name: 'Refined Sugar', unit: 'KG', createdAt: '2026-11-01T08:00:00Z' },
+  ];
+  ledger.invoiceRegistry = {
+    salesSeq: 1,
+    purchasesSeq: 1,
+    entries: {
+      'purchase::biz_default::meghna traders::2026-11-10': {
+        invoiceNumber: 'INV-P-0001',
+        createdAt: '2026-11-10T10:00:00Z',
+      },
+      'sale::biz_default::nadia store::2026-11-12': {
+        invoiceNumber: 'INV-S-0001',
+        createdAt: '2026-11-12T10:00:00Z',
+      },
+    },
+  };
+
+  ledger.purchases = [
+    {
+      id: 'pur1',
+      supplierName: 'Meghna Traders',
+      supplierEntity: 'Meghna Co.',
+      phone: '01711111111',
+      date: '2026-11-10',
+      productId: 'p1',
+      quantity: 10,
+      totalPrice: 2000,
+      payments: { cash: 500, bank: 0, bkash: 0, otherMfs: {}, credit: 1500 },
+      createdAt: '2026-11-10T10:00:00Z',
+      updatedAt: '2026-11-10T10:00:00Z',
+    },
+    {
+      id: 'pur2',
+      supplierName: 'Meghna Traders',
+      date: '2026-11-10',
+      productId: 'p2',
+      quantity: 10,
+      totalPrice: 1000,
+      payments: { cash: 0, bank: 500, bkash: 0, otherMfs: {}, credit: 500 },
+      createdAt: '2026-11-10T10:00:01Z',
+      updatedAt: '2026-11-10T10:00:01Z',
+    },
+  ];
+  ledger.settlements = [
+    {
+      id: 'st1',
+      kind: 'ap',
+      referenceId: 'pur1',
+      date: '2026-11-15',
+      amount: 750,
+      accountId: 'bkash',
+      note: 'Partial settlement',
+      createdAt: '2026-11-15T12:00:00Z',
+    },
+    {
+      id: 'st2',
+      kind: 'ap',
+      referenceId: 'pur2',
+      date: '2026-11-15',
+      amount: 250,
+      accountId: 'bkash',
+      note: 'Partial settlement',
+      createdAt: '2026-11-15T12:00:00Z',
+    },
+  ];
+
+  const apStmt = buildPartyLedgerStatement(ledger, 'supplier', 'meghna traders');
+  assert.equal(apStmt.totalBilled, 3000);
+  assert.equal(apStmt.totalSettled, 2000); // 1000 at purchase + 1000 settlement
+  assert.equal(apStmt.netDue, 1000);
+  assert.equal(apStmt.entries.length, 3);
+  assert.equal(apStmt.entries[0].entryType, 'charge');
+  assert.equal(apStmt.entries[0].invoiceNumber, 'INV-P-0001');
+  assert.equal(apStmt.entries[0].amount, 3000);
+  assert.equal(apStmt.entries[0].runningBalance, 3000);
+  assert.equal(apStmt.entries[1].entryType, 'payment');
+  assert.equal(apStmt.entries[1].isInitialPayment, true);
+  assert.equal(apStmt.entries[1].amount, 1000);
+  assert.equal(apStmt.entries[1].runningBalance, 2000);
+  assert.equal(apStmt.entries[2].entryType, 'payment');
+  assert.equal(apStmt.entries[2].isInitialPayment, false);
+  assert.equal(apStmt.entries[2].amount, 1000); // batch consolidated
+  assert.equal(apStmt.entries[2].note, 'Partial settlement');
+  assert.equal(apStmt.entries[2].runningBalance, 1000);
+
+  // Customer statement
+  ledger.sales = [
+    {
+      id: 'sal1',
+      customerName: 'Nadia Store',
+      date: '2026-11-12',
+      productId: 'p1',
+      quantity: 5,
+      totalPrice: 1200,
+      payments: { cash: 1200, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-11-12T10:00:00Z',
+      updatedAt: '2026-11-12T10:00:00Z',
+    },
+  ];
+  const arStmt = buildPartyLedgerStatement(ledger, 'customer', 'Nadia Store');
+  assert.equal(arStmt.totalBilled, 1200);
+  assert.equal(arStmt.totalSettled, 1200);
+  assert.equal(arStmt.netDue, 0);
+  assert.equal(arStmt.entries.length, 2);
+  assert.equal(arStmt.entries[0].invoiceNumber, 'INV-S-0001');
+  assert.equal(arStmt.entries[1].runningBalance, 0);
 });

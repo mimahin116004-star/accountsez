@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Edit2, FileDown, Plus, Trash2, X } from 'lucide-react';
 import type {
+  BusinessProfile,
   Language,
   LedgerData,
   PartyAddressType,
@@ -8,6 +9,7 @@ import type {
   Product,
   PurchaseTransaction,
   SavedParty,
+  SignaturePosition,
   UnitType,
 } from '../types/ledger';
 import {
@@ -33,6 +35,7 @@ import { buildProductSearchItems } from '../utils/fuzzySearch';
 import { formatBDT, formatDeficitSummary, formatNumber, t } from '../utils/i18n';
 import {
   buildConsolidatedInvoices,
+  computeInvoiceContentHash,
   ConsolidatedInvoice,
   findConsolidatedInvoiceForRow,
 } from '../utils/invoice';
@@ -43,6 +46,7 @@ import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
+import { InvoicePreviewModal } from './InvoicePreviewModal';
 import { InvoiceSelectorModal } from './InvoiceSelectorModal';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
@@ -76,12 +80,18 @@ interface Props {
       email?: string;
       address?: string;
       addressType?: PartyAddressType;
-    }
+    },
+    replacedIds?: string[]
   ) => void;
   onDeletePurchase: (purchaseId: string) => void;
   onGoToInventory: () => void;
   onDismissOutOfStockReminder?: (productId: string) => void;
-  onEnsureInvoiceNumber: (kind: 'sale' | 'purchase', groupKey: string) => string;
+  onEnsureInvoiceRevision: (
+    kind: 'sale' | 'purchase',
+    groupKey: string,
+    contentHash: string
+  ) => { invoiceNumber: string; revisionCount: number };
+  onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
 }
 
 export const PurchasesView: React.FC<Props> = ({
@@ -93,7 +103,8 @@ export const PurchasesView: React.FC<Props> = ({
   onSavePurchases,
   onDeletePurchase,
   onDismissOutOfStockReminder,
-  onEnsureInvoiceNumber,
+  onEnsureInvoiceRevision,
+  onUpdateProfilePatch,
 }) => {
   const mfsAccounts = ledger.profile.mfsAccounts;
   const otherMfsIds = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash').map((m) => m.id);
@@ -108,7 +119,8 @@ export const PurchasesView: React.FC<Props> = ({
     totalPrice: '',
   });
 
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingIds, setEditingIds] = useState<string[]>([]);
+  const isEditing = editingIds.length > 0;
   const [supplierName, setSupplierName] = useState('');
   const [supplierEntity, setSupplierEntity] = useState('');
   const [phone, setPhone] = useState('');
@@ -122,6 +134,12 @@ export const PurchasesView: React.FC<Props> = ({
   const [error, setError] = useState('');
   const [profileSupplierName, setProfileSupplierName] = useState<string | null>(null);
   const [showInvoiceSelector, setShowInvoiceSelector] = useState(false);
+  const [previewState, setPreviewState] = useState<{
+    groupKey: string;
+    fallbackInvoice: ConsolidatedInvoice;
+    invoiceNumber: string;
+    revisionCount: number;
+  } | null>(null);
   const [generatingInvoiceKey, setGeneratingInvoiceKey] = useState<string | null>(null);
   const [invoiceFeedback, setInvoiceFeedback] = useState<string>('');
   const [banglaWarnings, setBanglaWarnings] = useState<Record<string, boolean>>({});
@@ -189,23 +207,55 @@ export const PurchasesView: React.FC<Props> = ({
     [ledger, activeBusinessId]
   );
 
-  const handleDownloadConsolidatedInvoice = async (invoice: ConsolidatedInvoice) => {
+  const livePreviewInvoice = useMemo(() => {
+    if (!previewState) return null;
+    return (
+      consolidatedInvoices.find((inv) => inv.groupKey === previewState.groupKey) ||
+      previewState.fallbackInvoice
+    );
+  }, [previewState, consolidatedInvoices]);
+
+  const handleOpenInvoicePreview = (invoice: ConsolidatedInvoice) => {
+    setError('');
+    setInvoiceFeedback('');
+    const hash = invoice.contentHash || computeInvoiceContentHash(invoice);
+    const revInfo = onEnsureInvoiceRevision('purchase', invoice.groupKey, hash);
+    setShowInvoiceSelector(false);
+    setPreviewState({
+      groupKey: invoice.groupKey,
+      fallbackInvoice: invoice,
+      invoiceNumber: revInfo.invoiceNumber,
+      revisionCount: revInfo.revisionCount,
+    });
+  };
+
+  const handleDownloadConsolidatedInvoice = async (
+    invoice: ConsolidatedInvoice,
+    overrideMeta?: { invoiceNumber: string; revisionCount: number }
+  ) => {
     setInvoiceFeedback('');
     setGeneratingInvoiceKey(invoice.groupKey);
     try {
-      const invoiceNumber =
-        invoice.invoiceNumber || onEnsureInvoiceNumber('purchase', invoice.groupKey);
+      const revInfo =
+        overrideMeta ||
+        onEnsureInvoiceRevision(
+          'purchase',
+          invoice.groupKey,
+          invoice.contentHash || computeInvoiceContentHash(invoice)
+        );
       const fileName = await downloadConsolidatedInvoicePdf({
         invoice,
-        invoiceNumber,
+        invoiceNumber: revInfo.invoiceNumber,
+        revisionCount: revInfo.revisionCount,
         businessProfile: ledger.profile,
+        signaturePosition: ledger.profile.signaturePosition,
         lang,
       });
       setShowInvoiceSelector(false);
       setInvoiceFeedback(
         lang === 'bn'
-          ? `ইনভয়েস ${toBanglaDigits(invoiceNumber)} (${fileName}) ডাউনলোড হয়েছে।`
-          : `Downloaded invoice ${invoiceNumber} (${fileName}).`
+          ? `ইনভয়েস ${toBanglaDigits(revInfo.invoiceNumber)} (${fileName}) ডাউনলোড হয়েছে।`
+          : `Downloaded invoice ${revInfo.invoiceNumber} (${fileName}).`
       );
     } catch {
       setError(
@@ -230,7 +280,7 @@ export const PurchasesView: React.FC<Props> = ({
       return;
     }
     if (consolidatedInvoices.length === 1) {
-      void handleDownloadConsolidatedInvoice(consolidatedInvoices[0]);
+      handleOpenInvoicePreview(consolidatedInvoices[0]);
       return;
     }
     setShowInvoiceSelector(true);
@@ -244,7 +294,7 @@ export const PurchasesView: React.FC<Props> = ({
       purchaseId
     );
     if (consolidated) {
-      void handleDownloadConsolidatedInvoice(consolidated);
+      handleOpenInvoicePreview(consolidated);
     }
   };
 
@@ -278,7 +328,13 @@ export const PurchasesView: React.FC<Props> = ({
     );
   }, [ledger.products]);
 
-  const editingOrig = editingId ? ledger.purchases.find((p) => p.id === editingId) : undefined;
+  const editingOrigRows = useMemo(
+    () =>
+      editingIds
+        .map((id) => ledger.purchases.find((p) => p.id === id))
+        .filter((p): p is PurchaseTransaction => Boolean(p)),
+    [editingIds, ledger.purchases]
+  );
 
   const lineComputations = useMemo(() => {
     return lines.map((line) => {
@@ -310,14 +366,16 @@ export const PurchasesView: React.FC<Props> = ({
         ? ledgerState.currentStockByProduct[effectiveProductId] || { quantity: 0, totalValue: 0, avgCost: 0 }
         : { quantity: 0, totalValue: 0, avgCost: 0 };
 
-      const baseQty =
-        editingOrig && editingOrig.productId === effectiveProductId
-          ? Math.max(0, currentStock.quantity - editingOrig.quantity)
-          : currentStock.quantity;
-      const baseVal =
-        editingOrig && editingOrig.productId === effectiveProductId
-          ? Math.max(0, currentStock.totalValue - editingOrig.totalPrice)
-          : currentStock.totalValue;
+      let origQtyForProd = 0;
+      let origValForProd = 0;
+      for (const orig of editingOrigRows) {
+        if (orig.productId === effectiveProductId) {
+          origQtyForProd += orig.quantity;
+          origValForProd += orig.totalPrice;
+        }
+      }
+      const baseQty = Math.max(0, currentStock.quantity - origQtyForProd);
+      const baseVal = Math.max(0, currentStock.totalValue - origValForProd);
 
       const unitCost = qtyNum > 0 ? totalNum / qtyNum : 0;
       const newQty = round2(baseQty + qtyNum);
@@ -337,7 +395,7 @@ export const PurchasesView: React.FC<Props> = ({
         newAvgCost,
       };
     });
-  }, [lines, ledger.products, ledgerState.currentStockByProduct, editingOrig, lang]);
+  }, [lines, ledger.products, ledgerState.currentStockByProduct, editingOrigRows, lang]);
 
   const grandTotal = useMemo(
     () => round2(lineComputations.reduce((sum, c) => sum + c.totalNum, 0)),
@@ -345,18 +403,18 @@ export const PurchasesView: React.FC<Props> = ({
   );
 
   const availableBalances = useMemo(() => {
-    const base = getClosingBalancesAsOfDate(ledgerState, date);
-    if (
-      editingOrig &&
-      editingOrig.date.slice(0, 7) <= (date.slice(0, 7) || ledgerState.currentMonthKey)
-    ) {
-      return addBackPaymentAllocation(base, editingOrig.payments, otherMfsIds);
+    let bal = getClosingBalancesAsOfDate(ledgerState, date);
+    const targetMonth = date.slice(0, 7) || ledgerState.currentMonthKey;
+    for (const orig of editingOrigRows) {
+      if (orig.date.slice(0, 7) <= targetMonth) {
+        bal = addBackPaymentAllocation(bal, orig.payments, otherMfsIds);
+      }
     }
-    return base;
-  }, [ledgerState, date, editingOrig, otherMfsIds]);
+    return bal;
+  }, [ledgerState, date, editingOrigRows, otherMfsIds]);
 
   const resetForm = () => {
-    setEditingId(null);
+    setEditingIds([]);
     setSupplierName('');
     setSupplierEntity('');
     setPhone('');
@@ -372,7 +430,7 @@ export const PurchasesView: React.FC<Props> = ({
   };
 
   const handleEdit = (p: PurchaseTransaction) => {
-    setEditingId(p.id);
+    setEditingIds([p.id]);
     setSupplierName(localizeLedgerText(p.supplierName, lang, 'person'));
     setSupplierEntity(
       p.supplierEntity ? localizeLedgerText(p.supplierEntity, lang, 'business') : ''
@@ -401,6 +459,54 @@ export const PurchasesView: React.FC<Props> = ({
       ...p.payments,
       otherMfs: { ...p.payments.otherMfs },
     });
+    setError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleEditOrder = (invoice: ConsolidatedInvoice) => {
+    const rows = invoice.items
+      .map((item) => ledger.purchases.find((p) => p.id === item.transactionId))
+      .filter((p): p is PurchaseTransaction => Boolean(p));
+    if (rows.length === 0) return;
+
+    setEditingIds(rows.map((r) => r.id));
+    setSupplierName(localizeLedgerText(invoice.partyName, lang, 'person'));
+    setSupplierEntity(
+      invoice.partyEntity ? localizeLedgerText(invoice.partyEntity, lang, 'business') : ''
+    );
+    setPhone(invoice.partyPhone || '');
+    setSupplierEmail(invoice.partyEmail || '');
+    setSupplierAddress(
+      invoice.partyAddress ? localizeLedgerText(invoice.partyAddress, lang, 'address') : ''
+    );
+    setSupplierAddressType(invoice.partyAddressType);
+    setDate(invoice.date);
+    setLines(
+      rows.map((r) => ({
+        key: r.id,
+        isNewProduct: false,
+        productId: r.productId,
+        newGoodName: '',
+        newGoodUnit: 'Piece',
+        quantity: String(r.quantity),
+        totalPrice: String(r.totalPrice),
+      }))
+    );
+
+    const combined = emptyPaymentAllocation(mfsAccounts);
+    for (const r of rows) {
+      combined.cash = round2(combined.cash + (r.payments.cash || 0));
+      combined.bank = round2(combined.bank + (r.payments.bank || 0));
+      combined.bkash = round2(combined.bkash + (r.payments.bkash || 0));
+      combined.credit = round2(combined.credit + (r.payments.credit || 0));
+      for (const [mId, amt] of Object.entries(r.payments.otherMfs || {})) {
+        combined.otherMfs[mId] = round2((combined.otherMfs[mId] || 0) + (amt || 0));
+      }
+    }
+    setPayments(combined);
+    const dueDate = rows.map((r) => r.expectedPaymentDate).find((d) => Boolean(d)) || '';
+    setExpectedPaymentDate(dueDate);
+    setPreviewState(null);
     setError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -525,12 +631,19 @@ export const PurchasesView: React.FC<Props> = ({
       payments,
       otherMfsIds
     );
-    const groupId = !editingId && lineComputations.length > 1 ? `inv_p_${Date.now()}` : editingOrig?.invoiceGroupId;
+    const existingGroupId = editingOrigRows.find((r) => r.invoiceGroupId)?.invoiceGroupId;
+    const groupId =
+      existingGroupId || (lineComputations.length > 1 ? `inv_p_${Date.now()}` : undefined);
 
     const records: PurchaseTransaction[] = lineComputations.map((c, idx) => {
       const lp = perLinePayments[idx];
+      const reusedId =
+        idx < editingIds.length
+          ? editingIds[idx]
+          : `pur_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+      const matchedOrig = ledger.purchases.find((p) => p.id === reusedId);
       return {
-        id: editingId || `pur_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        id: reusedId,
         invoiceGroupId: groupId,
         supplierName: normalizeBanglaNFC(supplierName).trim(),
         supplierEntity: normalizeBanglaNFC(supplierEntity).trim() || undefined,
@@ -544,19 +657,25 @@ export const PurchasesView: React.FC<Props> = ({
         totalPrice: round2(c.totalNum),
         payments: lp,
         expectedPaymentDate: lp.credit > 0 && expectedPaymentDate ? expectedPaymentDate : undefined,
-        createdAt: editingOrig?.createdAt || now,
+        createdAt: matchedOrig?.createdAt || editingOrigRows[0]?.createdAt || now,
         updatedAt: now,
       };
     });
 
-    onSavePurchases(records, !!editingId, newlyCreatedProducts, {
-      name: normalizeBanglaNFC(supplierName).trim(),
-      entityName: normalizeBanglaNFC(supplierEntity).trim() || undefined,
-      phone: phone.trim() || undefined,
-      email: supplierEmail.trim() || undefined,
-      address: normalizeBanglaNFC(supplierAddress).trim() || undefined,
-      addressType: supplierAddress.trim() ? supplierAddressType : undefined,
-    });
+    onSavePurchases(
+      records,
+      isEditing,
+      newlyCreatedProducts,
+      {
+        name: normalizeBanglaNFC(supplierName).trim(),
+        entityName: normalizeBanglaNFC(supplierEntity).trim() || undefined,
+        phone: phone.trim() || undefined,
+        email: supplierEmail.trim() || undefined,
+        address: normalizeBanglaNFC(supplierAddress).trim() || undefined,
+        addressType: supplierAddress.trim() ? supplierAddressType : undefined,
+      },
+      isEditing ? editingIds : undefined
+    );
     resetForm();
   };
 
@@ -680,13 +799,13 @@ export const PurchasesView: React.FC<Props> = ({
           <div className="relative z-10 flex items-center justify-between gap-2">
             <div>
               <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                {editingId
+                {isEditing
                   ? lang === 'bn' ? 'ক্রয় সম্পাদনা' : 'Edit Purchase'
                   : t('purchases', lang)}
               </h2>
               <PageHeaderBrush />
             </div>
-            {editingId && (
+            {isEditing && (
               <button
                 type="button"
                 onClick={resetForm}
@@ -848,16 +967,14 @@ export const PurchasesView: React.FC<Props> = ({
               <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
                 {lang === 'bn' ? 'পণ্য সমূহ' : 'Products'} ({formatNumber(lines.length, lang)})
               </span>
-              {!editingId && (
-                <button
-                  type="button"
-                  onClick={handleAddProductLine}
-                  className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t('addProductLine', lang)}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleAddProductLine}
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t('addProductLine', lang)}</span>
+              </button>
             </div>
 
             {lineComputations.map((comp, idx) => {
@@ -907,7 +1024,7 @@ export const PurchasesView: React.FC<Props> = ({
                           </button>
                         </div>
                       )}
-                      {!editingId && lines.length > 1 && (
+                      {lines.length > 1 && (
                         <button
                           type="button"
                           onClick={() => handleRemoveLine(line.key)}
@@ -1114,7 +1231,7 @@ export const PurchasesView: React.FC<Props> = ({
               disabled={hasBanglaWarning}
               className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
-              {editingId ? t('updatePurchase', lang) : t('recordPurchase', lang)}
+              {isEditing ? t('updatePurchase', lang) : t('recordPurchase', lang)}
             </button>
             <button
               type="button"
@@ -1353,9 +1470,38 @@ export const PurchasesView: React.FC<Props> = ({
           lang={lang}
           generatingKey={generatingInvoiceKey}
           onSelect={(inv) => {
-            void handleDownloadConsolidatedInvoice(inv);
+            handleOpenInvoicePreview(inv);
           }}
           onClose={() => setShowInvoiceSelector(false)}
+        />
+      )}
+
+      {previewState && livePreviewInvoice && (
+        <InvoicePreviewModal
+          invoice={livePreviewInvoice}
+          invoiceNumber={previewState.invoiceNumber}
+          revisionCount={previewState.revisionCount}
+          businessProfile={ledger.profile}
+          lang={lang}
+          downloading={generatingInvoiceKey === livePreviewInvoice.groupKey}
+          onEditOrder={handleEditOrder}
+          onDownloadPdf={() => {
+            void handleDownloadConsolidatedInvoice(livePreviewInvoice, {
+              invoiceNumber: previewState.invoiceNumber,
+              revisionCount: previewState.revisionCount,
+            });
+          }}
+          onChangeSignaturePosition={(pos: SignaturePosition) => {
+            onUpdateProfilePatch?.({ signaturePosition: pos });
+          }}
+          onUploadSignaturePng={
+            onUpdateProfilePatch
+              ? (dataUrl: string) => {
+                  onUpdateProfilePatch({ signaturePngDataUrl: dataUrl });
+                }
+              : undefined
+          }
+          onClose={() => setPreviewState(null)}
         />
       )}
     </div>

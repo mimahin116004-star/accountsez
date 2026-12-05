@@ -22,6 +22,7 @@ import { getUnitDisplayLabel, isPresetUnit } from '../utils/units';
 import { extractVocabularyWords } from '../utils/wordAutocomplete';
 import { LocalizedNumberInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { DismissibleOverlay } from './DismissibleOverlay';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
 import { UnitSelector } from './UnitSelector';
 import { WordAutocompleteInput } from './WordAutocompleteInput';
@@ -610,7 +611,10 @@ export const InventoryView: React.FC<Props> = ({
 
       {/* Opening Month's Inventory Balance Modal */}
       {showOpeningModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <DismissibleOverlay
+          onClose={() => setShowOpeningModal(false)}
+          ariaLabel={t('openingInventoryTitle', lang)}
+        >
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-[var(--text-primary)]">
@@ -714,12 +718,15 @@ export const InventoryView: React.FC<Props> = ({
               </button>
             </form>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
 
       {/* Add New Fixed Product Modal */}
       {showNewProductModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <DismissibleOverlay
+          onClose={() => setShowNewProductModal(false)}
+          ariaLabel={t('addGood', lang)}
+        >
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-[var(--text-primary)]">{t('addGood', lang)}</h3>
@@ -775,12 +782,15 @@ export const InventoryView: React.FC<Props> = ({
               </button>
             </form>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
 
       {/* Edit Product Modal */}
       {editingProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <DismissibleOverlay
+          onClose={() => setEditingProduct(null)}
+          ariaLabel={lang === 'bn' ? 'পণ্য সম্পাদনা করুন' : 'Edit Product'}
+        >
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-base font-bold text-[var(--text-primary)]">
@@ -887,18 +897,16 @@ export const InventoryView: React.FC<Props> = ({
               </div>
             </form>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
 
       {/* Delete Product Confirmation Modal */}
       {deletingProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-product-title"
-            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4"
-          >
+        <DismissibleOverlay
+          onClose={() => setDeletingProduct(null)}
+          ariaLabelledBy="delete-product-title"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 id="delete-product-title" className="text-base font-bold text-red-700">
                 {lang === 'bn' ? 'পণ্য মুছে ফেলুন' : 'Delete Product'}
@@ -941,7 +949,7 @@ export const InventoryView: React.FC<Props> = ({
               </button>
             </div>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
     </div>
   );

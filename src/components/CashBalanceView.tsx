@@ -36,6 +36,7 @@ import { formatBDT, formatDeficitSummary, formatNumber, getAccountDisplayName, t
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { DismissibleOverlay } from './DismissibleOverlay';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
 
 interface Props {
@@ -1115,8 +1116,11 @@ export const CashBalanceView: React.FC<Props> = ({
 
       {/* Opening Balance Modal (Initial Month Only) */}
       {editingOpening && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
+        <DismissibleOverlay
+          onClose={() => setEditingOpening(false)}
+          ariaLabel={t('openingBalances', lang)}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">{t('openingBalances', lang)}</h3>
               <button
@@ -1235,12 +1239,15 @@ export const CashBalanceView: React.FC<Props> = ({
               </div>
             </form>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
 
       {/* Documented Balance Adjustment Modal */}
       {showAdjModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <DismissibleOverlay
+          onClose={() => setShowAdjModal(false)}
+          ariaLabel={t('balanceAdjustments', lang)}
+        >
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">{t('balanceAdjustments', lang)}</h3>
@@ -1302,12 +1309,15 @@ export const CashBalanceView: React.FC<Props> = ({
               </button>
             </form>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
 
       {/* Expense Category Manager Modal */}
       {showCatModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <DismissibleOverlay
+          onClose={() => setShowCatModal(false)}
+          ariaLabel={lang === 'bn' ? 'ব্যয়ের খাত পরিচালনা' : 'Manage Expense Categories'}
+        >
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">
@@ -1362,13 +1372,20 @@ export const CashBalanceView: React.FC<Props> = ({
               </button>
             </form>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
 
       {/* Settle Unpaid Expense Modal */}
       {settleExpense && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
+        <DismissibleOverlay
+          onClose={() => {
+            setSettleExpense(null);
+            setSettleError('');
+            setSettleWarning(false);
+          }}
+          ariaLabel={`${t('makePayment', lang)} · ${getCategoryDisplayName(settleExpense.categoryId, settleExpense.categoryName)}`}
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">
                 {t('makePayment', lang)} · {getCategoryDisplayName(settleExpense.categoryId, settleExpense.categoryName)}
@@ -1493,7 +1510,7 @@ export const CashBalanceView: React.FC<Props> = ({
               </button>
             </form>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
     </div>
   );

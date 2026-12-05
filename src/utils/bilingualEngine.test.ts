@@ -1,13 +1,67 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  addCustomDictionaryEntries,
   convertBanglaToEnglish,
   convertEnglishToBangla,
   convertTrailingEnglishWordOnSpace,
+  getCustomDictionaryEntries,
   localizeLedgerText,
   registerBilingualPair,
   suggestBanglaConversion,
+  syncCustomDictionaryEntries,
 } from './bilingualEngine.ts';
+
+test('translates mandatory timber, product, person, and Bangladeshi locality terms accurately', () => {
+  assert.equal(localizeLedgerText('Shagun', 'bn', 'product'), 'সেগুন');
+  assert.equal(localizeLedgerText('সেগুন', 'en', 'product'), 'Shagun');
+
+  assert.equal(localizeLedgerText('Keraniganj', 'bn', 'address'), 'কেরানীগঞ্জ');
+  assert.equal(localizeLedgerText('কেরানীগঞ্জ', 'en', 'address'), 'Keraniganj');
+
+  assert.equal(localizeLedgerText('Mahogany', 'bn', 'product'), 'মেহগনি');
+  assert.equal(localizeLedgerText('Mahagony', 'bn', 'product'), 'মেহগনি');
+  assert.equal(localizeLedgerText('মেহগনি', 'en', 'product'), 'Mahogany');
+
+  assert.equal(localizeLedgerText('Door', 'bn', 'product'), 'দরজা');
+  assert.equal(localizeLedgerText('দরজা', 'en', 'product'), 'Door');
+
+  assert.equal(localizeLedgerText('Abdul Karim', 'bn', 'person'), 'আব্দুল করিম');
+  assert.equal(localizeLedgerText('আব্দুল করিম', 'en', 'person'), 'Abdul Karim');
+
+  assert.equal(
+    localizeLedgerText('Shagun Door, Keraniganj, Dhaka', 'bn', 'generic'),
+    'সেগুন দরজা, কেরানীগঞ্জ, ঢাকা'
+  );
+  assert.equal(
+    localizeLedgerText('সেগুন দরজা, কেরানীগঞ্জ, ঢাকা', 'en', 'generic'),
+    'Shagun Door, Keraniganj, Dhaka'
+  );
+});
+
+test('handles domain-aware terms and unseen Bangladeshi locality suffixes cleanly', () => {
+  assert.equal(localizeLedgerText('Timber', 'bn', 'product'), 'কাঠ');
+  assert.equal(localizeLedgerText('Timber', 'bn', 'business'), 'টিম্বার');
+
+  const unseenPlaceBn = localizeLedgerText('Jhenaidah', 'bn', 'address');
+  assert.match(unseenPlaceBn, /^[\u0980-\u09FF]+$/);
+
+  assert.equal(localizeLedgerText('Hariganj', 'bn', 'address'), 'হারিগঞ্জ');
+  assert.equal(localizeLedgerText('হারিগঞ্জ', 'en', 'address'), 'Hariganj');
+});
+
+test('supports user-defined custom dictionary entries cleanly', () => {
+  syncCustomDictionaryEntries([{ en: 'Teak Choukath', bn: 'সেগুন চৌকাঠ' }]);
+  addCustomDictionaryEntries([{ en: 'Padma Sawmill', bn: 'পদ্মা সমিল' }]);
+
+  assert.equal(getCustomDictionaryEntries().length, 2);
+  assert.equal(localizeLedgerText('Teak Choukath', 'bn', 'product'), 'সেগুন চৌকাঠ');
+  assert.equal(localizeLedgerText('সেগুন চৌকাঠ', 'en', 'product'), 'Teak Choukath');
+  assert.equal(localizeLedgerText('Padma Sawmill', 'bn', 'business'), 'পদ্মা সমিল');
+
+  syncCustomDictionaryEntries([]);
+  assert.equal(getCustomDictionaryEntries().length, 0);
+});
 
 test('translates and transliterates common names and phrases bidirectionally', () => {
   assert.equal(localizeLedgerText('Abdul Karim', 'bn', 'person'), 'আব্দুল করিম');

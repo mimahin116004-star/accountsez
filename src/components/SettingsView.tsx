@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import {
+  BookOpen,
   Check,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
+  ImagePlus,
   KeyRound,
+  PenTool,
   Plus,
   RotateCcw,
   Trash2,
@@ -17,6 +20,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from '../firebase';
 import type {
   BusinessProfile,
+  CustomBilingualPair,
   FontSizeId,
   FontStyleId,
   Language,
@@ -37,8 +41,9 @@ import {
   updateFirebaseAccountCredentials,
 } from '../utils/cloudLedger';
 import { LOCAL_OFFLINE_TOKEN, localUpdateCredentials } from '../utils/localAuthFallback';
-import { localizeLedgerText } from '../utils/bilingualEngine';
+import { localizeLedgerText, syncCustomDictionaryEntries } from '../utils/bilingualEngine';
 import { t } from '../utils/i18n';
+import { processPngUpload } from '../utils/imageAssets';
 import {
   FONT_SIZE_OPTIONS,
   FONT_STYLE_OPTIONS,
@@ -93,6 +98,20 @@ export const SettingsView: React.FC<Props> = ({
   const [previewLangMode, setPreviewLangMode] = useState<'both' | 'en' | 'bn'>('both');
   const [mfsAccounts, setMfsAccounts] = useState<MfsAccount[]>(ledger.profile.mfsAccounts);
   const [newMfs, setNewMfs] = useState('');
+  const [logoPngDataUrl, setLogoPngDataUrl] = useState<string | undefined>(
+    ledger.profile.logoPngDataUrl
+  );
+  const [signaturePngDataUrl, setSignaturePngDataUrl] = useState<string | undefined>(
+    ledger.profile.signaturePngDataUrl
+  );
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [signatureUploading, setSignatureUploading] = useState(false);
+  const [assetError, setAssetError] = useState('');
+  const [customPairs, setCustomPairs] = useState<CustomBilingualPair[]>(
+    () => ledger.profile.customBilingualPairs || []
+  );
+  const [newDictEn, setNewDictEn] = useState('');
+  const [newDictBn, setNewDictBn] = useState('');
   const [bizNameWarning, setBizNameWarning] = useState(false);
   const [phoneWarning, setPhoneWarning] = useState(false);
   const [addressWarning, setAddressWarning] = useState(false);
@@ -130,7 +149,18 @@ export const SettingsView: React.FC<Props> = ({
     setAddress(
       ledger.profile.address ? localizeLedgerText(ledger.profile.address, lang, 'address') : ''
     );
-  }, [ledger.profile.businessName, ledger.profile.email, ledger.profile.address, lang]);
+    setLogoPngDataUrl(ledger.profile.logoPngDataUrl);
+    setSignaturePngDataUrl(ledger.profile.signaturePngDataUrl);
+    setCustomPairs(ledger.profile.customBilingualPairs || []);
+  }, [
+    ledger.profile.businessName,
+    ledger.profile.email,
+    ledger.profile.address,
+    ledger.profile.logoPngDataUrl,
+    ledger.profile.signaturePngDataUrl,
+    ledger.profile.customBilingualPairs,
+    lang,
+  ]);
 
   // Keep email field synchronized with signed-in user profile
   useEffect(() => {
@@ -160,6 +190,67 @@ export const SettingsView: React.FC<Props> = ({
     onPreviewTypography?.('medium', 'modern');
   };
 
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAssetError('');
+    setLogoUploading(true);
+    try {
+      const res = await processPngUpload(file, { maxWidth: 420, maxHeight: 160 });
+      if (!res.ok) {
+        setAssetError(lang === 'bn' ? res.errorBn : res.errorEn);
+        return;
+      }
+      setLogoPngDataUrl(res.dataUrl);
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const handleSignatureFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAssetError('');
+    setSignatureUploading(true);
+    try {
+      const res = await processPngUpload(file, { maxWidth: 380, maxHeight: 140 });
+      if (!res.ok) {
+        setAssetError(lang === 'bn' ? res.errorBn : res.errorEn);
+        return;
+      }
+      setSignaturePngDataUrl(res.dataUrl);
+    } finally {
+      setSignatureUploading(false);
+    }
+  };
+
+  const handleAddCustomPair = () => {
+    const cleanEn = newDictEn.trim();
+    const cleanBn = normalizeBanglaNFC(newDictBn.trim());
+    if (!cleanEn || !cleanBn) return;
+    setCustomPairs((prev) => {
+      const idx = prev.findIndex((p) => p.en.toLowerCase() === cleanEn.toLowerCase());
+      const next =
+        idx >= 0
+          ? prev.map((p, i) => (i === idx ? { en: cleanEn, bn: cleanBn } : p))
+          : [...prev, { en: cleanEn, bn: cleanBn }];
+      syncCustomDictionaryEntries(next);
+      return next;
+    });
+    setNewDictEn('');
+    setNewDictBn('');
+  };
+
+  const handleRemoveCustomPair = (enWord: string) => {
+    setCustomPairs((prev) => {
+      const next = prev.filter((p) => p.en.toLowerCase() !== enWord.toLowerCase());
+      syncCustomDictionaryEntries(next);
+      return next;
+    });
+  };
+
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     setProfileError('');
@@ -178,12 +269,16 @@ export const SettingsView: React.FC<Props> = ({
       return;
     }
 
+    syncCustomDictionaryEntries(customPairs);
     onUpdateProfile({
       ...ledger.profile,
       businessName: cleanBiz,
       phone: cleanPhone,
       email: email.trim() || undefined,
       address: cleanAddress || undefined,
+      logoPngDataUrl: logoPngDataUrl || undefined,
+      signaturePngDataUrl: signaturePngDataUrl || undefined,
+      customBilingualPairs: customPairs.length > 0 ? customPairs : undefined,
       language,
       theme,
       fontSize,
@@ -524,6 +619,159 @@ export const SettingsView: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Business Logo (PNG) & Authorized Signature (PNG) for Invoices */}
+        <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+          <div>
+            <h4 className="text-sm font-bold text-[var(--text-primary)]">
+              {lang === 'bn' ? 'ইনভয়েসের লোগো ও স্বাক্ষর (PNG)' : 'Invoice Logo & Signature (PNG)'}
+            </h4>
+            <p className="text-xs text-[var(--text-muted)]">
+              {lang === 'bn'
+                ? 'স্বচ্ছ (transparent) পিএনজি ফাইল আপলোড করলে ইনভয়েস ও পিডিএফ-এ লোগো ও স্বাক্ষর সুন্দরভাবে প্রদর্শিত হবে।'
+                : 'Upload PNG images (preserving transparency) for your business logo and signature on invoices and PDFs.'}
+            </p>
+          </div>
+
+          {assetError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+            >
+              {assetError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Business Logo PNG */}
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                  <ImagePlus className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
+                  <span>{lang === 'bn' ? 'ব্যবসার লোগো (PNG)' : 'Business Logo (PNG)'}</span>
+                </span>
+                {logoPngDataUrl && (
+                  <button
+                    type="button"
+                    data-testid="settings-logo-remove"
+                    onClick={() => setLogoPngDataUrl(undefined)}
+                    className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'সরান' : 'Remove'}
+                  </button>
+                )}
+              </div>
+
+              <div
+                className="h-24 rounded-lg border border-dashed border-[var(--border-hairline)] flex items-center justify-center p-2 overflow-hidden"
+                style={{
+                  backgroundImage:
+                    'linear-gradient(45deg, #f1f5f9 25%, transparent 25%), linear-gradient(-45deg, #f1f5f9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #f1f5f9 75%), linear-gradient(-45deg, transparent 75%, #f1f5f9 75%)',
+                  backgroundSize: '14px 14px',
+                  backgroundPosition: '0 0, 0 7px, 7px -7px, -7px 0px',
+                  backgroundColor: '#ffffff',
+                }}
+              >
+                {logoPngDataUrl ? (
+                  <img
+                    src={logoPngDataUrl}
+                    alt={lang === 'bn' ? 'ব্যবসার লোগো প্রিভিউ' : 'Business Logo Preview'}
+                    data-testid="settings-logo-preview"
+                    className="max-h-20 max-w-full object-contain"
+                  />
+                ) : (
+                  <span className="text-[11px] text-[var(--text-muted)] text-center">
+                    {lang === 'bn' ? 'কোনো লোগো আপলোড করা হয়নি' : 'No PNG logo uploaded'}
+                  </span>
+                )}
+              </div>
+
+              <label className="min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center justify-center gap-1.5 cursor-pointer w-full">
+                <Upload className="w-3.5 h-3.5" />
+                <span>
+                  {logoUploading
+                    ? lang === 'bn' ? 'প্রক্রিয়াকরণ হচ্ছে...' : 'Processing...'
+                    : logoPngDataUrl
+                    ? lang === 'bn' ? 'লোগো পরিবর্তন করুন (PNG)' : 'Change Logo (PNG)'
+                    : lang === 'bn' ? 'লোগো আপলোড করুন (PNG)' : 'Upload Logo (PNG)'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,.png"
+                  data-testid="settings-logo-input"
+                  disabled={logoUploading}
+                  onChange={handleLogoFileChange}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+
+            {/* Authorized Signature PNG */}
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                  <PenTool className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
+                  <span>{lang === 'bn' ? 'অনুমোদিত স্বাক্ষর (PNG)' : 'Signature (PNG)'}</span>
+                </span>
+                {signaturePngDataUrl && (
+                  <button
+                    type="button"
+                    data-testid="settings-signature-remove"
+                    onClick={() => setSignaturePngDataUrl(undefined)}
+                    className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'সরান' : 'Remove'}
+                  </button>
+                )}
+              </div>
+
+              <div
+                className="h-24 rounded-lg border border-dashed border-[var(--border-hairline)] flex items-center justify-center p-2 overflow-hidden"
+                style={{
+                  backgroundImage:
+                    'linear-gradient(45deg, #f1f5f9 25%, transparent 25%), linear-gradient(-45deg, #f1f5f9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #f1f5f9 75%), linear-gradient(-45deg, transparent 75%, #f1f5f9 75%)',
+                  backgroundSize: '14px 14px',
+                  backgroundPosition: '0 0, 0 7px, 7px -7px, -7px 0px',
+                  backgroundColor: '#ffffff',
+                }}
+              >
+                {signaturePngDataUrl ? (
+                  <img
+                    src={signaturePngDataUrl}
+                    alt={lang === 'bn' ? 'স্বাক্ষর প্রিভিউ' : 'Signature Preview'}
+                    data-testid="settings-signature-preview"
+                    className="max-h-20 max-w-full object-contain"
+                  />
+                ) : (
+                  <span className="text-[11px] text-[var(--text-muted)] text-center">
+                    {lang === 'bn'
+                      ? 'ইনভয়েস প্রিভিউতে ড্র্যাগ করে বসানো যাবে'
+                      : 'Upload PNG — draggable on Invoice Preview'}
+                  </span>
+                )}
+              </div>
+
+              <label className="min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center justify-center gap-1.5 cursor-pointer w-full">
+                <Upload className="w-3.5 h-3.5" />
+                <span>
+                  {signatureUploading
+                    ? lang === 'bn' ? 'প্রক্রিয়াকরণ হচ্ছে...' : 'Processing...'
+                    : signaturePngDataUrl
+                    ? lang === 'bn' ? 'স্বাক্ষর পরিবর্তন করুন (PNG)' : 'Change Signature (PNG)'
+                    : lang === 'bn' ? 'স্বাক্ষর আপলোড করুন (PNG)' : 'Upload Signature (PNG)'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,.png"
+                  data-testid="settings-signature-input"
+                  disabled={signatureUploading}
+                  onChange={handleSignatureFileChange}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+
         {/* MFS Accounts */}
         <div className="space-y-2.5">
           <span className="block text-xs font-medium text-[var(--text-secondary)]">
@@ -649,6 +897,72 @@ export const SettingsView: React.FC<Props> = ({
               ))}
             </div>
           </div>
+        </div>
+
+        {/* Custom EN <-> BN Dictionary Pairs */}
+        <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+          <div>
+            <h4 className="text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-[var(--accent-ink)]" />
+              <span>
+                {lang === 'bn' ? 'কাস্টম শব্দকোষ (ইংরেজি ↔ বাংলা)' : 'Custom Dictionary (English ↔ বাংলা)'}
+              </span>
+            </h4>
+            <p className="text-xs text-[var(--text-muted)]">
+              {lang === 'bn'
+                ? 'বিশেষ পণ্য, এলাকার নাম বা ব্যক্তির নামের নিজস্ব অনুবাদ যোগ করুন।'
+                : 'Add custom translations for specialty items, local area names, or party names.'}
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+            <input
+              type="text"
+              value={newDictEn}
+              onChange={(e) => setNewDictEn(e.target.value)}
+              placeholder={lang === 'bn' ? 'ইংরেজি শব্দ (যেমন: Teak)' : 'English term (e.g. Shagun)'}
+              aria-label={lang === 'bn' ? 'ইংরেজি শব্দ' : 'English term'}
+              className="sm:col-span-5 min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs"
+            />
+            <input
+              type="text"
+              value={newDictBn}
+              onChange={(e) => setNewDictBn(e.target.value)}
+              placeholder={lang === 'bn' ? 'বাংলা অনুবাদ (যেমন: সেগুন)' : 'Bangla term (e.g. সেগুন)'}
+              aria-label={lang === 'bn' ? 'বাংলা অনুবাদ' : 'Bangla term'}
+              className="sm:col-span-5 min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs"
+            />
+            <button
+              type="button"
+              onClick={handleAddCustomPair}
+              disabled={!newDictEn.trim() || !newDictBn.trim()}
+              className="sm:col-span-2 min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-xs font-semibold inline-flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'যোগ' : 'Add'}</span>
+            </button>
+          </div>
+          {customPairs.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {customPairs.map((pair) => (
+                <span
+                  key={pair.en}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 text-xs"
+                >
+                  <span className="font-medium text-[var(--text-primary)]">{pair.en}</span>
+                  <span className="text-[var(--text-muted)]">↔</span>
+                  <span className="font-medium text-[var(--accent-ink)]">{pair.bn}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCustomPair(pair.en)}
+                    aria-label={`Remove ${pair.en}`}
+                    className="ml-0.5 text-red-600 hover:text-red-800 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Font Size & Font Style with Bilingual Live Preview */}

@@ -1,8 +1,9 @@
-import type { BusinessProfile, Language } from '../types/ledger';
+import type { BusinessProfile, Language, SignaturePosition } from '../types/ledger';
 import { toBanglaDigits } from './banglaInput';
 import { localizeLedgerText } from './bilingualEngine';
 import { formatDateDDMMYYYY } from './dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from './i18n';
+import { clampSignaturePosition, sanitizeImageDataUrl } from './imageAssets';
 import {
   buildInvoicePdfFileName,
   ConsolidatedInvoice,
@@ -57,9 +58,18 @@ export async function downloadConsolidatedInvoicePdf(params: {
   invoiceNumber: string;
   businessProfile: BusinessProfile;
   lang: Language;
+  revisionCount?: number;
+  signaturePosition?: SignaturePosition;
 }): Promise<string> {
   const { invoice, invoiceNumber, businessProfile, lang } = params;
   const isBn = lang === 'bn';
+  const effectiveRevCount = params.revisionCount ?? invoice.revisionCount ?? 0;
+  const isRevised = effectiveRevCount > 0;
+  const logoPngDataUrl = sanitizeImageDataUrl(businessProfile.logoPngDataUrl);
+  const signaturePngDataUrl = sanitizeImageDataUrl(businessProfile.signaturePngDataUrl);
+  const sigPos = clampSignaturePosition(
+    params.signaturePosition ?? businessProfile.signaturePosition
+  );
 
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import('html2canvas-pro'),
@@ -254,32 +264,59 @@ export async function downloadConsolidatedInvoicePdf(params: {
       const isFirstPage = pageIdx === 0;
       const isLastPage = pageIdx === totalPages - 1;
 
+      const topRightCreditHtml = `
+        <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">
+            ${isBn ? 'প্রস্তুতকারক' : 'Prepared by'}
+            <span style="color:#0D6E30;margin-left:4px;white-space:nowrap;">
+              <span style="font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:12.5px;letter-spacing:-0.01em;">Accounts</span>
+              <span style="font-family:'Canva Sans','Plus Jakarta Sans','DM Sans',system-ui,sans-serif;font-weight:800;font-size:11.5px;letter-spacing:-0.01em;margin-left:2px;">EZ</span>
+            </span>
+          </div>
+        </div>
+      `;
+
+      const revisedBadgeHtml = isRevised
+        ? `<span style="display:inline-block;padding:4px 9px;border-radius:6px;background:#FFFBEB;border:1px solid #FCD34D;color:#92400E;font-size:11px;font-weight:800;letter-spacing:${isBn ? '0' : '0.06em'};margin-right:6px;">${isBn ? 'সংশোধিত' : 'REVISED'}</span>`
+        : '';
+
       const headerHtml = isFirstPage
         ? `
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:16px;border-bottom:2px solid #0D6E30;margin-bottom:18px;">
-            <div style="max-width:58%;">
-              <div style="font-size:22px;font-weight:800;color:#0F172A;line-height:1.2;letter-spacing:-0.02em;">
-                ${escapeHtml(businessName)}
+          ${topRightCreditHtml}
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:16px;border-bottom:2px solid #0D6E30;margin-bottom:18px;gap:14px;">
+            <div style="display:flex;align-items:flex-start;gap:12px;max-width:60%;">
+              ${
+                logoPngDataUrl
+                  ? `<img src="${escapeHtml(logoPngDataUrl)}" alt="${escapeHtml(businessName)}" style="max-height:56px;max-width:128px;object-fit:contain;flex-shrink:0;" />`
+                  : ''
+              }
+              <div style="min-width:0;">
+                <div style="font-size:21px;font-weight:800;color:#0F172A;line-height:1.2;letter-spacing:-0.02em;">
+                  ${escapeHtml(businessName)}
+                </div>
+                ${
+                  businessAddress
+                    ? `<div style="margin-top:4px;font-size:11.5px;color:#475569;font-weight:500;line-height:1.35;">${isBn ? 'ঠিকানা:' : 'Address:'} ${escapeHtml(businessAddress)}</div>`
+                    : ''
+                }
+                ${
+                  displayBusinessPhone
+                    ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">${isBn ? 'মোবাইল:' : 'Phone:'} ${escapeHtml(displayBusinessPhone)}</div>`
+                    : ''
+                }
+                ${
+                  businessEmail
+                    ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">${isBn ? 'ইমেইল:' : 'Email:'} ${escapeHtml(businessEmail)}</div>`
+                    : ''
+                }
               </div>
-              ${
-                businessAddress
-                  ? `<div style="margin-top:4px;font-size:11.5px;color:#475569;font-weight:500;line-height:1.35;">${isBn ? 'ঠিকানা:' : 'Address:'} ${escapeHtml(businessAddress)}</div>`
-                  : ''
-              }
-              ${
-                displayBusinessPhone
-                  ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">${isBn ? 'মোবাইল:' : 'Phone:'} ${escapeHtml(displayBusinessPhone)}</div>`
-                  : ''
-              }
-              ${
-                businessEmail
-                  ? `<div style="margin-top:3px;font-size:11.5px;color:#475569;font-weight:500;">${isBn ? 'ইমেইল:' : 'Email:'} ${escapeHtml(businessEmail)}</div>`
-                  : ''
-              }
             </div>
-            <div style="text-align:right;">
-              <div style="display:inline-block;padding:5px 12px;border-radius:6px;background:#ECFDF3;border:1px solid #BBF7D0;color:#0D6E30;font-size:12px;font-weight:800;letter-spacing:${isBn ? '0' : '0.08em'};">
-                ${docTitle}
+            <div style="text-align:right;flex-shrink:0;">
+              <div>
+                ${revisedBadgeHtml}
+                <span style="display:inline-block;padding:5px 12px;border-radius:6px;background:#ECFDF3;border:1px solid #BBF7D0;color:#0D6E30;font-size:12px;font-weight:800;letter-spacing:${isBn ? '0' : '0.08em'};">
+                  ${docTitle}
+                </span>
               </div>
               <div style="margin-top:8px;font-size:13px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">
                 ${escapeHtml(displayInvoiceNumber)}
@@ -333,6 +370,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
           </div>
         `
         : `
+          ${topRightCreditHtml}
           <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:2px solid #0D6E30;margin-bottom:14px;">
             <div>
               <div style="font-size:15px;font-weight:800;color:#0F172A;">${escapeHtml(businessName)}</div>
@@ -341,7 +379,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
               </div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:11px;font-weight:800;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.06em'};">${docTitle} ${isBn ? '(চলমান)' : '(CONT.)'}</div>
+              <div style="font-size:11px;font-weight:800;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.06em'};">${revisedBadgeHtml}${docTitle} ${isBn ? '(চলমান)' : '(CONT.)'}</div>
               <div style="font-size:11px;color:#475569;margin-top:2px;font-variant-numeric:tabular-nums;">
                 ${escapeHtml(displayInvoiceNumber)} · ${escapeHtml(formattedDate)}
               </div>
@@ -427,11 +465,24 @@ export async function downloadConsolidatedInvoicePdf(params: {
         `
         : '';
 
+      const signatureHtml =
+        isLastPage && signaturePngDataUrl
+          ? `
+            <div style="position:absolute;left:${sigPos.xPct}%;top:${sigPos.yPct}%;transform:translate(-50%,-50%);z-index:5;text-align:center;">
+              <img src="${escapeHtml(signaturePngDataUrl)}" alt="${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}" style="max-height:56px;max-width:175px;object-fit:contain;display:block;margin:0 auto;" />
+              <div style="margin-top:4px;padding-top:3px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
+                ${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
+              </div>
+            </div>
+          `
+          : '';
+
       const pageEl = document.createElement('div');
+      pageEl.style.position = 'relative';
       pageEl.style.width = '794px';
       pageEl.style.height = '1123px';
       pageEl.style.boxSizing = 'border-box';
-      pageEl.style.padding = '44px 48px 36px 48px';
+      pageEl.style.padding = '34px 48px 34px 48px';
       pageEl.style.background = '#FFFFFF';
       pageEl.style.color = '#0F172A';
       pageEl.style.fontFamily = "'Plus Jakarta Sans', 'Hind Siliguri', system-ui, sans-serif";
@@ -458,17 +509,10 @@ export async function downloadConsolidatedInvoicePdf(params: {
           </table>
           ${totalsHtml}
         </div>
-
-        <div style="padding-top:14px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
+        ${signatureHtml}
+        <div style="padding-top:12px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
           <div>
-            ${
-              isBn
-                ? `প্রস্তুতকারক <span style="color:#0D6E30;font-weight:700;margin-left:3px;">একাউন্টস ইজি</span>`
-                : `Prepared by
-                  <span style="color:#0D6E30;margin-left:3px;white-space:nowrap;">
-                    <span style="font-family:'Tropika Scripts','Kaushan Script','Brush Script MT',cursive;font-weight:400;font-size:15px;">Accounts</span><span style="font-family:'Canva Sans','Plus Jakarta Sans',system-ui,sans-serif;font-weight:800;font-size:13px;letter-spacing:-0.02em;margin-left:1px;">EZ</span>
-                  </span>`
-            }
+            ${isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ'}
           </div>
           <div style="font-variant-numeric:tabular-nums;">${
             isBn

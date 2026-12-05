@@ -1,6 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Edit2, FileDown, Plus, Trash2 } from 'lucide-react';
-import type { Language, LedgerData, PartyAddressType, PaymentAllocation, SaleTransaction } from '../types/ledger';
+import type {
+  BusinessProfile,
+  Language,
+  LedgerData,
+  PartyAddressType,
+  PaymentAllocation,
+  SaleTransaction,
+  SignaturePosition,
+} from '../types/ledger';
 import {
   allocateInvoicePayments,
   ComputedLedgerState,
@@ -22,6 +30,7 @@ import { buildProductSearchItems } from '../utils/fuzzySearch';
 import { formatBDT, formatNumber, formatPercent, t } from '../utils/i18n';
 import {
   buildConsolidatedInvoices,
+  computeInvoiceContentHash,
   ConsolidatedInvoice,
   findConsolidatedInvoiceForRow,
 } from '../utils/invoice';
@@ -32,6 +41,7 @@ import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
+import { InvoicePreviewModal } from './InvoicePreviewModal';
 import { InvoiceSelectorModal } from './InvoiceSelectorModal';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
@@ -60,11 +70,17 @@ interface Props {
       email?: string;
       address?: string;
       addressType?: PartyAddressType;
-    } | null
+    } | null,
+    replacedIds?: string[]
   ) => void;
   onDeleteSale: (saleId: string) => void;
   onGoToInventory: () => void;
-  onEnsureInvoiceNumber: (kind: 'sale' | 'purchase', groupKey: string) => string;
+  onEnsureInvoiceRevision: (
+    kind: 'sale' | 'purchase',
+    groupKey: string,
+    contentHash: string
+  ) => { invoiceNumber: string; revisionCount: number };
+  onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
 }
 
 export const SalesView: React.FC<Props> = ({
@@ -76,12 +92,14 @@ export const SalesView: React.FC<Props> = ({
   onSaveSales,
   onDeleteSale,
   onGoToInventory,
-  onEnsureInvoiceNumber,
+  onEnsureInvoiceRevision,
+  onUpdateProfilePatch,
 }) => {
   const mfsAccounts = ledger.profile.mfsAccounts;
   const otherMfsIds = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash').map((m) => m.id);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingIds, setEditingIds] = useState<string[]>([]);
+  const isEditing = editingIds.length > 0;
   const [customerName, setCustomerName] = useState('');
   const [customerEntity, setCustomerEntity] = useState('');
   const [phone, setPhone] = useState('');
@@ -91,6 +109,12 @@ export const SalesView: React.FC<Props> = ({
   const [saveAsFrequent, setSaveAsFrequent] = useState(false);
   const [date, setDate] = useState(getDhakaToday());
   const [showInvoiceSelector, setShowInvoiceSelector] = useState(false);
+  const [previewState, setPreviewState] = useState<{
+    groupKey: string;
+    fallbackInvoice: ConsolidatedInvoice;
+    invoiceNumber: string;
+    revisionCount: number;
+  } | null>(null);
   const [generatingInvoiceKey, setGeneratingInvoiceKey] = useState<string | null>(null);
   const [invoiceFeedback, setInvoiceFeedback] = useState<string>('');
 
@@ -123,8 +147,8 @@ export const SalesView: React.FC<Props> = ({
   const effectiveSaleDate = date || getDhakaToday();
 
   const availabilityByProduct = useMemo(
-    () => getSaleAvailabilityMap(ledger, effectiveSaleDate, editingId || undefined),
-    [ledger, effectiveSaleDate, editingId]
+    () => getSaleAvailabilityMap(ledger, effectiveSaleDate, isEditing ? editingIds : undefined),
+    [ledger, effectiveSaleDate, isEditing, editingIds]
   );
 
   const sellableProducts = useMemo(
@@ -132,10 +156,10 @@ export const SalesView: React.FC<Props> = ({
       getSellableProducts(
         ledger,
         effectiveSaleDate,
-        editingId || undefined,
-        editingId ? lines.map((l) => l.productId) : []
+        isEditing ? editingIds : undefined,
+        isEditing ? lines.map((l) => l.productId) : []
       ),
-    [ledger, effectiveSaleDate, editingId, lines]
+    [ledger, effectiveSaleDate, isEditing, editingIds, lines]
   );
 
   const saleSearchItems = useMemo(
@@ -160,7 +184,7 @@ export const SalesView: React.FC<Props> = ({
 
   // Keep selected product lines valid when inventory changes or stock reaches 0
   useEffect(() => {
-    if (editingId) return;
+    if (isEditing) return;
     const sellableIds = new Set(sellableProducts.map((p) => p.id));
     const fallbackId = sellableProducts[0]?.id || '';
     setLines((prev) => {
@@ -178,7 +202,7 @@ export const SalesView: React.FC<Props> = ({
       });
       return changed ? next : prev;
     });
-  }, [sellableProducts, editingId]);
+  }, [sellableProducts, isEditing]);
 
   const savedCustomers = ledger.savedCustomers || [];
 
@@ -211,23 +235,55 @@ export const SalesView: React.FC<Props> = ({
     [ledger, activeBusinessId]
   );
 
-  const handleDownloadConsolidatedInvoice = async (invoice: ConsolidatedInvoice) => {
+  const livePreviewInvoice = useMemo(() => {
+    if (!previewState) return null;
+    return (
+      consolidatedInvoices.find((inv) => inv.groupKey === previewState.groupKey) ||
+      previewState.fallbackInvoice
+    );
+  }, [previewState, consolidatedInvoices]);
+
+  const handleOpenInvoicePreview = (invoice: ConsolidatedInvoice) => {
+    setError('');
+    setInvoiceFeedback('');
+    const hash = invoice.contentHash || computeInvoiceContentHash(invoice);
+    const revInfo = onEnsureInvoiceRevision('sale', invoice.groupKey, hash);
+    setShowInvoiceSelector(false);
+    setPreviewState({
+      groupKey: invoice.groupKey,
+      fallbackInvoice: invoice,
+      invoiceNumber: revInfo.invoiceNumber,
+      revisionCount: revInfo.revisionCount,
+    });
+  };
+
+  const handleDownloadConsolidatedInvoice = async (
+    invoice: ConsolidatedInvoice,
+    overrideMeta?: { invoiceNumber: string; revisionCount: number }
+  ) => {
     setInvoiceFeedback('');
     setGeneratingInvoiceKey(invoice.groupKey);
     try {
-      const invoiceNumber =
-        invoice.invoiceNumber || onEnsureInvoiceNumber('sale', invoice.groupKey);
+      const revInfo =
+        overrideMeta ||
+        onEnsureInvoiceRevision(
+          'sale',
+          invoice.groupKey,
+          invoice.contentHash || computeInvoiceContentHash(invoice)
+        );
       const fileName = await downloadConsolidatedInvoicePdf({
         invoice,
-        invoiceNumber,
+        invoiceNumber: revInfo.invoiceNumber,
+        revisionCount: revInfo.revisionCount,
         businessProfile: ledger.profile,
+        signaturePosition: ledger.profile.signaturePosition,
         lang,
       });
       setShowInvoiceSelector(false);
       setInvoiceFeedback(
         lang === 'bn'
-          ? `ইনভয়েস ${toBanglaDigits(invoiceNumber)} (${fileName}) ডাউনলোড হয়েছে।`
-          : `Downloaded invoice ${invoiceNumber} (${fileName}).`
+          ? `ইনভয়েস ${toBanglaDigits(revInfo.invoiceNumber)} (${fileName}) ডাউনলোড হয়েছে।`
+          : `Downloaded invoice ${revInfo.invoiceNumber} (${fileName}).`
       );
     } catch {
       setError(
@@ -252,7 +308,7 @@ export const SalesView: React.FC<Props> = ({
       return;
     }
     if (consolidatedInvoices.length === 1) {
-      void handleDownloadConsolidatedInvoice(consolidatedInvoices[0]);
+      handleOpenInvoicePreview(consolidatedInvoices[0]);
       return;
     }
     setShowInvoiceSelector(true);
@@ -261,7 +317,7 @@ export const SalesView: React.FC<Props> = ({
   const handleDownloadRowPdf = (saleId: string) => {
     const consolidated = findConsolidatedInvoiceForRow(ledger, 'sale', activeBusinessId, saleId);
     if (consolidated) {
-      void handleDownloadConsolidatedInvoice(consolidated);
+      handleOpenInvoicePreview(consolidated);
     }
   };
 
@@ -335,7 +391,7 @@ export const SalesView: React.FC<Props> = ({
   }, [lineComputations, grandTotal]);
 
   const resetForm = (nextDate = getDhakaToday()) => {
-    setEditingId(null);
+    setEditingIds([]);
     setCustomerName('');
     setCustomerEntity('');
     setPhone('');
@@ -353,7 +409,7 @@ export const SalesView: React.FC<Props> = ({
   };
 
   const handleEdit = (sale: SaleTransaction) => {
-    setEditingId(sale.id);
+    setEditingIds([sale.id]);
     setCustomerName(localizeLedgerText(sale.customerName, lang, 'person'));
     setCustomerEntity(
       sale.customerEntity ? localizeLedgerText(sale.customerEntity, lang, 'business') : ''
@@ -384,6 +440,56 @@ export const SalesView: React.FC<Props> = ({
       ...sale.payments,
       otherMfs: { ...sale.payments.otherMfs },
     });
+    setError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleEditOrder = (invoice: ConsolidatedInvoice) => {
+    const rows = invoice.items
+      .map((item) => ledger.sales.find((s) => s.id === item.transactionId))
+      .filter((s): s is SaleTransaction => Boolean(s));
+    if (rows.length === 0) return;
+
+    setEditingIds(rows.map((r) => r.id));
+    setCustomerName(localizeLedgerText(invoice.partyName, lang, 'person'));
+    setCustomerEntity(
+      invoice.partyEntity ? localizeLedgerText(invoice.partyEntity, lang, 'business') : ''
+    );
+    setPhone(invoice.partyPhone || '');
+    setCustomerEmail(invoice.partyEmail || '');
+    setCustomerAddress(
+      invoice.partyAddress ? localizeLedgerText(invoice.partyAddress, lang, 'address') : ''
+    );
+    setCustomerAddressType(invoice.partyAddressType);
+    const isSaved = savedCustomers.some(
+      (c) => c.name.trim().toLowerCase() === invoice.partyName.trim().toLowerCase()
+    );
+    setSaveAsFrequent(isSaved);
+    setDate(invoice.date);
+    setLines(
+      rows.map((r) => ({
+        key: r.id,
+        productId: r.productId,
+        quantity: String(r.quantity),
+        totalPrice: String(r.totalPrice),
+        variableCost: r.variableCost ? String(r.variableCost) : '',
+      }))
+    );
+
+    const combined = emptyPaymentAllocation(mfsAccounts);
+    for (const r of rows) {
+      combined.cash = round2(combined.cash + (r.payments.cash || 0));
+      combined.bank = round2(combined.bank + (r.payments.bank || 0));
+      combined.bkash = round2(combined.bkash + (r.payments.bkash || 0));
+      combined.credit = round2(combined.credit + (r.payments.credit || 0));
+      for (const [mId, amt] of Object.entries(r.payments.otherMfs || {})) {
+        combined.otherMfs[mId] = round2((combined.otherMfs[mId] || 0) + (amt || 0));
+      }
+    }
+    setPayments(combined);
+    const dueDate = rows.map((r) => r.expectedCollectionDate).find((d) => Boolean(d)) || '';
+    setExpectedCollectionDate(dueDate);
+    setPreviewState(null);
     setError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -460,18 +566,27 @@ export const SalesView: React.FC<Props> = ({
     }
 
     const now = new Date().toISOString();
-    const existing = editingId ? ledger.sales.find((s) => s.id === editingId) : undefined;
+    const existingRows = editingIds
+      .map((id) => ledger.sales.find((s) => s.id === id))
+      .filter((s): s is SaleTransaction => Boolean(s));
     const perLinePayments = allocateInvoicePayments(
       lineComputations.map((c) => ({ totalPrice: c.totalNum })),
       payments,
       otherMfsIds
     );
-    const groupId = !editingId && lineComputations.length > 1 ? `inv_s_${Date.now()}` : existing?.invoiceGroupId;
+    const existingGroupId = existingRows.find((r) => r.invoiceGroupId)?.invoiceGroupId;
+    const groupId =
+      existingGroupId || (lineComputations.length > 1 ? `inv_s_${Date.now()}` : undefined);
 
     const records: SaleTransaction[] = lineComputations.map((c, idx) => {
       const lp = perLinePayments[idx];
+      const reusedId =
+        idx < editingIds.length
+          ? editingIds[idx]
+          : `sale_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+      const matchedOrig = ledger.sales.find((s) => s.id === reusedId);
       return {
-        id: editingId || `sale_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        id: reusedId,
         invoiceGroupId: groupId,
         customerName: normalizeBanglaNFC(customerName).trim(),
         customerEntity: normalizeBanglaNFC(customerEntity).trim() || undefined,
@@ -486,7 +601,7 @@ export const SalesView: React.FC<Props> = ({
         payments: lp,
         expectedCollectionDate: lp.credit > 0 && expectedCollectionDate ? expectedCollectionDate : undefined,
         variableCost: c.varCostNum > 0 ? round2(c.varCostNum) : undefined,
-        createdAt: existing?.createdAt || now,
+        createdAt: matchedOrig?.createdAt || existingRows[0]?.createdAt || now,
         updatedAt: now,
       };
     });
@@ -502,7 +617,7 @@ export const SalesView: React.FC<Props> = ({
         }
       : null;
 
-    onSaveSales(records, !!editingId, frequentCustomer);
+    onSaveSales(records, isEditing, frequentCustomer, isEditing ? editingIds : undefined);
     setLastSavedProductId(lineComputations[0]?.line.productId || null);
     resetForm();
   };
@@ -561,13 +676,13 @@ export const SalesView: React.FC<Props> = ({
             <div className="relative z-10 flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                  {editingId
+                  {isEditing
                     ? lang === 'bn' ? 'বিক্রয় সম্পাদনা' : 'Edit Sale'
                     : t('sales', lang)}
                 </h2>
                 <PageHeaderBrush />
               </div>
-              {editingId && (
+              {isEditing && (
                 <button
                   type="button"
                   onClick={() => resetForm()}
@@ -739,19 +854,17 @@ export const SalesView: React.FC<Props> = ({
                 <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
                   {lang === 'bn' ? 'পণ্য সমূহ' : 'Products'} ({formatNumber(lines.length, lang)})
                 </span>
-                {!editingId && (
-                  <button
-                    type="button"
-                    onClick={handleAddProductLine}
-                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t('addProductLine', lang)}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleAddProductLine}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('addProductLine', lang)}</span>
+                </button>
               </div>
 
-              {sellableProducts.length === 0 && !editingId && (
+              {sellableProducts.length === 0 && !isEditing && (
                 <div
                   data-testid="sale-no-stock-notice"
                   className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex items-center gap-2 text-xs font-medium text-amber-900"
@@ -778,7 +891,7 @@ export const SalesView: React.FC<Props> = ({
                           ? `পণ্য #${formatNumber(idx + 1, lang)}`
                           : `Item #${idx + 1}`}
                       </span>
-                      {!editingId && lines.length > 1 && (
+                      {lines.length > 1 && (
                         <button
                           type="button"
                           onClick={() => handleRemoveLine(line.key)}
@@ -986,7 +1099,7 @@ export const SalesView: React.FC<Props> = ({
                 disabled={hasBanglaWarning}
                 className="aez-btn-brush w-full sm:w-auto min-h-[46px] px-6 py-2.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
-                {editingId ? t('updateSale', lang) : t('recordSale', lang)}
+                {isEditing ? t('updateSale', lang) : t('recordSale', lang)}
               </button>
               <button
                 type="button"
@@ -1267,9 +1380,38 @@ export const SalesView: React.FC<Props> = ({
           lang={lang}
           generatingKey={generatingInvoiceKey}
           onSelect={(inv) => {
-            void handleDownloadConsolidatedInvoice(inv);
+            handleOpenInvoicePreview(inv);
           }}
           onClose={() => setShowInvoiceSelector(false)}
+        />
+      )}
+
+      {previewState && livePreviewInvoice && (
+        <InvoicePreviewModal
+          invoice={livePreviewInvoice}
+          invoiceNumber={previewState.invoiceNumber}
+          revisionCount={previewState.revisionCount}
+          businessProfile={ledger.profile}
+          lang={lang}
+          downloading={generatingInvoiceKey === livePreviewInvoice.groupKey}
+          onEditOrder={handleEditOrder}
+          onDownloadPdf={() => {
+            void handleDownloadConsolidatedInvoice(livePreviewInvoice, {
+              invoiceNumber: previewState.invoiceNumber,
+              revisionCount: previewState.revisionCount,
+            });
+          }}
+          onChangeSignaturePosition={(pos: SignaturePosition) => {
+            onUpdateProfilePatch?.({ signaturePosition: pos });
+          }}
+          onUploadSignaturePng={
+            onUpdateProfilePatch
+              ? (dataUrl: string) => {
+                  onUpdateProfilePatch({ signaturePngDataUrl: dataUrl });
+                }
+              : undefined
+          }
+          onClose={() => setPreviewState(null)}
         />
       )}
     </div>

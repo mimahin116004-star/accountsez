@@ -1096,11 +1096,17 @@ export function validateSaleStock(
 export function getSaleAvailabilityMap(
   ledger: LedgerData,
   saleDate: string,
-  excludeSaleId?: string
+  excludeSaleId?: string | string[]
 ): Record<string, { availableQty: number; currentAvgCost: number }> {
-  const filtered: LedgerData = excludeSaleId
-    ? { ...ledger, sales: ledger.sales.filter((s) => s.id !== excludeSaleId) }
-    : ledger;
+  const excludeSet = Array.isArray(excludeSaleId)
+    ? new Set(excludeSaleId.filter(Boolean))
+    : excludeSaleId
+    ? new Set([excludeSaleId])
+    : null;
+  const filtered: LedgerData =
+    excludeSet && excludeSet.size > 0
+      ? { ...ledger, sales: ledger.sales.filter((s) => !excludeSet.has(s.id)) }
+      : ledger;
 
   const tempLedger: LedgerData = {
     ...filtered,
@@ -1130,7 +1136,7 @@ export function getSaleAvailabilityMap(
 export function getSellableProducts(
   ledger: LedgerData,
   saleDate: string,
-  excludeSaleId?: string,
+  excludeSaleId?: string | string[],
   includeProductIds: string[] = []
 ): Product[] {
   const avail = getSaleAvailabilityMap(ledger, saleDate, excludeSaleId);
@@ -1806,6 +1812,268 @@ export function buildPartyProfileSummary(
     outstandingPayable,
     outstandingReceivable,
     records,
+  };
+}
+
+export interface PartyLedgerEntry {
+  id: string;
+  date: string;
+  entryType: 'charge' | 'payment';
+  isInitialPayment?: boolean;
+  invoiceNumber?: string;
+  productSummary?: string;
+  accountIds?: string[];
+  note?: string;
+  amount: number;
+  runningBalance: number;
+}
+
+export interface PartyLedgerStatement {
+  name: string;
+  role: 'customer' | 'supplier';
+  entityName?: string;
+  phone?: string;
+  totalBilled: number;
+  totalSettled: number;
+  netDue: number;
+  entries: PartyLedgerEntry[];
+}
+
+export function buildPartyLedgerStatement(
+  ledger: LedgerData,
+  role: 'customer' | 'supplier',
+  partyName: string
+): PartyLedgerStatement {
+  const targetNorm = partyName.trim().toLowerCase().replace(/\s+/g, ' ');
+  const productMap = new Map(ledger.products.map((p) => [p.id, p]));
+  const mfsIds = ledger.profile.mfsAccounts
+    .filter((m) => m.enabled && m.id !== 'bkash')
+    .map((m) => m.id);
+
+  const savedList =
+    role === 'supplier' ? ledger.savedSuppliers || [] : ledger.savedCustomers || [];
+  const savedMatch = savedList.find(
+    (p) => p.name.trim().toLowerCase().replace(/\s+/g, ' ') === targetNorm
+  );
+
+  let latestEntity = savedMatch?.entityName;
+  let latestPhone = savedMatch?.phone;
+  let latestDate = '';
+  let displayName = savedMatch?.name || partyName.trim();
+
+  const registryEntries = ledger.invoiceRegistry?.entries || {};
+  const invKind = role === 'supplier' ? 'purchase' : 'sale';
+  const findInvoiceNumber = (date: string): string | undefined => {
+    const suffix = `::${targetNorm}::${date.trim()}`;
+    for (const [k, v] of Object.entries(registryEntries)) {
+      if (k.startsWith(`${invKind}::`) && k.endsWith(suffix) && v?.invoiceNumber) {
+        return v.invoiceNumber;
+      }
+    }
+    return undefined;
+  };
+
+  const partyTxIds = new Set<string>();
+  type BillBucket = {
+    date: string;
+    totalAmount: number;
+    paidNow: number;
+    productNames: string[];
+    notes: string[];
+    accountIds: string[];
+  };
+  const billByDate = new Map<string, BillBucket>();
+
+  const collectPaymentAccounts = (
+    p: PurchaseTransaction['payments'] | SaleTransaction['payments'],
+    bucket: BillBucket
+  ) => {
+    if ((p.cash || 0) > 0.005 && !bucket.accountIds.includes('cash')) {
+      bucket.accountIds.push('cash');
+    }
+    if ((p.bank || 0) > 0.005 && !bucket.accountIds.includes('bank')) {
+      bucket.accountIds.push('bank');
+    }
+    if ((p.bkash || 0) > 0.005 && !bucket.accountIds.includes('bkash')) {
+      bucket.accountIds.push('bkash');
+    }
+    for (const mId of mfsIds) {
+      if ((p.otherMfs?.[mId] || 0) > 0.005 && !bucket.accountIds.includes(mId)) {
+        bucket.accountIds.push(mId);
+      }
+    }
+  };
+
+  if (role === 'supplier') {
+    const purchases = ledger.purchases
+      .filter((p) => p.supplierName.trim().toLowerCase().replace(/\s+/g, ' ') === targetNorm)
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || a.id).localeCompare(b.createdAt || b.id));
+
+    for (const p of purchases) {
+      partyTxIds.add(p.id);
+      if (p.date >= latestDate) {
+        if (p.supplierEntity) latestEntity = p.supplierEntity;
+        if (p.phone) latestPhone = p.phone;
+        latestDate = p.date;
+        displayName = p.supplierName;
+      }
+      const prodName = productMap.get(p.productId)?.name || 'Item';
+      const paidNow = sumPaymentCashMethods(p.payments, mfsIds);
+      let bucket = billByDate.get(p.date);
+      if (!bucket) {
+        bucket = {
+          date: p.date,
+          totalAmount: 0,
+          paidNow: 0,
+          productNames: [],
+          notes: [],
+          accountIds: [],
+        };
+        billByDate.set(p.date, bucket);
+      }
+      bucket.totalAmount = round2(bucket.totalAmount + p.totalPrice);
+      bucket.paidNow = round2(bucket.paidNow + paidNow);
+      if (!bucket.productNames.includes(prodName)) bucket.productNames.push(prodName);
+      const cleanNote = p.note?.trim();
+      if (cleanNote && !bucket.notes.includes(cleanNote)) bucket.notes.push(cleanNote);
+      collectPaymentAccounts(p.payments, bucket);
+    }
+  } else {
+    const sales = ledger.sales
+      .filter((s) => s.customerName.trim().toLowerCase().replace(/\s+/g, ' ') === targetNorm)
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.createdAt || a.id).localeCompare(b.createdAt || b.id));
+
+    for (const s of sales) {
+      partyTxIds.add(s.id);
+      if (s.date >= latestDate) {
+        if (s.customerEntity) latestEntity = s.customerEntity;
+        if (s.phone) latestPhone = s.phone;
+        latestDate = s.date;
+        displayName = s.customerName;
+      }
+      const prodName = productMap.get(s.productId)?.name || 'Item';
+      const recNow = sumPaymentCashMethods(s.payments, mfsIds);
+      let bucket = billByDate.get(s.date);
+      if (!bucket) {
+        bucket = {
+          date: s.date,
+          totalAmount: 0,
+          paidNow: 0,
+          productNames: [],
+          notes: [],
+          accountIds: [],
+        };
+        billByDate.set(s.date, bucket);
+      }
+      bucket.totalAmount = round2(bucket.totalAmount + s.totalPrice);
+      bucket.paidNow = round2(bucket.paidNow + recNow);
+      if (!bucket.productNames.includes(prodName)) bucket.productNames.push(prodName);
+      const cleanNote = s.note?.trim();
+      if (cleanNote && !bucket.notes.includes(cleanNote)) bucket.notes.push(cleanNote);
+      collectPaymentAccounts(s.payments, bucket);
+    }
+  }
+
+  type RawEntry = Omit<PartyLedgerEntry, 'runningBalance'> & { sortOrder: number };
+  const rawEntries: RawEntry[] = [];
+
+  for (const [date, bucket] of billByDate.entries()) {
+    const invoiceNumber = findInvoiceNumber(date);
+    const productSummary = bucket.productNames.join(', ');
+    rawEntries.push({
+      id: `bill-${date}`,
+      date,
+      entryType: 'charge',
+      invoiceNumber,
+      productSummary,
+      note: bucket.notes.join('; ') || undefined,
+      amount: bucket.totalAmount,
+      sortOrder: 0,
+    });
+    if (bucket.paidNow > 0.005) {
+      rawEntries.push({
+        id: `initpay-${date}`,
+        date,
+        entryType: 'payment',
+        isInitialPayment: true,
+        invoiceNumber,
+        accountIds: bucket.accountIds,
+        amount: bucket.paidNow,
+        sortOrder: 1,
+      });
+    }
+  }
+
+  // Group subsequent settlements for this party's transactions
+  const settleKind = role === 'supplier' ? 'ap' : 'ar';
+  const settleBuckets = new Map<
+    string,
+    { date: string; accountId: string; note?: string; createdAt: string; amount: number }
+  >();
+  for (const st of ledger.settlements) {
+    if (st.kind !== settleKind || !partyTxIds.has(st.referenceId)) continue;
+    const key = `${st.date}::${st.accountId}::${st.note?.trim() || ''}::${st.createdAt || st.id}`;
+    const existing = settleBuckets.get(key);
+    if (existing) {
+      existing.amount = round2(existing.amount + st.amount);
+    } else {
+      settleBuckets.set(key, {
+        date: st.date,
+        accountId: st.accountId,
+        note: st.note?.trim() || undefined,
+        createdAt: st.createdAt || st.id,
+        amount: round2(st.amount),
+      });
+    }
+  }
+
+  let stIdx = 0;
+  for (const st of settleBuckets.values()) {
+    stIdx++;
+    rawEntries.push({
+      id: `settle-${st.date}-${stIdx}`,
+      date: st.date,
+      entryType: 'payment',
+      isInitialPayment: false,
+      accountIds: [st.accountId],
+      note: st.note,
+      amount: st.amount,
+      sortOrder: 2,
+    });
+  }
+
+  rawEntries.sort(
+    (a, b) => a.date.localeCompare(b.date) || a.sortOrder - b.sortOrder
+  );
+
+  let totalBilled = 0;
+  let totalSettled = 0;
+  let running = 0;
+  const entries: PartyLedgerEntry[] = rawEntries.map(({ sortOrder: _so, ...rest }) => {
+    if (rest.entryType === 'charge') {
+      totalBilled = round2(totalBilled + rest.amount);
+      running = round2(running + rest.amount);
+    } else {
+      totalSettled = round2(totalSettled + rest.amount);
+      running = round2(Math.max(0, running - rest.amount));
+    }
+    return {
+      ...rest,
+      runningBalance: running,
+    };
+  });
+
+  const netDue = round2(Math.max(0, totalBilled - totalSettled));
+
+  return {
+    name: displayName,
+    role,
+    entityName: latestEntity,
+    phone: latestPhone,
+    totalBilled,
+    totalSettled,
+    netDue,
+    entries,
   };
 }
 

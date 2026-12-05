@@ -37,6 +37,13 @@ interface BilingualEntry {
  */
 const BILINGUAL_ENTRIES: BilingualEntry[] = [
   // Common multi-word phrases (longest matched first in phrase pass)
+  { en: 'Abdul Karim', bn: 'আব্দুল করিম', aliasesBn: ['আবদুল করিম'], domains: ['person', 'generic'] },
+  { en: 'Shagun Door', bn: 'সেগুন দরজা', aliasesEn: ['shagoon door', 'segun door', 'teak door'], domains: ['product', 'generic'] },
+  { en: 'Mahogany Door', bn: 'মেহগনি দরজা', aliasesEn: ['mahagony door', 'mehogoni door'], domains: ['product', 'generic'] },
+  { en: 'Gamari Door', bn: 'গামারি দরজা', domains: ['product', 'generic'] },
+  { en: 'Door Frame', bn: 'দরজার চৌকাঠ', domains: ['product', 'generic'] },
+  { en: 'Shagun Frame', bn: 'সেগুন চৌকাঠ', domains: ['product', 'generic'] },
+  { en: 'Mahogany Frame', bn: 'মেহগনি চৌকাঠ', aliasesEn: ['mahagony frame'], domains: ['product', 'generic'] },
   { en: 'Bismillah Hardware & Traders', bn: 'বিসমিল্লাহ হার্ডওয়্যার অ্যান্ড ট্রেডার্স', domains: ['business', 'generic'] },
   { en: 'Hasan General Store', bn: 'হাসান জেনারেল স্টোর', domains: ['business', 'generic'] },
   { en: 'Meghna Edible Oil Co.', bn: 'মেঘনা এডিবল অয়েল কোং', domains: ['business', 'generic'] },
@@ -52,6 +59,11 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Mizan Vai Store', bn: 'মিজান ভাই স্টোর', domains: ['business', 'generic'] },
   { en: 'Hasan Store', bn: 'হাসান স্টোর', domains: ['business', 'generic'] },
   { en: 'Padma Trading', bn: 'পদ্মা ট্রেডিং', domains: ['business', 'generic'] },
+  { en: 'New Market', bn: 'নিউ মার্কেট', domains: ['address', 'business', 'generic'] },
+  { en: 'Elephant Road', bn: 'এলিফ্যান্ট রোড', domains: ['address', 'generic'] },
+  { en: 'Karwan Bazar', bn: 'কারওয়ান বাজার', aliasesEn: ['kawran bazar', 'kawran bazaar'], domains: ['address', 'generic'] },
+  { en: 'Shakhari Bazar', bn: 'শাঁখারীবাজার', domains: ['address', 'generic'] },
+  { en: "Cox's Bazar", bn: 'কক্সবাজার', aliasesEn: ['coxs bazar', 'cox bazar'], domains: ['address', 'generic'] },
   { en: 'Opening Balance', bn: 'প্রারম্ভিক মজুদ', domains: ['note', 'generic'] },
   { en: 'Shop cash drawer opening', bn: 'দোকানের নগদ ক্যাশ প্রারম্ভিক', domains: ['note', 'generic'] },
   { en: 'Islami Bank Current A/C', bn: 'ইসলামী ব্যাংক কারেন্ট অ্যাকাউন্ট', domains: ['note', 'business', 'generic'] },
@@ -65,17 +77,48 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Loading & unloading labour', bn: 'মালামাল লোড ও আনলোড মজুরি', domains: ['note', 'generic'] },
   { en: 'Evening cash deposit to Islami Bank', bn: 'সন্ধ্যায় ইসলামী ব্যাংকে নগদ জমা', domains: ['note', 'generic'] },
 
-  // Hardware, Timber, Doors, Tools, Electrical, Construction & Grocery Product Words
-  { en: 'Door', bn: 'দরজা', domains: ['product', 'generic'] },
-  { en: 'Doors', bn: 'দরজা', domains: ['product', 'generic'] },
+  // Hardware, Timber, Doors, Furniture, Tools, Electrical, Construction & Grocery Product Words
+  { en: 'Door', bn: 'দরজা', aliasesEn: ['doors'], domains: ['product', 'generic'] },
   { en: 'Frame', bn: 'চৌকাঠ', domains: ['product', 'generic'] },
-  { en: 'Chowkath', bn: 'চৌকাঠ', domains: ['product', 'generic'] },
-  { en: 'Mahogany', bn: 'মেহগনি', aliasesEn: ['mahagony', 'mehogoni', 'mehgoni'], domains: ['product', 'generic'] },
-  { en: 'Teak', bn: 'সেগুন', aliasesEn: ['segun'], domains: ['product', 'generic'] },
-  { en: 'Gamari', bn: 'গামারি', domains: ['product', 'generic'] },
-  { en: 'Shilkoroi', bn: 'শিলকড়াই', domains: ['product', 'generic'] },
+  { en: 'Chowkath', bn: 'চৌকাঠ', aliasesEn: ['choukath', 'chowkat'], domains: ['product', 'generic'] },
+  { en: 'Shagun', bn: 'সেগুন', aliasesEn: ['shagoon', 'sagun', 'sagoon', 'segun', 'teak', 'teek'], domains: ['product', 'generic'] },
+  { en: 'Mahogany', bn: 'মেহগনি', aliasesEn: ['mahagony', 'mahogony', 'mahogani', 'mehogoni', 'mehgoni', 'mehogany'], aliasesBn: ['মেহগনী', 'মেহগুণি'], domains: ['product', 'generic'] },
+  { en: 'Gamari', bn: 'গামারি', aliasesEn: ['gamar', 'gambhar'], domains: ['product', 'generic'] },
+  { en: 'Shilkoroi', bn: 'শিলকড়াই', aliasesEn: ['shilkorai', 'shil koroi'], domains: ['product', 'generic'] },
+  { en: 'Garjan', bn: 'গর্জন', aliasesEn: ['gorjan', 'gurjan'], domains: ['product', 'generic'] },
+  { en: 'Chapalish', bn: 'চাপালিশ', domains: ['product', 'generic'] },
+  { en: 'Jarul', bn: 'জারুল', domains: ['product', 'generic'] },
+  { en: 'Akashmoni', bn: 'আকাশমণি', domains: ['product', 'generic'] },
+  { en: 'Koroi', bn: 'কড়ই', domains: ['product', 'generic'] },
+  { en: 'Chambol', bn: 'চাম্বল', domains: ['product', 'generic'] },
+  { en: 'Sundari', bn: 'সুন্দরী', domains: ['product', 'generic'] },
   { en: 'Wood', bn: 'কাঠ', domains: ['product', 'generic'] },
   { en: 'Timber', bn: 'কাঠ', domains: ['product', 'generic'] },
+  { en: 'Timber', bn: 'টিম্বার', domains: ['business'] },
+  { en: 'Plank', bn: 'তক্তা', domains: ['product', 'generic'] },
+  { en: 'Batten', bn: 'বাতা', domains: ['product', 'generic'] },
+  { en: 'Beam', bn: 'বিম', domains: ['product', 'generic'] },
+  { en: 'Pillar', bn: 'খুঁটি', domains: ['product', 'generic'] },
+  { en: 'Shutter', bn: 'পাল্লা', aliasesEn: ['palla'], domains: ['product', 'generic'] },
+  { en: 'Panel', bn: 'প্যানেল', domains: ['product', 'generic'] },
+  { en: 'Partex', bn: 'পারটেক্স', domains: ['product', 'generic'] },
+  { en: 'Melamine', bn: 'মেলামাইন', domains: ['product', 'generic'] },
+  { en: 'Formica', bn: 'ফরমাইকা', domains: ['product', 'generic'] },
+  { en: 'Polish', bn: 'পালিশ', domains: ['product', 'generic'] },
+  { en: 'Lacquer', bn: 'ল্যাকার', domains: ['product', 'generic'] },
+  { en: 'Spirit', bn: 'স্পিরিট', domains: ['product', 'generic'] },
+  { en: 'Sandpaper', bn: 'সিরিশ কাগজ', domains: ['product', 'generic'] },
+  { en: 'Sawmill', bn: 'সমিল', domains: ['business', 'address', 'generic'] },
+  { en: 'Almirah', bn: 'আলমারি', domains: ['product', 'generic'] },
+  { en: 'Bed', bn: 'খাট', domains: ['product', 'generic'] },
+  { en: 'Sofa', bn: 'সোফা', domains: ['product', 'generic'] },
+  { en: 'Table', bn: 'টেবিল', domains: ['product', 'generic'] },
+  { en: 'Chair', bn: 'চেয়ার', domains: ['product', 'generic'] },
+  { en: 'Wardrobe', bn: 'ওয়ারড্রোব', domains: ['product', 'generic'] },
+  { en: 'Cabinet', bn: 'ক্যাবিনেট', domains: ['product', 'generic'] },
+  { en: 'Window', bn: 'জানালা', domains: ['product', 'generic'] },
+  { en: 'Grill', bn: 'গ্রিল', domains: ['product', 'generic'] },
+  { en: 'Gate', bn: 'গেট', domains: ['product', 'address', 'generic'] },
   { en: 'Plywood', bn: 'প্লাইউড', domains: ['product', 'generic'] },
   { en: 'Board', bn: 'বোর্ড', domains: ['product', 'generic'] },
   { en: 'Veneer', bn: 'ভিনিয়ার', domains: ['product', 'generic'] },
@@ -99,8 +142,8 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Padlock', bn: 'তালা', domains: ['product', 'generic'] },
   { en: 'Hinge', bn: 'কব্জা', domains: ['product', 'generic'] },
   { en: 'Handle', bn: 'হ্যান্ডেল', domains: ['product', 'generic'] },
-  { en: 'Latch', bn: 'ছिटকিনি', aliasesBn: ['ছিটকিনি'], domains: ['product', 'generic'] },
-  { en: 'Tower', bn: 'টাওয়ার', domains: ['product', 'generic'] },
+  { en: 'Latch', bn: 'ছিটকিনি', domains: ['product', 'generic'] },
+  { en: 'Tower', bn: 'টাওয়ার', domains: ['product', 'address', 'generic'] },
   { en: 'Rod', bn: 'রড', domains: ['product', 'generic'] },
   { en: 'Steel', bn: 'স্টিল', domains: ['product', 'generic'] },
   { en: 'Iron', bn: 'লোহা', domains: ['product', 'generic'] },
@@ -212,6 +255,9 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'mm', bn: 'মিমি', domains: ['product', 'generic'] },
   { en: 'cm', bn: 'সেমি', domains: ['product', 'generic'] },
   { en: 'Meter', bn: 'মিটার', domains: ['product', 'generic'] },
+  { en: 'CFT', bn: 'সিএফটি', domains: ['product', 'generic'] },
+  { en: 'SFT', bn: 'এসএফটি', domains: ['product', 'generic'] },
+  { en: 'RFT', bn: 'আরএফটি', domains: ['product', 'generic'] },
 
   // Business, Entity & Ledger Terms
   { en: 'Hardware', bn: 'হার্ডওয়্যার', domains: ['business', 'generic'] },
@@ -255,7 +301,7 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Royal', bn: 'রয়্যাল', domains: ['business', 'generic'] },
 
   // Bangladeshi Names (Phonetic Transliterations)
-  { en: 'Abdul', bn: 'আব্দুল', domains: ['person', 'business', 'generic'] },
+  { en: 'Abdul', bn: 'আব্দুল', aliasesBn: ['আবদুল'], domains: ['person', 'business', 'generic'] },
   { en: 'Karim', bn: 'করিম', aliasesEn: ['kareem', 'korim'], domains: ['person', 'business', 'generic'] },
   { en: 'Rahim', bn: 'রহিম', aliasesEn: ['raheem', 'rohim'], domains: ['person', 'business', 'generic'] },
   { en: 'Hasan', bn: 'হাসান', aliasesEn: ['hassan'], domains: ['person', 'business', 'generic'] },
@@ -301,11 +347,91 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Majid', bn: 'মজিদ', domains: ['person', 'generic'] },
   { en: 'Aziz', bn: 'আজিজ', domains: ['person', 'generic'] },
   { en: 'Mahmud', bn: 'মাহমুদ', domains: ['person', 'generic'] },
+  { en: 'Mohammad', bn: 'মোহাম্মদ', aliasesEn: ['muhammad'], domains: ['person', 'generic'] },
+  { en: 'Haji', bn: 'হাজী', domains: ['person', 'generic'] },
+  { en: 'Alhaj', bn: 'আলহাজ্ব', domains: ['person', 'generic'] },
+  { en: 'Tarek', bn: 'তারেক', aliasesEn: ['tariq'], domains: ['person', 'generic'] },
+  { en: 'Nabil', bn: 'নাবিল', domains: ['person', 'generic'] },
+  { en: 'Fahim', bn: 'ফাহিম', domains: ['person', 'generic'] },
+  { en: 'Foysal', bn: 'ফয়সাল', aliasesEn: ['faisal'], domains: ['person', 'generic'] },
+  { en: 'Rashed', bn: 'রাশেদ', domains: ['person', 'generic'] },
+  { en: 'Jahir', bn: 'জহির', domains: ['person', 'generic'] },
+  { en: 'Zahid', bn: 'জাহিদ', domains: ['person', 'generic'] },
+  { en: 'Shahin', bn: 'শাহিন', aliasesEn: ['shaheen'], domains: ['person', 'generic'] },
+  { en: 'Sajib', bn: 'সজীব', aliasesEn: ['sojib'], domains: ['person', 'generic'] },
+  { en: 'Sajjad', bn: 'সাজ্জাদ', domains: ['person', 'generic'] },
+  { en: 'Ashraf', bn: 'আশরাফ', domains: ['person', 'generic'] },
+  { en: 'Firoz', bn: 'ফিরোজ', domains: ['person', 'generic'] },
+  { en: 'Mamun', bn: 'মামুন', domains: ['person', 'generic'] },
+  { en: 'Masud', bn: 'মাসুদ', domains: ['person', 'generic'] },
+  { en: 'Nazmul', bn: 'নাজমুল', domains: ['person', 'generic'] },
+  { en: 'Nurul', bn: 'নুরুল', domains: ['person', 'generic'] },
+  { en: 'Parvez', bn: 'পারভেজ', domains: ['person', 'generic'] },
+  { en: 'Rana', bn: 'রানা', domains: ['person', 'generic'] },
+  { en: 'Rasel', bn: 'রাসেল', aliasesEn: ['russell'], domains: ['person', 'generic'] },
+  { en: 'Riaz', bn: 'রিয়াজ', domains: ['person', 'generic'] },
+  { en: 'Saiful', bn: 'সাইফুল', domains: ['person', 'generic'] },
+  { en: 'Sattar', bn: 'সাত্তার', domains: ['person', 'generic'] },
+  { en: 'Selim', bn: 'সেলিম', domains: ['person', 'generic'] },
+  { en: 'Siddiq', bn: 'সিদ্দিক', domains: ['person', 'generic'] },
+  { en: 'Sujon', bn: 'সুজন', domains: ['person', 'generic'] },
+  { en: 'Zaman', bn: 'জামান', domains: ['person', 'generic'] },
+  { en: 'Fatema', bn: 'ফাতেমা', domains: ['person', 'generic'] },
+  { en: 'Ayesha', bn: 'আয়েশা', domains: ['person', 'generic'] },
+  { en: 'Nusrat', bn: 'নুসরাত', domains: ['person', 'generic'] },
+  { en: 'Sadia', bn: 'সাদিয়া', domains: ['person', 'generic'] },
   { en: 'Meghna', bn: 'মেঘনা', domains: ['business', 'address', 'generic'] },
   { en: 'Padma', bn: 'পদ্মা', domains: ['business', 'address', 'generic'] },
   { en: 'Jamuna', bn: 'যমুনা', domains: ['business', 'address', 'generic'] },
 
-  // Bangladeshi Address & Place Terms
+  // Bangladeshi Address, Locality, Upazila & District Terms
+  { en: 'Keraniganj', bn: 'কেরানীগঞ্জ', aliasesEn: ['keranigonj', 'keranigunj', 'karaniganj'], aliasesBn: ['কেরানিগঞ্জ', 'কেরাণীগঞ্জ'], domains: ['address', 'generic'] },
+  { en: 'Jinjira', bn: 'জিঞ্জিরা', domains: ['address', 'generic'] },
+  { en: 'Savar', bn: 'সাভার', domains: ['address', 'generic'] },
+  { en: 'Ashulia', bn: 'আশুলিয়া', domains: ['address', 'generic'] },
+  { en: 'Dhamrai', bn: 'ধামরাই', domains: ['address', 'generic'] },
+  { en: 'Nawabganj', bn: 'নবাবগঞ্জ', domains: ['address', 'generic'] },
+  { en: 'Dohar', bn: 'দোহার', domains: ['address', 'generic'] },
+  { en: 'Tongi', bn: 'টঙ্গী', domains: ['address', 'generic'] },
+  { en: 'Kaliganj', bn: 'কালীগঞ্জ', domains: ['address', 'generic'] },
+  { en: 'Sreepur', bn: 'শ্রীপুর', domains: ['address', 'generic'] },
+  { en: 'Rupganj', bn: 'রূপগঞ্জ', domains: ['address', 'generic'] },
+  { en: 'Sonargaon', bn: 'সোনারগাঁও', domains: ['address', 'generic'] },
+  { en: 'Fatullah', bn: 'ফতুল্লা', domains: ['address', 'generic'] },
+  { en: 'Siddhirganj', bn: 'সিদ্ধিরগঞ্জ', domains: ['address', 'generic'] },
+  { en: 'Demra', bn: 'ডেমরা', domains: ['address', 'generic'] },
+  { en: 'Shyampur', bn: 'শ্যামপুর', domains: ['address', 'generic'] },
+  { en: 'Kamrangirchar', bn: 'কামরাঙ্গীরচর', domains: ['address', 'generic'] },
+  { en: 'Lalbagh', bn: 'লালবাগ', domains: ['address', 'generic'] },
+  { en: 'Sutrapur', bn: 'সূত্রাপুর', domains: ['address', 'generic'] },
+  { en: 'Wari', bn: 'ওয়ারী', domains: ['address', 'generic'] },
+  { en: 'Shahbagh', bn: 'শাহবাগ', domains: ['address', 'generic'] },
+  { en: 'Farmgate', bn: 'ফার্মগেট', domains: ['address', 'generic'] },
+  { en: 'Tejgaon', bn: 'তেজগাঁও', domains: ['address', 'generic'] },
+  { en: 'Mohakhali', bn: 'মহাখালী', domains: ['address', 'generic'] },
+  { en: 'Banani', bn: 'বনানী', domains: ['address', 'generic'] },
+  { en: 'Baridhara', bn: 'বারিধারা', domains: ['address', 'generic'] },
+  { en: 'Bashundhara', bn: 'বসুন্ধরা', domains: ['address', 'generic'] },
+  { en: 'Badda', bn: 'বাড্ডা', domains: ['address', 'generic'] },
+  { en: 'Rampura', bn: 'রামপুরা', domains: ['address', 'generic'] },
+  { en: 'Khilgaon', bn: 'খিলগাঁও', domains: ['address', 'generic'] },
+  { en: 'Malibagh', bn: 'মালিবাগ', domains: ['address', 'generic'] },
+  { en: 'Moghbazar', bn: 'মগবাজার', domains: ['address', 'generic'] },
+  { en: 'Paltan', bn: 'পল্টন', domains: ['address', 'generic'] },
+  { en: 'Mohammadpur', bn: 'মোহাম্মদপুর', domains: ['address', 'generic'] },
+  { en: 'Adabor', bn: 'আদাবর', domains: ['address', 'generic'] },
+  { en: 'Shyamoli', bn: 'শ্যামলী', domains: ['address', 'generic'] },
+  { en: 'Gabtoli', bn: 'গাবতলী', domains: ['address', 'generic'] },
+  { en: 'Pallabi', bn: 'পল্লবী', domains: ['address', 'generic'] },
+  { en: 'Khilkhet', bn: 'খিলক্ষেত', domains: ['address', 'generic'] },
+  { en: 'Kadamtali', bn: 'কদমতলী', domains: ['address', 'generic'] },
+  { en: 'Mugda', bn: 'মুগদা', domains: ['address', 'generic'] },
+  { en: 'Hazaribagh', bn: 'হাজারীবাগ', domains: ['address', 'generic'] },
+  { en: 'Bangshal', bn: 'বংশাল', domains: ['address', 'generic'] },
+  { en: 'Islampur', bn: 'ইসলামপুর', domains: ['address', 'generic'] },
+  { en: 'Sadarghat', bn: 'সদরঘাট', domains: ['address', 'generic'] },
+  { en: 'Postogola', bn: 'পোস্তগোলা', domains: ['address', 'generic'] },
+  { en: 'Tantibazar', bn: 'তাঁতিবাজার', domains: ['address', 'generic'] },
   { en: 'Dhaka', bn: 'ঢাকা', domains: ['address', 'generic'] },
   { en: 'Chattogram', bn: 'চট্টগ্রাম', aliasesEn: ['chittagong'], domains: ['address', 'generic'] },
   { en: 'Sylhet', bn: 'সিলেট', domains: ['address', 'generic'] },
@@ -313,9 +439,27 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Khulna', bn: 'খুলনা', domains: ['address', 'generic'] },
   { en: 'Barishal', bn: 'বরিশাল', aliasesEn: ['barisal'], domains: ['address', 'generic'] },
   { en: 'Rangpur', bn: 'রংপুর', domains: ['address', 'generic'] },
+  { en: 'Mymensingh', bn: 'ময়মনসিংহ', domains: ['address', 'generic'] },
   { en: 'Cumilla', bn: 'কুমিল্লা', aliasesEn: ['comilla'], domains: ['address', 'generic'] },
   { en: 'Gazipur', bn: 'গাজীপুর', domains: ['address', 'generic'] },
-  { en: 'Narayanganj', bn: 'নারায়ণগঞ্জ', domains: ['address', 'generic'] },
+  { en: 'Narayanganj', bn: 'নারায়ণগঞ্জ', aliasesEn: ['narayangonj'], domains: ['address', 'generic'] },
+  { en: 'Bogura', bn: 'বগুড়া', aliasesEn: ['bogra'], domains: ['address', 'generic'] },
+  { en: 'Jashore', bn: 'যশোর', aliasesEn: ['jessore'], domains: ['address', 'generic'] },
+  { en: 'Feni', bn: 'ফেনী', domains: ['address', 'generic'] },
+  { en: 'Noakhali', bn: 'নোয়াখালী', domains: ['address', 'generic'] },
+  { en: 'Brahmanbaria', bn: 'ব্রাহ্মণবাড়িয়া', domains: ['address', 'generic'] },
+  { en: 'Tangail', bn: 'টাঙ্গাইল', domains: ['address', 'generic'] },
+  { en: 'Manikganj', bn: 'মানিকগঞ্জ', aliasesEn: ['manikgonj'], domains: ['address', 'generic'] },
+  { en: 'Munshiganj', bn: 'মুন্সীগঞ্জ', aliasesEn: ['munshigonj'], domains: ['address', 'generic'] },
+  { en: 'Narsingdi', bn: 'নরসিংদী', domains: ['address', 'generic'] },
+  { en: 'Kishoreganj', bn: 'কিশোরগঞ্জ', domains: ['address', 'generic'] },
+  { en: 'Faridpur', bn: 'ফরিদপুর', domains: ['address', 'generic'] },
+  { en: 'Sirajganj', bn: 'সিরাজগঞ্জ', domains: ['address', 'generic'] },
+  { en: 'Pabna', bn: 'পাবনা', domains: ['address', 'generic'] },
+  { en: 'Dinajpur', bn: 'দিনাজপুর', domains: ['address', 'generic'] },
+  { en: 'Kushtia', bn: 'কুষ্টিয়া', domains: ['address', 'generic'] },
+  { en: 'Satkhira', bn: 'সাতক্ষীরা', domains: ['address', 'generic'] },
+  { en: 'Chandpur', bn: 'চাঁদপুর', domains: ['address', 'generic'] },
   { en: 'Mirpur', bn: 'মিরপুর', domains: ['address', 'generic'] },
   { en: 'Uttara', bn: 'উত্তরা', domains: ['address', 'generic'] },
   { en: 'Dhanmondi', bn: 'ধানমন্ডি', domains: ['address', 'generic'] },
@@ -332,6 +476,20 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Sector', bn: 'সেক্টর', domains: ['address', 'generic'] },
   { en: 'Block', bn: 'ব্লক', domains: ['address', 'generic'] },
   { en: 'Avenue', bn: 'অ্যাভিনিউ', domains: ['address', 'generic'] },
+  { en: 'Para', bn: 'পাড়া', domains: ['address', 'generic'] },
+  { en: 'Moholla', bn: 'মহল্লা', domains: ['address', 'generic'] },
+  { en: 'Thana', bn: 'থানা', domains: ['address', 'generic'] },
+  { en: 'Upazila', bn: 'উপজেলা', domains: ['address', 'generic'] },
+  { en: 'District', bn: 'জেলা', domains: ['address', 'generic'] },
+  { en: 'Village', bn: 'গ্রাম', domains: ['address', 'generic'] },
+  { en: 'Floor', bn: 'তলা', domains: ['address', 'generic'] },
+  { en: 'Plot', bn: 'প্লট', domains: ['address', 'generic'] },
+  { en: 'Plaza', bn: 'প্লাজা', domains: ['address', 'business', 'generic'] },
+  { en: 'Complex', bn: 'কমপ্লেক্স', domains: ['address', 'business', 'generic'] },
+  { en: 'Center', bn: 'সেন্টার', aliasesEn: ['centre'], domains: ['address', 'business', 'generic'] },
+  { en: 'Bridge', bn: 'ব্রিজ', domains: ['address', 'generic'] },
+  { en: 'Chowrasta', bn: 'চৌরাস্তা', domains: ['address', 'generic'] },
+  { en: 'More', bn: 'মোড়', domains: ['address', 'generic'] },
   { en: 'Bangladesh', bn: 'বাংলাদেশ', domains: ['address', 'generic'] },
 
   // Ledger / Expense / Adjustment Words
@@ -362,11 +520,17 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Full', bn: 'সম্পূর্ণ', domains: ['note', 'generic'] },
 ];
 
-// Build fast lookup maps
+// Build fast generic + domain-aware lookup maps
 const PHRASE_EN_TO_BN = new Map<string, string>();
 const PHRASE_BN_TO_EN = new Map<string, string>();
+const DOMAIN_PHRASE_EN_TO_BN = new Map<string, string>();
+const DOMAIN_PHRASE_BN_TO_EN = new Map<string, string>();
+
 const WORD_EN_TO_BN = new Map<string, string>();
 const WORD_BN_TO_EN = new Map<string, string>();
+const DOMAIN_WORD_EN_TO_BN = new Map<string, string>();
+const DOMAIN_WORD_BN_TO_EN = new Map<string, string>();
+
 const SORTED_EN_PHRASES: Array<{ lower: string; bn: string }> = [];
 const SORTED_BN_PHRASES: Array<{ norm: string; en: string }> = [];
 
@@ -374,28 +538,86 @@ for (const entry of BILINGUAL_ENTRIES) {
   const enTrim = entry.en.trim();
   const bnTrim = normalizeBanglaNFC(entry.bn.trim());
   const isMulti = /\s/.test(enTrim);
+  const domains: BilingualDomainHint[] =
+    entry.domains && entry.domains.length > 0 ? entry.domains : ['generic'];
 
   if (isMulti) {
-    PHRASE_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
-    PHRASE_BN_TO_EN.set(bnTrim, enTrim);
+    if (!PHRASE_EN_TO_BN.has(enTrim.toLowerCase())) {
+      PHRASE_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
+    }
+    if (!PHRASE_BN_TO_EN.has(bnTrim)) {
+      PHRASE_BN_TO_EN.set(bnTrim, enTrim);
+    }
+    for (const d of domains) {
+      const enKey = `${d}::${enTrim.toLowerCase()}`;
+      const bnKey = `${d}::${bnTrim}`;
+      if (!DOMAIN_PHRASE_EN_TO_BN.has(enKey)) DOMAIN_PHRASE_EN_TO_BN.set(enKey, bnTrim);
+      if (!DOMAIN_PHRASE_BN_TO_EN.has(bnKey)) DOMAIN_PHRASE_BN_TO_EN.set(bnKey, enTrim);
+    }
     SORTED_EN_PHRASES.push({ lower: enTrim.toLowerCase(), bn: bnTrim });
     SORTED_BN_PHRASES.push({ norm: bnTrim, en: enTrim });
+    for (const alias of entry.aliasesEn || []) {
+      const al = alias.trim().toLowerCase();
+      if (al && !PHRASE_EN_TO_BN.has(al)) {
+        PHRASE_EN_TO_BN.set(al, bnTrim);
+        SORTED_EN_PHRASES.push({ lower: al, bn: bnTrim });
+      }
+      for (const d of domains) {
+        const enKey = `${d}::${al}`;
+        if (al && !DOMAIN_PHRASE_EN_TO_BN.has(enKey)) DOMAIN_PHRASE_EN_TO_BN.set(enKey, bnTrim);
+      }
+    }
+    for (const aliasBn of entry.aliasesBn || []) {
+      const ab = normalizeBanglaNFC(aliasBn.trim());
+      if (ab && !PHRASE_BN_TO_EN.has(ab)) {
+        PHRASE_BN_TO_EN.set(ab, enTrim);
+        SORTED_BN_PHRASES.push({ norm: ab, en: enTrim });
+      }
+      for (const d of domains) {
+        const bnKey = `${d}::${ab}`;
+        if (ab && !DOMAIN_PHRASE_BN_TO_EN.has(bnKey)) DOMAIN_PHRASE_BN_TO_EN.set(bnKey, enTrim);
+      }
+    }
   } else {
+    if (domains.includes('generic') && !WORD_EN_TO_BN.has(enTrim.toLowerCase())) {
+      WORD_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
+    }
     if (!WORD_EN_TO_BN.has(enTrim.toLowerCase())) {
       WORD_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
     }
+    for (const d of domains) {
+      const enKey = `${d}::${enTrim.toLowerCase()}`;
+      if (!DOMAIN_WORD_EN_TO_BN.has(enKey)) DOMAIN_WORD_EN_TO_BN.set(enKey, bnTrim);
+    }
+
     for (const alias of entry.aliasesEn || []) {
-      if (!WORD_EN_TO_BN.has(alias.toLowerCase())) {
-        WORD_EN_TO_BN.set(alias.toLowerCase(), bnTrim);
+      const al = alias.trim().toLowerCase();
+      if (!al) continue;
+      if (!WORD_EN_TO_BN.has(al)) WORD_EN_TO_BN.set(al, bnTrim);
+      for (const d of domains) {
+        const enKey = `${d}::${al}`;
+        if (!DOMAIN_WORD_EN_TO_BN.has(enKey)) DOMAIN_WORD_EN_TO_BN.set(enKey, bnTrim);
       }
+    }
+
+    if (domains.includes('generic') && !WORD_BN_TO_EN.has(bnTrim)) {
+      WORD_BN_TO_EN.set(bnTrim, enTrim);
     }
     if (!WORD_BN_TO_EN.has(bnTrim)) {
       WORD_BN_TO_EN.set(bnTrim, enTrim);
     }
+    for (const d of domains) {
+      const bnKey = `${d}::${bnTrim}`;
+      if (!DOMAIN_WORD_BN_TO_EN.has(bnKey)) DOMAIN_WORD_BN_TO_EN.set(bnKey, enTrim);
+    }
+
     for (const aliasBn of entry.aliasesBn || []) {
       const normAlias = normalizeBanglaNFC(aliasBn.trim());
-      if (!WORD_BN_TO_EN.has(normAlias)) {
-        WORD_BN_TO_EN.set(normAlias, enTrim);
+      if (!normAlias) continue;
+      if (!WORD_BN_TO_EN.has(normAlias)) WORD_BN_TO_EN.set(normAlias, enTrim);
+      for (const d of domains) {
+        const bnKey = `${d}::${normAlias}`;
+        if (!DOMAIN_WORD_BN_TO_EN.has(bnKey)) DOMAIN_WORD_BN_TO_EN.set(bnKey, enTrim);
       }
     }
   }
@@ -403,6 +625,78 @@ for (const entry of BILINGUAL_ENTRIES) {
 
 SORTED_EN_PHRASES.sort((a, b) => b.lower.length - a.lower.length);
 SORTED_BN_PHRASES.sort((a, b) => b.norm.length - a.norm.length);
+
+// User / developer configurable custom dictionary (synced from BusinessProfile)
+const CUSTOM_PHRASE_EN_TO_BN = new Map<string, string>();
+const CUSTOM_PHRASE_BN_TO_EN = new Map<string, string>();
+const CUSTOM_WORD_EN_TO_BN = new Map<string, string>();
+const CUSTOM_WORD_BN_TO_EN = new Map<string, string>();
+let customEnPhrasesSorted: Array<{ lower: string; bn: string }> = [];
+let customBnPhrasesSorted: Array<{ norm: string; en: string }> = [];
+let customDictionaryList: Array<{ en: string; bn: string }> = [];
+
+function rebuildCustomPhraseArrays() {
+  customEnPhrasesSorted = Array.from(CUSTOM_PHRASE_EN_TO_BN.entries())
+    .map(([lower, bn]) => ({ lower, bn }))
+    .sort((a, b) => b.lower.length - a.lower.length);
+  customBnPhrasesSorted = Array.from(CUSTOM_PHRASE_BN_TO_EN.entries())
+    .map(([norm, en]) => ({ norm, en }))
+    .sort((a, b) => b.norm.length - a.norm.length);
+}
+
+/**
+ * Adds custom bilingual dictionary pairs at runtime (useful for domain-specific
+ * product terms, local market names, or customer names).
+ */
+export function addCustomDictionaryEntries(
+  pairs: Array<{ en: string; bn: string }>
+): void {
+  for (const pair of pairs) {
+    const enTrim = String(pair?.en || '').trim();
+    const bnTrim = normalizeBanglaNFC(String(pair?.bn || '').trim());
+    if (!enTrim || !bnTrim) continue;
+
+    if (/\s/.test(enTrim) || /\s/.test(bnTrim)) {
+      CUSTOM_PHRASE_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
+      CUSTOM_PHRASE_BN_TO_EN.set(bnTrim, enTrim);
+    } else {
+      CUSTOM_WORD_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
+      CUSTOM_WORD_BN_TO_EN.set(bnTrim, enTrim);
+    }
+
+    const existsIdx = customDictionaryList.findIndex(
+      (p) => p.en.toLowerCase() === enTrim.toLowerCase()
+    );
+    if (existsIdx >= 0) {
+      customDictionaryList[existsIdx] = { en: enTrim, bn: bnTrim };
+    } else {
+      customDictionaryList.push({ en: enTrim, bn: bnTrim });
+    }
+  }
+  rebuildCustomPhraseArrays();
+}
+
+/**
+ * Replaces the active custom dictionary set (used when switching or loading a BusinessProfile).
+ */
+export function syncCustomDictionaryEntries(
+  pairs?: Array<{ en: string; bn: string }>
+): void {
+  CUSTOM_PHRASE_EN_TO_BN.clear();
+  CUSTOM_PHRASE_BN_TO_EN.clear();
+  CUSTOM_WORD_EN_TO_BN.clear();
+  CUSTOM_WORD_BN_TO_EN.clear();
+  customEnPhrasesSorted = [];
+  customBnPhrasesSorted = [];
+  customDictionaryList = [];
+  if (pairs && pairs.length > 0) {
+    addCustomDictionaryEntries(pairs);
+  }
+}
+
+export function getCustomDictionaryEntries(): Array<{ en: string; bn: string }> {
+  return [...customDictionaryList];
+}
 
 // Session + localStorage user-entered phrase memory for exact round-trip conversion
 const MEMORY_STORAGE_KEY = 'accountsez_bilingual_memory_v1';
@@ -558,9 +852,27 @@ const EN_VOWELS_MATRA: Array<[string, string]> = [
   ['o', 'ো'],
 ];
 
+const PLACE_SUFFIX_RULES: Array<{ re: RegExp; bnSuffix: string }> = [
+  { re: /^([a-z]{2,}?)(ganj|gonj|gunj)$/, bnSuffix: 'গঞ্জ' },
+  { re: /^([a-z]{3,}?)(nagar|nogor)$/, bnSuffix: 'নগর' },
+  { re: /^([a-z]{3,}?)(bazar|bazaar)$/, bnSuffix: 'বাজার' },
+  { re: /^([a-z]{3,}?)abad$/, bnSuffix: 'আবাদ' },
+  { re: /^([a-z]{3,}?)pur$/, bnSuffix: 'পুর' },
+  { re: /^([a-z]{3,}?)gram$/, bnSuffix: 'গ্রাম' },
+];
+
 export function transliterateEnWordToBn(word: string): string {
   const lower = word.toLowerCase();
   if (!lower || !/[a-z]/.test(lower)) return word;
+
+  for (const rule of PLACE_SUFFIX_RULES) {
+    const m = rule.re.exec(lower);
+    if (m) {
+      const stem = m[1];
+      const stemHit = WORD_EN_TO_BN.get(stem) || transliterateEnWordToBn(stem);
+      return normalizeBanglaNFC(`${stemHit}${rule.bnSuffix}`);
+    }
+  }
 
   // Handle common English trailing silent 'e' on multi-syllable words (e.g., store, mobile)
   const effective =
@@ -592,25 +904,14 @@ export function transliterateEnWordToBn(word: string): string {
     }
 
     if (prevWasConsonant) {
-      // Check vowel matra first
       const vMatra = matchFrom(EN_VOWELS_MATRA, i);
       if (vMatra) {
         const [pat, matra] = vMatra;
-        // In Bengali, unstressed short 'a' after a consonant often maps to inherent vowel (empty matra)
-        // when followed by a consonant inside words like "karim" -> "করিম", "kamal" -> "কামাল"
         if (pat === 'a' && i === 1 && effective.length >= 4 && !effective.startsWith('aa', i)) {
-          // Inherent vowel (no explicit আ-কার) for initial "Ka-" / "Ra-" / "Sa-" unless "aa"
-          // Wait: "Hasan" -> "হাসান", "Kamal" -> "কামাল" vs "Karim" -> "করিম", "Rahim" -> "রহিম".
-          // Keeping আ-কার when followed by 2+ remaining chars? Let's keep explicit dictionary for
-          // Karim/Rahim/Hasan and let generic fallback use আ-কার for clarity unless word starts with kar/rah.
           out += matra;
         } else if (pat === 'o' && i < effective.length - 1 && effective[i] === 'o' && !effective.startsWith('oo', i)) {
-          // Short 'o' inside Bengali words is frequently inherent (e.g., "Monir" -> "মনির", "Kamol" -> "কমল")
           if (i === 1) {
-            // keep ো on short CV names like Sohel -> সোহেল
             out += matra;
-          } else {
-            // omit inherent vowel inside consonant frame
           }
         } else {
           out += matra;
@@ -620,7 +921,6 @@ export function transliterateEnWordToBn(word: string): string {
         continue;
       }
 
-      // Check consecutive consonant conjuncts (simple common clusters: bd, tr, dr, kr, pr, st, nt, nd, etc.)
       const nextCons = matchFrom(EN_CONSONANTS, i);
       if (nextCons) {
         const [pat, cons] = nextCons;
@@ -630,7 +930,6 @@ export function transliterateEnWordToBn(word: string): string {
           !/^(ং)/.test(cons) &&
           !out.endsWith('ং') &&
           !out.endsWith('্') &&
-          // Avoid false conjuncts when next char is another consonant at word start/end unless vowel follows
           /[aeiou]/.test(effective[i + pat.length] || '');
         if (canConjunct && (cons === 'র' || cons === 'ল' || out.endsWith('ব') || out.endsWith('ন') || out.endsWith('স'))) {
           out += '্' + cons;
@@ -775,7 +1074,6 @@ export function transliterateBnWordToEn(word: string): string {
       const nextIsOnlyPunct = !next || !BANGLA_CHAR_RE.test(next);
 
       if (!isConjunctOrMatra && !isLastChar && !nextIsOnlyPunct) {
-        // Insert inherent vowel 'a' between bare consonants inside words (e.g., করিম -> Karim, রহিম -> Rahim)
         out += 'a';
       }
       continue;
@@ -790,7 +1088,28 @@ export function transliterateBnWordToEn(word: string): string {
 // Core Bidirectional Conversion & Localization
 // ============================================================================
 
-function convertSingleEnTokenToBn(token: string): string {
+function lookupEnWord(lower: string, domainHint: BilingualDomainHint): string | undefined {
+  return (
+    CUSTOM_WORD_EN_TO_BN.get(lower) ||
+    sessionEnToBn.get(lower) ||
+    DOMAIN_WORD_EN_TO_BN.get(`${domainHint}::${lower}`) ||
+    WORD_EN_TO_BN.get(lower)
+  );
+}
+
+function lookupBnWord(norm: string, domainHint: BilingualDomainHint): string | undefined {
+  return (
+    CUSTOM_WORD_BN_TO_EN.get(norm) ||
+    sessionBnToEn.get(norm) ||
+    DOMAIN_WORD_BN_TO_EN.get(`${domainHint}::${norm}`) ||
+    WORD_BN_TO_EN.get(norm)
+  );
+}
+
+function convertSingleEnTokenToBn(
+  token: string,
+  domainHint: BilingualDomainHint = 'generic'
+): string {
   if (!token) return token;
   if (/^\d+$/.test(token)) return toBanglaDigits(token);
 
@@ -798,22 +1117,19 @@ function convertSingleEnTokenToBn(token: string): string {
   const numUnitMatch = /^(\d+(?:\.\d+)?)([a-zA-Z]+)$/.exec(token);
   if (numUnitMatch) {
     const numBn = toBanglaDigits(numUnitMatch[1]);
-    const unitBn = WORD_EN_TO_BN.get(numUnitMatch[2].toLowerCase());
+    const unitBn = lookupEnWord(numUnitMatch[2].toLowerCase(), 'product');
     if (unitBn) return `${numBn}${unitBn}`;
     return `${numBn}${transliterateEnWordToBn(numUnitMatch[2])}`;
   }
 
   const lower = token.toLowerCase();
-  const mem = sessionEnToBn.get(lower);
-  if (mem) return mem;
-
-  const dictHit = WORD_EN_TO_BN.get(lower);
-  if (dictHit) return dictHit;
+  const hit = lookupEnWord(lower, domainHint);
+  if (hit) return hit;
 
   // Handle common plural suffix (e.g., doors -> দরজা, bottles -> বোতল)
   if (lower.length > 4 && lower.endsWith('s')) {
     const singular = lower.slice(0, -1);
-    const singularHit = WORD_EN_TO_BN.get(singular);
+    const singularHit = lookupEnWord(singular, domainHint);
     if (singularHit) return singularHit;
   }
 
@@ -829,27 +1145,39 @@ function convertSingleBnTokenToEn(token: string, domainHint: BilingualDomainHint
   const numUnitMatch = /^([\u09E6-\u09EF]+(?:\.[\u09E6-\u09EF]+)?)([\u0980-\u09FF]+)$/.exec(norm);
   if (numUnitMatch) {
     const numEn = toAsciiDigits(numUnitMatch[1]);
-    const unitEn = WORD_BN_TO_EN.get(numUnitMatch[2]);
+    const unitEn = lookupBnWord(numUnitMatch[2], 'product');
     if (unitEn) return `${numEn}${unitEn}`;
     return `${numEn}${transliterateBnWordToEn(numUnitMatch[2])}`;
   }
 
-  const mem = sessionBnToEn.get(norm);
-  if (mem) return mem;
-
-  const dictHit = WORD_BN_TO_EN.get(norm);
-  if (dictHit) return dictHit;
+  const hit = lookupBnWord(norm, domainHint);
+  if (hit) return hit;
 
   // Handle common Bengali suffixes like "-কে" ("করিমকে" -> "Karim") or "-এর" ("বিকাশের" -> "bKash")
   if (norm.endsWith('কে') && norm.length > 3) {
     const stem = norm.slice(0, -2);
-    const stemHit = sessionBnToEn.get(stem) || WORD_BN_TO_EN.get(stem);
+    const stemHit = lookupBnWord(stem, domainHint);
     if (stemHit) return stemHit;
   }
   if (norm.endsWith('ের') && norm.length > 3) {
     const stem = norm.slice(0, -2);
-    const stemHit = sessionBnToEn.get(stem) || WORD_BN_TO_EN.get(stem);
+    const stemHit = lookupBnWord(stem, domainHint);
     if (stemHit) return stemHit;
+  }
+
+  // Handle place suffixes on unseen Bangla words (-গঞ্জ, -পুর, -নগর, -বাজার, -গ্রাম)
+  for (const [bnSuf, enSuf] of [
+    ['গঞ্জ', 'ganj'],
+    ['নগর', 'nagar'],
+    ['বাজার', 'bazar'],
+    ['পুর', 'pur'],
+    ['গ্রাম', 'gram'],
+  ] as const) {
+    if (norm.endsWith(bnSuf) && norm.length > bnSuf.length + 1) {
+      const stem = norm.slice(0, -bnSuf.length);
+      const stemEn = lookupBnWord(stem, domainHint) || transliterateBnWordToEn(stem);
+      return `${capitalizeWord(stemEn)}${enSuf}`;
+    }
   }
 
   const translit = transliterateBnWordToEn(norm);
@@ -861,34 +1189,33 @@ function convertSingleBnTokenToEn(token: string, domainHint: BilingualDomainHint
 
 /**
  * Converts English phrase or word string into natural Bangla using curated
- * semantic/phonetic dictionary + phrase memory + Avro-style phonetic fallback.
+ * semantic/phonetic dictionary + custom glossary + phrase memory + phonetic fallback.
  */
 export function convertEnglishToBangla(
   input: string,
-  _domainHint: BilingualDomainHint = 'generic'
+  domainHint: BilingualDomainHint = 'generic'
 ): string {
   loadMemoryOnce();
   if (!input) return input;
   const trimmed = input.trim();
   if (!trimmed) return toBanglaDigits(input);
 
-  // 1) Exact phrase memory or curated phrase hit
-  const memExact = sessionEnToBn.get(trimmed.toLowerCase());
-  if (memExact) {
+  const lowerTrimmed = trimmed.toLowerCase();
+  const exactHit =
+    CUSTOM_PHRASE_EN_TO_BN.get(lowerTrimmed) ||
+    sessionEnToBn.get(lowerTrimmed) ||
+    DOMAIN_PHRASE_EN_TO_BN.get(`${domainHint}::${lowerTrimmed}`) ||
+    PHRASE_EN_TO_BN.get(lowerTrimmed);
+
+  if (exactHit) {
     const leading = input.slice(0, input.length - input.trimStart().length);
     const trailing = input.slice(input.trimEnd().length);
-    return `${leading}${memExact}${trailing}`;
-  }
-  const phraseExact = PHRASE_EN_TO_BN.get(trimmed.toLowerCase());
-  if (phraseExact) {
-    const leading = input.slice(0, input.length - input.trimStart().length);
-    const trailing = input.slice(input.trimEnd().length);
-    return `${leading}${phraseExact}${trailing}`;
+    return `${leading}${exactHit}${trailing}`;
   }
 
-  // 2) Replace embedded known multi-word phrases inside longer text
+  // 2) Replace embedded known custom + curated multi-word phrases inside longer text
   let working = input;
-  for (const ph of SORTED_EN_PHRASES) {
+  for (const ph of [...customEnPhrasesSorted, ...SORTED_EN_PHRASES]) {
     const escaped = ph.lower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, 'gi');
     working = working.replace(re, ph.bn);
@@ -899,7 +1226,7 @@ export function convertEnglishToBangla(
 
   // 3) Token-by-token conversion preserving whitespace & punctuation
   const replaced = working.replace(/[A-Za-z0-9]+(?:\.[0-9]+)?[A-Za-z]*/g, (tok) =>
-    convertSingleEnTokenToBn(tok)
+    convertSingleEnTokenToBn(tok, domainHint)
   );
 
   return normalizeBanglaNFC(toBanglaDigits(replaced));
@@ -907,7 +1234,7 @@ export function convertEnglishToBangla(
 
 /**
  * Converts Bangla phrase or word string into natural English using curated
- * semantic/phonetic dictionary + phrase memory + reverse Romanization fallback.
+ * semantic/phonetic dictionary + custom glossary + phrase memory + reverse Romanization fallback.
  */
 export function convertBanglaToEnglish(
   input: string,
@@ -919,23 +1246,21 @@ export function convertBanglaToEnglish(
   const trimmed = norm.trim();
   if (!trimmed) return toAsciiDigits(norm);
 
-  // 1) Exact phrase memory or curated phrase hit
-  const memExact = sessionBnToEn.get(trimmed);
-  if (memExact) {
+  const exactHit =
+    CUSTOM_PHRASE_BN_TO_EN.get(trimmed) ||
+    sessionBnToEn.get(trimmed) ||
+    DOMAIN_PHRASE_BN_TO_EN.get(`${domainHint}::${trimmed}`) ||
+    PHRASE_BN_TO_EN.get(trimmed);
+
+  if (exactHit) {
     const leading = norm.slice(0, norm.length - norm.trimStart().length);
     const trailing = norm.slice(norm.trimEnd().length);
-    return `${leading}${memExact}${trailing}`;
-  }
-  const phraseExact = PHRASE_BN_TO_EN.get(trimmed);
-  if (phraseExact) {
-    const leading = norm.slice(0, norm.length - norm.trimStart().length);
-    const trailing = norm.slice(norm.trimEnd().length);
-    return `${leading}${phraseExact}${trailing}`;
+    return `${leading}${exactHit}${trailing}`;
   }
 
-  // 2) Replace embedded known multi-word Bangla phrases
+  // 2) Replace embedded known custom + curated multi-word Bangla phrases
   let working = norm;
-  for (const ph of SORTED_BN_PHRASES) {
+  for (const ph of [...customBnPhrasesSorted, ...SORTED_BN_PHRASES]) {
     if (working.includes(ph.norm)) {
       working = working.split(ph.norm).join(ph.en);
     }
@@ -991,7 +1316,6 @@ export function convertTrailingEnglishWordOnSpace(
   rawValue: string,
   domainHint: BilingualDomainHint = 'generic'
 ): { nextValue: string; convertedPair?: { en: string; bn: string } } {
-  // Trailing ASCII segment right before the caret/end (after space)
   const match = /^(.*?)([A-Za-z][A-Za-z0-9'-]*)$/.exec(rawValue);
   if (!match) {
     return { nextValue: `${toBanglaDigits(rawValue)} ` };

@@ -7,6 +7,7 @@ import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber } from '../utils/i18n';
 import type { ConsolidatedInvoice } from '../utils/invoice';
 import { BanglaTextInput } from './BanglaInputs';
+import { DismissibleOverlay } from './DismissibleOverlay';
 
 interface Props {
   invoices: ConsolidatedInvoice[];
@@ -62,19 +63,14 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
   const title =
     kind === 'sale'
       ? lang === 'bn'
-        ? 'বিক্রয় ইনভয়েস নির্বাচন করুন'
-        : 'Select Sales Invoice to Download'
+        ? 'প্রিভিউ করার জন্য বিক্রয় ইনভয়েস বেছে নিন'
+        : 'Select Sales Invoice to Preview'
       : lang === 'bn'
-      ? 'ক্রয় ইনভয়েস নির্বাচন করুন'
-      : 'Select Purchase Invoice to Download';
+      ? 'প্রিভিউ করার জন্য ক্রয় ইনভয়েস বেছে নিন'
+      : 'Select Purchase Invoice to Preview';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="invoice-selector-title"
-    >
+    <DismissibleOverlay onClose={onClose} ariaLabelledBy="invoice-selector-title">
       <div className="w-full max-w-2xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl overflow-hidden flex flex-col max-h-[88vh]">
         <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
           <div>
@@ -143,6 +139,11 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
                           {lang === 'bn' ? toBanglaDigits(inv.invoiceNumber) : inv.invoiceNumber}
                         </span>
                       )}
+                      {inv.isRevised && (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900">
+                          {lang === 'bn' ? 'সংশোধিত' : 'Revised'}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-xs text-[var(--text-muted)] flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                       <span className="font-mono-num text-[var(--text-secondary)]">
@@ -174,7 +175,7 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
                       className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
                     >
                       <FileDown className="w-3.5 h-3.5" />
-                      <span>{lang === 'bn' ? 'পিডিএফ' : 'Download'}</span>
+                      <span>{lang === 'bn' ? 'প্রিভিউ' : 'Preview'}</span>
                     </button>
                   </div>
                 </div>
@@ -183,6 +184,6 @@ export const InvoiceSelectorModal: React.FC<Props> = ({
           )}
         </div>
       </div>
-    </div>
+    </DismissibleOverlay>
   );
 };

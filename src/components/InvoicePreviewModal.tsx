@@ -1,0 +1,787 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Edit2, FileDown, Move, Printer, RotateCcw, Upload, X } from 'lucide-react';
+import type { BusinessProfile, Language, SignaturePosition } from '../types/ledger';
+import { toBanglaDigits } from '../utils/banglaInput';
+import { localizeLedgerText } from '../utils/bilingualEngine';
+import { formatDateDDMMYYYY } from '../utils/dateDhaka';
+import { formatBDT, formatNumber, getAccountDisplayName } from '../utils/i18n';
+import {
+  clampSignaturePosition,
+  DEFAULT_SIGNATURE_POSITION,
+  processPngUpload,
+} from '../utils/imageAssets';
+import type { ConsolidatedInvoice } from '../utils/invoice';
+import { getUnitDisplayLabel } from '../utils/units';
+import { DismissibleOverlay } from './DismissibleOverlay';
+
+interface Props {
+  invoice: ConsolidatedInvoice;
+  invoiceNumber: string;
+  revisionCount: number;
+  businessProfile: BusinessProfile;
+  lang: Language;
+  downloading?: boolean;
+  onEditOrder: (invoice: ConsolidatedInvoice) => void;
+  onDownloadPdf: () => void;
+  onChangeSignaturePosition: (pos: SignaturePosition) => void;
+  onUploadSignaturePng?: (dataUrl: string) => void;
+  onClose: () => void;
+}
+
+function getAddressLabel(
+  addressType: ConsolidatedInvoice['partyAddressType'],
+  kind: ConsolidatedInvoice['kind'],
+  lang: Language
+): string {
+  if (lang === 'bn') {
+    if (addressType === 'entity') {
+      return kind === 'sale' ? 'ক্রেতার প্রতিষ্ঠানের ঠিকানা' : 'সরবরাহকারীর প্রতিষ্ঠানের ঠিকানা';
+    }
+    if (addressType === 'home') {
+      return kind === 'sale' ? 'ক্রেতার বাসার ঠিকানা' : 'সরবরাহকারীর বাসার ঠিকানা';
+    }
+    return kind === 'sale' ? 'ক্রেতার ঠিকানা' : 'সরবরাহকারীর ঠিকানা';
+  }
+  if (addressType === 'entity') {
+    return kind === 'sale' ? 'Customer Entity Address' : 'Supplier Entity Address';
+  }
+  if (addressType === 'home') {
+    return kind === 'sale' ? 'Customer Home Address' : 'Supplier Home Address';
+  }
+  return kind === 'sale' ? 'Customer Address' : 'Supplier Address';
+}
+
+export const InvoicePreviewModal: React.FC<Props> = ({
+  invoice,
+  invoiceNumber,
+  revisionCount,
+  businessProfile,
+  lang,
+  downloading = false,
+  onEditOrder,
+  onDownloadPdf,
+  onChangeSignaturePosition,
+  onUploadSignaturePng,
+  onClose,
+}) => {
+  const isBn = lang === 'bn';
+  const isSale = invoice.kind === 'sale';
+  const isRevised = revisionCount > 0;
+
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef<{
+    pointerId: number;
+    offsetXPx: number;
+    offsetYPx: number;
+  } | null>(null);
+
+  const [sigPos, setSigPos] = useState<SignaturePosition>(() =>
+    clampSignaturePosition(businessProfile.signaturePosition)
+  );
+  const [isDraggingSig, setIsDraggingSig] = useState(false);
+  const [uploadErr, setUploadErr] = useState('');
+
+  useEffect(() => {
+    setSigPos(clampSignaturePosition(businessProfile.signaturePosition));
+  }, [businessProfile.signaturePosition]);
+
+  useEffect(() => {
+    const cleanupPrint = () => {
+      document.body.classList.remove('aez-printing-invoice');
+    };
+    window.addEventListener('afterprint', cleanupPrint);
+    return () => {
+      cleanupPrint();
+      window.removeEventListener('afterprint', cleanupPrint);
+    };
+  }, []);
+
+  const handlePrint = () => {
+    document.body.classList.add('aez-printing-invoice');
+    window.print();
+    window.setTimeout(() => {
+      document.body.classList.remove('aez-printing-invoice');
+    }, 800);
+  };
+
+  const handleSigPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const rect = sheet.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const curCenterX = rect.left + (sigPos.xPct / 100) * rect.width;
+    const curCenterY = rect.top + (sigPos.yPct / 100) * rect.height;
+
+    draggingRef.current = {
+      pointerId: e.pointerId,
+      offsetXPx: e.clientX - curCenterX,
+      offsetYPx: e.clientY - curCenterY,
+    };
+    setIsDraggingSig(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore on synthetic events
+    }
+  };
+
+  const handleSigPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = draggingRef.current;
+    const sheet = sheetRef.current;
+    if (!drag || !sheet) return;
+    e.stopPropagation();
+    const rect = sheet.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const targetCenterX = e.clientX - drag.offsetXPx;
+    const targetCenterY = e.clientY - drag.offsetYPx;
+    const nextPos = clampSignaturePosition({
+      xPct: ((targetCenterX - rect.left) / rect.width) * 100,
+      yPct: ((targetCenterY - rect.top) / rect.height) * 100,
+    });
+    setSigPos(nextPos);
+  };
+
+  const handleSigPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = draggingRef.current;
+    if (!drag) return;
+    e.stopPropagation();
+    draggingRef.current = null;
+    setIsDraggingSig(false);
+    try {
+      e.currentTarget.releasePointerCapture(drag.pointerId);
+    } catch {
+      // ignore
+    }
+    onChangeSignaturePosition(sigPos);
+  };
+
+  const handleQuickSigUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUploadSignaturePng) return;
+    setUploadErr('');
+    const res = await processPngUpload(file, { maxWidth: 380, maxHeight: 140 });
+    if (!res.ok) {
+      setUploadErr(isBn ? res.errorBn : res.errorEn);
+      return;
+    }
+    onUploadSignaturePng(res.dataUrl);
+  };
+
+  const handleResetSigPosition = () => {
+    const resetPos = { ...DEFAULT_SIGNATURE_POSITION };
+    setSigPos(resetPos);
+    onChangeSignaturePosition(resetPos);
+  };
+
+  const rawBusinessName =
+    businessProfile.businessName?.trim() ||
+    (isBn ? 'ব্যবসায়িক হিসাব খাতা' : 'Business Ledger');
+  const businessName = localizeLedgerText(rawBusinessName, lang, 'business');
+  const businessPhone = businessProfile.phone?.trim() || '';
+  const businessEmail = businessProfile.email?.trim() || '';
+  const businessAddress = businessProfile.address?.trim()
+    ? localizeLedgerText(businessProfile.address.trim(), lang, 'address')
+    : '';
+
+  const displayPartyName = localizeLedgerText(invoice.partyName, lang, 'person');
+  const displayPartyEntity = invoice.partyEntity
+    ? localizeLedgerText(invoice.partyEntity, lang, 'business')
+    : '';
+  const displayPartyAddress = invoice.partyAddress
+    ? localizeLedgerText(invoice.partyAddress, lang, 'address')
+    : '';
+
+  const docTitle = isBn
+    ? isSale
+      ? 'বিক্রয় ইনভয়েস'
+      : 'ক্রয় ইনভয়েস'
+    : isSale
+    ? 'SALES INVOICE'
+    : 'PURCHASE INVOICE';
+
+  const partyRoleTitle = isBn
+    ? isSale
+      ? 'ক্রেতার বিবরণ'
+      : 'সরবরাহকারীর বিবরণ'
+    : isSale
+    ? 'BILL TO (CUSTOMER)'
+    : 'SUPPLIER DETAILS';
+
+  const partyNameLabel = isBn
+    ? isSale
+      ? 'ক্রেতার নাম'
+      : 'সরবরাহকারীর নাম'
+    : isSale
+    ? 'Customer Name'
+    : 'Supplier Name';
+
+  const formattedDate = formatDateDDMMYYYY(invoice.date, lang);
+  const displayInvoiceNumber = isBn ? toBanglaDigits(invoiceNumber) : invoiceNumber;
+  const displayBusinessPhone = isBn ? toBanglaDigits(businessPhone) : businessPhone;
+  const displayPartyPhone = invoice.partyPhone
+    ? isBn
+      ? toBanglaDigits(invoice.partyPhone)
+      : invoice.partyPhone
+    : '';
+
+  const partyRows: Array<{ label: string; value: string }> = [
+    { label: partyNameLabel, value: displayPartyName },
+  ];
+  if (displayPartyEntity) {
+    partyRows.push({
+      label: isBn
+        ? isSale
+          ? 'প্রতিষ্ঠানের নাম'
+          : 'সরবরাহকারীর প্রতিষ্ঠান'
+        : isSale
+        ? 'Entity / Business'
+        : 'Supplier Business',
+      value: displayPartyEntity,
+    });
+  }
+  if (displayPartyPhone) {
+    partyRows.push({
+      label: isBn
+        ? isSale
+          ? 'ক্রেতার মোবাইল'
+          : 'সরবরাহকারীর মোবাইল'
+        : isSale
+        ? 'Customer Phone'
+        : 'Supplier Phone',
+      value: displayPartyPhone,
+    });
+  }
+  if (invoice.partyEmail) {
+    partyRows.push({
+      label: isBn
+        ? isSale
+          ? 'ক্রেতার ইমেইল'
+          : 'সরবরাহকারীর ইমেইল'
+        : isSale
+        ? 'Customer Email'
+        : 'Supplier Email',
+      value: invoice.partyEmail,
+    });
+  }
+  if (displayPartyAddress) {
+    partyRows.push({
+      label: getAddressLabel(invoice.partyAddressType, invoice.kind, lang),
+      value: displayPartyAddress,
+    });
+  }
+
+  const ps = invoice.paymentSummary;
+  const verb = isBn ? (isSale ? 'গ্রহণ' : 'প্রদান') : isSale ? 'Received' : 'Paid';
+  const mfsAccounts = businessProfile.mfsAccounts || [];
+  const paymentRows: Array<{
+    label: string;
+    value: string;
+    tone?: 'green' | 'amber' | 'strong';
+  }> = [];
+
+  if (ps.cash > 0 || ps.immediateTotal === 0) {
+    paymentRows.push({
+      label: isBn ? `নগদ ${verb}` : `Cash ${verb}`,
+      value: formatBDT(ps.cash, lang),
+    });
+  }
+  if (ps.bank > 0) {
+    paymentRows.push({
+      label: isBn ? `ব্যাংক ${verb}` : `Bank ${verb}`,
+      value: formatBDT(ps.bank, lang),
+    });
+  }
+  if (ps.bkash > 0) {
+    paymentRows.push({
+      label: isBn ? `বিকাশ ${verb}` : `bKash ${verb}`,
+      value: formatBDT(ps.bkash, lang),
+    });
+  }
+  for (const [mfsId, amt] of Object.entries(ps.otherMfs)) {
+    if (amt > 0) {
+      const mfsLabel = getAccountDisplayName(mfsId, mfsAccounts, lang);
+      paymentRows.push({ label: `${mfsLabel} ${verb}`, value: formatBDT(amt, lang) });
+    }
+  }
+  const activeInstantChannels = [
+    ps.cash,
+    ps.bank,
+    ps.bkash,
+    ...Object.values(ps.otherMfs),
+  ].filter((v) => v > 0).length;
+  if (activeInstantChannels > 1) {
+    paymentRows.push({
+      label: isBn ? `মোট ${verb}` : `Total ${verb}`,
+      value: formatBDT(ps.immediateTotal, lang),
+      tone: 'green',
+    });
+  }
+  paymentRows.push({
+    label: isBn
+      ? isSale
+        ? 'বকেয়া পাওনা'
+        : 'বকেয়া দেনা'
+      : isSale
+      ? 'Payments Due'
+      : 'Accounts Payable',
+    value: formatBDT(ps.credit, lang),
+    tone: ps.credit > 0 ? 'amber' : undefined,
+  });
+  if (ps.credit > 0 && ps.expectedDates.length > 0) {
+    paymentRows.push({
+      label: isBn ? 'পরিশোধের সম্ভাব্য তারিখ' : 'Expected Date to Pay',
+      value: ps.expectedDates.map((d) => formatDateDDMMYYYY(d, lang)).join(', '),
+      tone: 'strong',
+    });
+  }
+
+  return (
+    <DismissibleOverlay
+      onClose={onClose}
+      ariaLabelledBy="invoice-preview-title"
+      overlayClassName="aez-invoice-overlay"
+    >
+      <div
+        data-testid="invoice-preview-modal"
+        className="aez-invoice-modal-frame w-full max-w-4xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+      >
+        {/* Modal Action Toolbar */}
+        <div className="aez-invoice-toolbar px-4 sm:px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h3
+              id="invoice-preview-title"
+              className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate"
+            >
+              {isBn ? 'লাইভ ইনভয়েস প্রিভিউ' : 'Live Invoice Preview'}
+            </h3>
+            <span className="font-mono-num text-xs font-semibold px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-ink)]">
+              {displayInvoiceNumber}
+            </span>
+            {isRevised && (
+              <span
+                data-testid="invoice-preview-revised-pill"
+                className="text-xs font-bold px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900"
+              >
+                {isBn ? 'সংশোধিত' : 'Revised'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="invoice-preview-edit-btn"
+              onClick={() => onEditOrder(invoice)}
+              className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Edit2 className="w-3.5 h-3.5" />
+              <span>{isBn ? 'অর্ডার সম্পাদনা' : 'Edit Order'}</span>
+            </button>
+
+            {onUploadSignaturePng && (
+              <label className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>
+                  {businessProfile.signaturePngDataUrl
+                    ? isBn
+                      ? 'স্বাক্ষর বদলান'
+                      : 'Signature PNG'
+                    : isBn
+                    ? 'স্বাক্ষর যোগ করুন'
+                    : 'Add Signature'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,.png"
+                  onChange={handleQuickSigUpload}
+                  className="sr-only"
+                />
+              </label>
+            )}
+
+            {businessProfile.signaturePngDataUrl && (
+              <button
+                type="button"
+                onClick={handleResetSigPosition}
+                title={isBn ? 'স্বাক্ষরের অবস্থান রিসেট' : 'Reset signature position'}
+                className="min-h-[36px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{isBn ? 'অবস্থান রিসেট' : 'Reset Sig'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              data-testid="invoice-preview-print-btn"
+              onClick={handlePrint}
+              className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>{isBn ? 'প্রিন্ট' : 'Print'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="invoice-preview-download-btn"
+              disabled={downloading}
+              onClick={onDownloadPdf}
+              className="min-h-[36px] px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>
+                {downloading
+                  ? isBn
+                    ? 'তৈরি হচ্ছে...'
+                    : 'Generating...'
+                  : isBn
+                  ? 'পিডিএফ ডাউনলোড'
+                  : 'Download PDF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="invoice-preview-close-btn"
+              onClick={onClose}
+              aria-label={isBn ? 'প্রিভিউ বন্ধ করুন' : 'Close invoice preview'}
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {uploadErr && (
+          <div className="aez-invoice-toolbar px-5 py-2 bg-red-50 border-b border-red-200 text-xs font-medium text-red-800">
+            {uploadErr}
+          </div>
+        )}
+
+        {/* Scrollable Paper Viewport */}
+        <div className="flex-1 overflow-y-auto bg-slate-100/90 p-3 sm:p-6 flex justify-center items-start">
+          <div
+            ref={sheetRef}
+            data-testid="invoice-preview-sheet"
+            className="aez-invoice-print-sheet relative w-full max-w-[794px] min-h-[1060px] bg-white text-slate-900 border border-slate-200 shadow-lg px-6 sm:px-11 pt-9 pb-28 flex flex-col justify-between select-text"
+            style={{
+              fontFamily: "'Plus Jakarta Sans', 'Hind Siliguri', system-ui, sans-serif",
+            }}
+          >
+            {/* Top-Right Understated Brand Credit */}
+            <div
+              data-testid="invoice-top-right-credit"
+              className="flex justify-end mb-3"
+            >
+              <div className="text-[11px] text-slate-500 font-medium tracking-tight inline-flex items-baseline gap-1">
+                <span>{isBn ? 'প্রস্তুতকারক' : 'Prepared by'}</span>
+                <span className="text-[#0D6E30] whitespace-nowrap">
+                  <span className="aez-credit-accounts text-[12.5px]">Accounts</span>{' '}
+                  <span className="aez-credit-ez text-[11.5px]">EZ</span>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex-1">
+              {/* Business Header Row */}
+              <div className="flex flex-wrap sm:flex-nowrap justify-between items-start gap-4 pb-4 border-b-2 border-[#0D6E30] mb-5">
+                <div className="flex items-start gap-3.5 max-w-[62%]">
+                  {businessProfile.logoPngDataUrl && (
+                    <img
+                      src={businessProfile.logoPngDataUrl}
+                      alt={businessName}
+                      data-testid="invoice-preview-logo"
+                      className="max-h-14 max-w-[130px] object-contain shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xl sm:text-[22px] font-extrabold text-slate-900 leading-tight tracking-tight">
+                      {businessName}
+                    </div>
+                    {businessAddress && (
+                      <div className="mt-1 text-xs text-slate-600 font-medium leading-snug">
+                        {isBn ? 'ঠিকানা:' : 'Address:'} {businessAddress}
+                      </div>
+                    )}
+                    {displayBusinessPhone && (
+                      <div className="mt-0.5 text-xs text-slate-600 font-medium">
+                        {isBn ? 'মোবাইল:' : 'Phone:'} {displayBusinessPhone}
+                      </div>
+                    )}
+                    {businessEmail && (
+                      <div className="mt-0.5 text-xs text-slate-600 font-medium">
+                        {isBn ? 'ইমেইল:' : 'Email:'} {businessEmail}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0 ml-auto">
+                  <div className="inline-flex items-center gap-1.5 justify-end flex-wrap">
+                    {isRevised && (
+                      <span
+                        data-testid="invoice-revised-badge"
+                        className="inline-block px-2 py-1 rounded bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-bold uppercase tracking-wide"
+                      >
+                        {isBn ? 'সংশোধিত' : 'Revised'}
+                      </span>
+                    )}
+                    <span className="inline-block px-3 py-1 rounded bg-[#ECFDF3] border border-[#BBF7D0] text-[#0D6E30] text-xs font-extrabold tracking-wider">
+                      {docTitle}
+                    </span>
+                  </div>
+                  <div className="mt-2 text-sm font-bold text-slate-900 tabular-nums">
+                    {displayInvoiceNumber}
+                  </div>
+                  <div className="mt-0.5 text-xs text-slate-600 tabular-nums">
+                    {isBn ? 'তারিখ:' : 'Date:'} {formattedDate}
+                  </div>
+                </div>
+              </div>
+
+              {/* Party + Invoice Info Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 mb-5">
+                <div className="sm:col-span-7 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+                  <div className="text-[10px] font-bold text-[#0D6E30] tracking-wider uppercase mb-1.5">
+                    {partyRoleTitle}
+                  </div>
+                  <table className="w-full text-xs border-collapse">
+                    <tbody>
+                      {partyRows.map((row) => (
+                        <tr key={row.label}>
+                          <td className="py-0.5 pr-2 text-slate-500 align-top whitespace-nowrap w-32 font-medium">
+                            {row.label}:
+                          </td>
+                          <td className="py-0.5 text-slate-900 font-semibold break-words">
+                            {row.value}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="sm:col-span-5 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+                  <div className="text-[10px] font-bold text-[#0D6E30] tracking-wider uppercase mb-1.5">
+                    {isBn ? 'ইনভয়েসের তথ্য' : 'INVOICE DETAILS'}
+                  </div>
+                  <table className="w-full text-xs border-collapse">
+                    <tbody>
+                      <tr>
+                        <td className="py-0.5 pr-2 text-slate-500 font-medium">
+                          {isBn ? 'ইনভয়েস নং:' : 'Invoice No:'}
+                        </td>
+                        <td className="py-0.5 text-slate-900 font-bold text-right tabular-nums">
+                          {displayInvoiceNumber}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-0.5 pr-2 text-slate-500 font-medium">
+                          {isBn ? 'ইনভয়েস তারিখ:' : 'Invoice Date:'}
+                        </td>
+                        <td className="py-0.5 text-slate-900 font-semibold text-right tabular-nums">
+                          {formattedDate}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-0.5 pr-2 text-slate-500 font-medium">
+                          {isBn ? 'মোট পণ্য:' : 'Items Count:'}
+                        </td>
+                        <td className="py-0.5 text-slate-900 font-semibold text-right tabular-nums">
+                          {formatNumber(invoice.items.length, lang)}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="py-0.5 pr-2 text-slate-500 font-medium">
+                          {isBn ? 'মুদ্রা:' : 'Currency:'}
+                        </td>
+                        <td className="py-0.5 text-slate-900 font-semibold text-right">
+                          {isBn ? 'টাকা (৳)' : 'BDT (৳)'}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 5-Column Items Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse border border-slate-300 text-xs">
+                  <thead>
+                    <tr className="bg-[#0D6E30] text-white">
+                      <th className="py-2.5 px-2.5 text-center font-bold w-11">
+                        {isBn ? 'ক্রমিক' : 'SL'}
+                      </th>
+                      <th className="py-2.5 px-2.5 text-left font-bold">
+                        {isBn ? 'পণ্যের নাম' : 'Product Name'}
+                      </th>
+                      <th className="py-2.5 px-2.5 text-right font-bold">
+                        {isBn ? 'পরিমাণ' : 'Quantity'}
+                      </th>
+                      <th className="py-2.5 px-2.5 text-right font-bold">
+                        {isBn ? 'একক মূল্য' : 'Unit Price'}
+                      </th>
+                      <th className="py-2.5 px-2.5 text-right font-bold">
+                        {isBn ? 'মোট' : 'Total'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invoice.items.map((item, idx) => {
+                      const zebra = idx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
+                      const displayUnit = getUnitDisplayLabel(item.unit, lang);
+                      const qtyStr = displayUnit
+                        ? `${formatNumber(item.quantity, lang)} ${displayUnit}`
+                        : formatNumber(item.quantity, lang);
+                      const displayProductName =
+                        item.productName === 'Item'
+                          ? isBn
+                            ? 'পণ্য'
+                            : 'Item'
+                          : localizeLedgerText(item.productName, lang, 'product');
+                      return (
+                        <tr key={item.transactionId} className={zebra}>
+                          <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-600 text-center tabular-nums">
+                            {formatNumber(item.sl, lang)}
+                          </td>
+                          <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 font-semibold">
+                            {displayProductName}
+                          </td>
+                          <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right whitespace-nowrap tabular-nums">
+                            {qtyStr}
+                          </td>
+                          <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right whitespace-nowrap tabular-nums">
+                            {formatBDT(item.unitPrice, lang)}
+                          </td>
+                          <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right font-bold whitespace-nowrap tabular-nums">
+                            {formatBDT(item.totalPrice, lang)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Payment Summary + Subtotal & Grand Total */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-start mt-5">
+                <div className="sm:col-span-7 border border-slate-300 rounded-lg overflow-hidden bg-white">
+                  <div className="px-3 py-2 text-[10px] font-bold text-[#0D6E30] uppercase tracking-wider bg-slate-50 border-b border-slate-200">
+                    {isBn ? 'পেমেন্ট সারসংক্ষেপ' : 'PAYMENT SUMMARY'}
+                  </div>
+                  <table className="w-full border-collapse text-xs">
+                    <tbody>
+                      {paymentRows.map((row, rIdx) => {
+                        const rowBg =
+                          row.tone === 'amber'
+                            ? 'bg-amber-50'
+                            : row.tone === 'green'
+                            ? 'bg-emerald-50/70'
+                            : 'bg-white';
+                        const labelColor =
+                          row.tone === 'amber'
+                            ? 'text-amber-900'
+                            : row.tone === 'green'
+                            ? 'text-[#0D6E30]'
+                            : 'text-slate-600';
+                        const valColor =
+                          row.tone === 'amber'
+                            ? 'text-amber-700'
+                            : row.tone === 'green'
+                            ? 'text-[#0D6E30]'
+                            : 'text-slate-900';
+                        return (
+                          <tr
+                            key={`${row.label}-${rIdx}`}
+                            className={`${rowBg} ${rIdx === paymentRows.length - 1 ? '' : 'border-b border-slate-100'}`}
+                          >
+                            <td className={`px-3 py-1.5 ${labelColor} ${row.tone ? 'font-bold' : 'font-medium'}`}>
+                              {row.label}
+                            </td>
+                            <td className={`px-3 py-1.5 text-right tabular-nums whitespace-nowrap ${valColor} ${row.tone ? 'font-bold' : 'font-semibold'}`}>
+                              {row.value}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="sm:col-span-5 border border-slate-300 rounded-lg overflow-hidden bg-white">
+                  <div className="flex justify-between px-3 py-2 text-xs border-b border-slate-200 bg-slate-50">
+                    <span className="text-slate-600 font-medium">{isBn ? 'উপ-মোট' : 'Subtotal'}</span>
+                    <span className="text-slate-900 font-semibold tabular-nums">
+                      {formatBDT(invoice.subtotal, lang)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between px-3 py-2.5 text-sm bg-[#ECFDF3]">
+                    <span className="text-[#0D6E30] font-extrabold">{isBn ? 'সর্বমোট' : 'Grand Total'}</span>
+                    <span className="text-[#0D6E30] font-extrabold tabular-nums">
+                      {formatBDT(invoice.grandTotal, lang)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Draggable Authorized Signature Box */}
+            {businessProfile.signaturePngDataUrl && (
+              <div
+                data-testid="invoice-signature-draggable"
+                onPointerDown={handleSigPointerDown}
+                onPointerMove={handleSigPointerMove}
+                onPointerUp={handleSigPointerEnd}
+                onPointerCancel={handleSigPointerEnd}
+                style={{
+                  left: `${sigPos.xPct}%`,
+                  top: `${sigPos.yPct}%`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                title={
+                  isBn
+                    ? 'স্বাক্ষরের অবস্থান পরিবর্তন করতে ড্র্যাগ করুন'
+                    : 'Drag to reposition signature on invoice & PDF'
+                }
+                className={`absolute z-20 px-2.5 py-1.5 rounded-lg touch-none select-none cursor-grab active:cursor-grabbing transition-shadow ${
+                  isDraggingSig
+                    ? 'ring-2 ring-[#0D6E30] bg-emerald-50/40 shadow-md'
+                    : 'hover:ring-1 hover:ring-slate-300 hover:bg-slate-50/40'
+                }`}
+              >
+                <div className="no-print flex items-center justify-center gap-1 text-[9px] font-semibold text-slate-400 mb-0.5">
+                  <Move className="w-2.5 h-2.5" />
+                  <span>{isBn ? 'ড্র্যাগ করুন' : 'Drag'}</span>
+                </div>
+                <img
+                  src={businessProfile.signaturePngDataUrl}
+                  alt={isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
+                  data-testid="invoice-preview-signature-img"
+                  draggable={false}
+                  className="max-h-14 max-w-[175px] object-contain pointer-events-none mx-auto"
+                />
+                <div className="mt-1 pt-1 border-t border-slate-400 text-[10px] font-semibold text-slate-700 text-center whitespace-nowrap">
+                  {isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
+                </div>
+              </div>
+            )}
+
+            {/* Footer */}
+            <div className="pt-3 mt-8 border-t border-slate-200 flex justify-between items-center text-[11px] text-slate-500">
+              <div>
+                {isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ'}
+              </div>
+              <div className="tabular-nums">
+                {isBn ? 'পৃষ্ঠা ১ / ১' : 'Page 1 of 1'}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </DismissibleOverlay>
+  );
+};

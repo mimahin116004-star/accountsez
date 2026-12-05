@@ -339,4 +339,46 @@
   letter-spacing: 0.01em;
 }
 
+/* Top-Right Invoice Attribution: Accounts (Playfair Display Bold) + EZ (Canva Sans Bold) */
+.aez-credit-accounts {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.aez-credit-ez {
+  font-family: 'Canva Sans', 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+@media print {
+  body.aez-printing-invoice .print-shell,
+  body.aez-printing-invoice .aez-invoice-toolbar {
+    display: none !important;
+  }
+
+  body.aez-printing-invoice .aez-invoice-overlay {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    backdrop-filter: none !important;
+  }
+
+  body.aez-printing-invoice .aez-invoice-modal-frame {
+    max-width: none !important;
+    max-height: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
+
+  body.aez-printing-invoice .aez-invoice-print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+}
 

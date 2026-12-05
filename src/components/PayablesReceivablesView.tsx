@@ -33,6 +33,7 @@ import {
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { DismissibleOverlay } from './DismissibleOverlay';
 import { PartyProfileModal } from './PartyProfileModal';
 
 export interface CreditRecordPatch {
@@ -545,8 +546,15 @@ export const PayablesReceivablesView: React.FC<Props> = ({
 
       {/* Edit Due Date & Amount Modal */}
       {editingRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
+        <DismissibleOverlay
+          onClose={() => setEditingRowId(null)}
+          ariaLabel={
+            isAP
+              ? lang === 'bn' ? 'দেনা সমন্বয় ও তারিখ পরিবর্তন' : 'Edit Payable Terms'
+              : lang === 'bn' ? 'পাওনা সমন্বয় ও তারিখ পরিবর্তন' : 'Edit Receivable Terms'
+          }
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-[var(--text-primary)]">
                 {isAP
@@ -676,13 +684,20 @@ export const PayablesReceivablesView: React.FC<Props> = ({
               </div>
             </form>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
 
       {/* Payment / Collection Modal */}
       {activeRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
+        <DismissibleOverlay
+          onClose={() => {
+            setSelectedId(null);
+            setPayError('');
+            setPayWarnings({ amount: false, note: false });
+          }}
+          ariaLabel={`${isAP ? t('makePayment', lang) : t('collectPayment', lang)} · ${localizeLedgerText(activeRecord.partyName, lang, 'person')}`}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">
                 {isAP ? t('makePayment', lang) : t('collectPayment', lang)} · {localizeLedgerText(activeRecord.partyName, lang, 'person')}
@@ -872,7 +887,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
               </div>
             )}
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
 
       {profilePartyName && (

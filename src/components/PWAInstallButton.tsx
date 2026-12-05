@@ -3,6 +3,7 @@ import { Download, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import type { Language } from '../types/ledger';
 import { t } from '../utils/i18n';
+import { DismissibleOverlay } from './DismissibleOverlay';
 
 interface Props {
   lang: Language;
@@ -41,7 +42,10 @@ export const PWAInstallButton: React.FC<Props> = ({ lang, compact = false }) => 
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <DismissibleOverlay
+            onClose={() => setShowIOSGuide(false)}
+            ariaLabel={lang === 'bn' ? 'আইফোন / আইপ্যাডে ইনস্টল' : 'Install on iPhone / iPad'}
+          >
             <div className="w-full max-w-sm rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-semibold text-[var(--text-primary)]">
@@ -69,7 +73,7 @@ export const PWAInstallButton: React.FC<Props> = ({ lang, compact = false }) => 
                 {lang === 'bn' ? 'ঠিক আছে' : 'Got it'}
               </button>
             </div>
-          </div>
+          </DismissibleOverlay>
         )}
       </>
     );

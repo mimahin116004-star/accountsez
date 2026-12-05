@@ -47,6 +47,9 @@ export interface ConsolidatedInvoice {
   grandTotal: number;
   paymentSummary: InvoicePaymentSummary;
   invoiceNumber?: string;
+  contentHash?: string;
+  revisionCount?: number;
+  isRevised?: boolean;
 }
 
 export function normalizePartyKey(name: string): string {
@@ -216,7 +219,7 @@ export function buildConsolidatedInvoices(
 
       const subtotal = round2(items.reduce((sum, item) => sum + item.totalPrice, 0));
       const paymentSummary = aggregatePaymentSummary(sortedRows, 'sale');
-      out.push({
+      const baseInv: ConsolidatedInvoice = {
         groupKey,
         kind: 'sale',
         businessId: cleanBiz,
@@ -232,6 +235,16 @@ export function buildConsolidatedInvoices(
         grandTotal: subtotal,
         paymentSummary,
         invoiceNumber: registryEntries[groupKey]?.invoiceNumber,
+      };
+      const liveHash = computeInvoiceContentHash(baseInv);
+      const entry = registryEntries[groupKey];
+      const storedRev = entry?.revisionCount || 0;
+      const hashChanged = Boolean(entry?.contentHash && entry.contentHash !== liveHash);
+      out.push({
+        ...baseInv,
+        contentHash: liveHash,
+        revisionCount: hashChanged ? storedRev + 1 : storedRev,
+        isRevised: storedRev > 0 || hashChanged,
       });
     }
 
@@ -303,7 +316,7 @@ export function buildConsolidatedInvoices(
 
     const subtotal = round2(items.reduce((sum, item) => sum + item.totalPrice, 0));
     const paymentSummary = aggregatePaymentSummary(sortedRows, 'purchase');
-    out.push({
+    const baseInv: ConsolidatedInvoice = {
       groupKey,
       kind: 'purchase',
       businessId: cleanBiz,
@@ -319,6 +332,16 @@ export function buildConsolidatedInvoices(
       grandTotal: subtotal,
       paymentSummary,
       invoiceNumber: registryEntries[groupKey]?.invoiceNumber,
+    };
+    const liveHash = computeInvoiceContentHash(baseInv);
+    const entry = registryEntries[groupKey];
+    const storedRev = entry?.revisionCount || 0;
+    const hashChanged = Boolean(entry?.contentHash && entry.contentHash !== liveHash);
+    out.push({
+      ...baseInv,
+      contentHash: liveHash,
+      revisionCount: hashChanged ? storedRev + 1 : storedRev,
+      isRevised: storedRev > 0 || hashChanged,
     });
   }
 
@@ -346,6 +369,72 @@ export function createEmptyInvoiceRegistry(): InvoiceRegistry {
     purchasesSeq: 0,
     entries: {},
   };
+}
+
+/**
+ * Computes a stable, deterministic content hash for a consolidated invoice so
+ * subsequent edits (quantities, prices, added/removed lines, payment split, due date,
+ * or party metadata) reliably flag the regenerated invoice as Revised.
+ */
+export function computeInvoiceContentHash(
+  invoice: Pick<
+    ConsolidatedInvoice,
+    | 'kind'
+    | 'date'
+    | 'partyName'
+    | 'partyEntity'
+    | 'partyPhone'
+    | 'partyEmail'
+    | 'partyAddress'
+    | 'partyAddressType'
+    | 'items'
+    | 'subtotal'
+    | 'grandTotal'
+    | 'paymentSummary'
+  >
+): string {
+  const sortedOtherMfs = Object.entries(invoice.paymentSummary.otherMfs || {})
+    .filter(([, amt]) => Number.isFinite(amt) && amt > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => [k, round2(v)]);
+
+  const canonical = JSON.stringify({
+    kind: invoice.kind,
+    date: invoice.date.trim(),
+    partyName: normalizePartyKey(invoice.partyName),
+    partyEntity: cleanOptional(invoice.partyEntity) || '',
+    partyPhone: cleanOptional(invoice.partyPhone) || '',
+    partyEmail: cleanOptional(invoice.partyEmail) || '',
+    partyAddress: cleanOptional(invoice.partyAddress) || '',
+    partyAddressType: invoice.partyAddress ? invoice.partyAddressType || '' : '',
+    items: invoice.items.map((it) => ({
+      productId: it.productId,
+      productName: it.productName.trim(),
+      quantity: round2(it.quantity),
+      unitPrice: round2(it.unitPrice),
+      totalPrice: round2(it.totalPrice),
+    })),
+    subtotal: round2(invoice.subtotal),
+    grandTotal: round2(invoice.grandTotal),
+    payments: {
+      cash: round2(invoice.paymentSummary.cash),
+      bank: round2(invoice.paymentSummary.bank),
+      bkash: round2(invoice.paymentSummary.bkash),
+      otherMfs: sortedOtherMfs,
+      credit: round2(invoice.paymentSummary.credit),
+      expectedDates: [...invoice.paymentSummary.expectedDates].sort(),
+    },
+  });
+
+  // Dual 32-bit FNV-1a digest -> 16-char deterministic hex string
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < canonical.length; i++) {
+    const c = canonical.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 /**
@@ -400,6 +489,113 @@ export function getOrAssignInvoiceNumber(
 
   return {
     invoiceNumber,
+    registry: nextRegistry,
+    changed: true,
+  };
+}
+
+/**
+ * Records invoice generation/preview in `invoiceRegistry` and tracks revisions:
+ *   - First generation stores `contentHash` with `revisionCount = 0` (`isRevised = false`).
+ *   - Re-opening with identical `contentHash` leaves `revisionCount` unchanged.
+ *   - Re-opening after any transaction edit (`contentHash` differs) bumps
+ *     `revisionCount` and marks `isRevised = true` while preserving `invoiceNumber`.
+ */
+export function recordInvoicePreviewOrExport(
+  currentRegistry: InvoiceRegistry | undefined,
+  kind: InvoiceKind,
+  groupKey: string,
+  contentHash: string,
+  nowIso: string = new Date().toISOString()
+): {
+  invoiceNumber: string;
+  revisionCount: number;
+  isRevised: boolean;
+  registry: InvoiceRegistry;
+  changed: boolean;
+} {
+  const assigned = getOrAssignInvoiceNumber(currentRegistry, kind, groupKey, nowIso);
+  const existing = assigned.registry.entries[groupKey];
+  const prevRev = existing?.revisionCount || 0;
+
+  // Brand-new invoice entry -> record initial hash with revisionCount = 0
+  if (assigned.changed) {
+    const nextRegistry: InvoiceRegistry = {
+      ...assigned.registry,
+      entries: {
+        ...assigned.registry.entries,
+        [groupKey]: {
+          ...existing,
+          invoiceNumber: assigned.invoiceNumber,
+          createdAt: existing?.createdAt || nowIso,
+          contentHash,
+          revisionCount: 0,
+          updatedAt: nowIso,
+        },
+      },
+    };
+    return {
+      invoiceNumber: assigned.invoiceNumber,
+      revisionCount: 0,
+      isRevised: false,
+      registry: nextRegistry,
+      changed: true,
+    };
+  }
+
+  // Legacy entry without a stored contentHash -> store baseline hash without bumping revision
+  if (!existing?.contentHash) {
+    const nextRegistry: InvoiceRegistry = {
+      ...assigned.registry,
+      entries: {
+        ...assigned.registry.entries,
+        [groupKey]: {
+          ...existing,
+          contentHash,
+          revisionCount: prevRev,
+          updatedAt: nowIso,
+        },
+      },
+    };
+    return {
+      invoiceNumber: assigned.invoiceNumber,
+      revisionCount: prevRev,
+      isRevised: prevRev > 0,
+      registry: nextRegistry,
+      changed: true,
+    };
+  }
+
+  // Content unchanged since last preview/export
+  if (existing.contentHash === contentHash) {
+    return {
+      invoiceNumber: assigned.invoiceNumber,
+      revisionCount: prevRev,
+      isRevised: prevRev > 0,
+      registry: assigned.registry,
+      changed: false,
+    };
+  }
+
+  // Order changed after previous preview/export -> increment revision
+  const nextRev = prevRev + 1;
+  const nextRegistry: InvoiceRegistry = {
+    ...assigned.registry,
+    entries: {
+      ...assigned.registry.entries,
+      [groupKey]: {
+        ...existing,
+        contentHash,
+        revisionCount: nextRev,
+        updatedAt: nowIso,
+      },
+    },
+  };
+
+  return {
+    invoiceNumber: assigned.invoiceNumber,
+    revisionCount: nextRev,
+    isRevised: true,
     registry: nextRegistry,
     changed: true,
   };

@@ -181,11 +181,25 @@ export interface AuditLogEntry {
   summary: string;
 }
 
+export interface SignaturePosition {
+  xPct: number;
+  yPct: number;
+}
+
+export interface CustomBilingualPair {
+  en: string;
+  bn: string;
+}
+
 export interface BusinessProfile {
   businessName: string;
   phone: string;
   email?: string;
   address?: string;
+  logoPngDataUrl?: string;
+  signaturePngDataUrl?: string;
+  signaturePosition?: SignaturePosition;
+  customBilingualPairs?: CustomBilingualPair[];
   mfsAccounts: MfsAccount[];
   language: Language;
   theme: ThemeId;
@@ -202,6 +216,9 @@ export interface BusinessProfile {
 export interface InvoiceRegistryEntry {
   invoiceNumber: string;
   createdAt: string;
+  contentHash?: string;
+  revisionCount?: number;
+  updatedAt?: string;
 }
 
 export interface InvoiceRegistry {

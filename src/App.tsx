@@ -58,8 +58,9 @@ import {
   subscribeUserBusinesses,
   switchCloudActiveBusiness,
 } from './utils/cloudLedger';
+import { syncCustomDictionaryEntries } from './utils/bilingualEngine';
 import { formatDateDDMMYYYY, getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
-import { getOrAssignInvoiceNumber } from './utils/invoice';
+import { recordInvoicePreviewOrExport } from './utils/invoice';
 import { DEFAULT_MFS_ACCOUNTS } from './utils/demoSeed';
 import {
   LOCAL_OFFLINE_TOKEN,
@@ -230,6 +231,11 @@ export default function App() {
   useEffect(() => {
     applyDocumentTypography(activeFontSize, activeFontStyle);
   }, [activeFontSize, activeFontStyle]);
+
+  // Keep user/business custom bilingual dictionary synced in the translation engine
+  useEffect(() => {
+    syncCustomDictionaryEntries(ledger?.profile?.customBilingualPairs);
+  }, [ledger?.profile?.customBilingualPairs]);
 
   const handlePreviewTypography = useCallback(
     (fontSize: FontSizeId | null, fontStyle: FontStyleId | null) => {
@@ -664,14 +670,35 @@ export default function App() {
     return recomputeLedgerState(ledger, dhakaToday);
   }, [ledger, dhakaToday]);
 
-  const handleEnsureInvoiceNumber = useCallback(
-    (kind: 'sale' | 'purchase', groupKey: string): string => {
-      if (!ledger) return kind === 'sale' ? 'INV-S-0001' : 'INV-P-0001';
+  const handleEnsureInvoiceRevision = useCallback(
+    (
+      kind: 'sale' | 'purchase',
+      groupKey: string,
+      contentHash: string
+    ): { invoiceNumber: string; revisionCount: number } => {
+      if (!ledger) {
+        return {
+          invoiceNumber: kind === 'sale' ? 'INV-S-0001' : 'INV-P-0001',
+          revisionCount: 0,
+        };
+      }
       const nowIso = new Date().toISOString();
-      const res = getOrAssignInvoiceNumber(ledger.invoiceRegistry, kind, groupKey, nowIso);
+      const res = recordInvoicePreviewOrExport(
+        ledger.invoiceRegistry,
+        kind,
+        groupKey,
+        contentHash,
+        nowIso
+      );
       if (res.changed) {
         mutateLedger((prev) => {
-          const check = getOrAssignInvoiceNumber(prev.invoiceRegistry, kind, groupKey, nowIso);
+          const check = recordInvoicePreviewOrExport(
+            prev.invoiceRegistry,
+            kind,
+            groupKey,
+            contentHash,
+            nowIso
+          );
           if (!check.changed) return prev;
           return {
             ...prev,
@@ -679,9 +706,25 @@ export default function App() {
           };
         });
       }
-      return res.invoiceNumber;
+      return {
+        invoiceNumber: res.invoiceNumber,
+        revisionCount: res.revisionCount,
+      };
     },
     [ledger, mutateLedger]
+  );
+
+  const handleUpdateProfilePatch = useCallback(
+    (patch: Partial<BusinessProfile>) => {
+      mutateLedger((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          ...patch,
+        },
+      }));
+    },
+    [mutateLedger]
   );
 
   // Keep selectedMonth valid
@@ -1137,7 +1180,8 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
-          onEnsureInvoiceNumber={handleEnsureInvoiceNumber}
+          onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
+          onUpdateProfilePatch={handleUpdateProfilePatch}
           onSaveSales={(
             salesList: SaleTransaction[],
             isEdit: boolean,
@@ -1148,37 +1192,71 @@ export default function App() {
               email?: string;
               address?: string;
               addressType?: PartyAddressType;
-            } | null
+            } | null,
+            replacedIds?: string[]
           ) => {
             if (salesList.length === 0) return;
-            mutateLedger((prev) => {
-              let nextSales = prev.sales;
-              if (isEdit && salesList.length === 1) {
-                const updatedSale = salesList[0];
-                nextSales = prev.sales.map((s) => (s.id === updatedSale.id ? updatedSale : s));
-              } else {
-                nextSales = [...prev.sales, ...salesList];
-              }
-              const nextSavedCustomers = frequentCustomer
-                ? upsertSavedParty(prev.savedCustomers, 'customer', frequentCustomer)
-                : prev.savedCustomers;
-              const sumPrice = round2(salesList.reduce((acc, s) => acc + s.totalPrice, 0));
-              return {
-                ...prev,
-                sales: nextSales,
-                savedCustomers: nextSavedCustomers,
-                auditLog: [
-                  ...prev.auditLog,
-                  {
-                    id: `aud_${Date.now()}`,
-                    timestamp: new Date().toISOString(),
-                    action: isEdit ? 'edit' : 'create',
-                    entityType: 'Sale',
-                    summary: `${isEdit ? 'Edited' : 'Recorded'} sale to ${salesList[0].customerName} (${salesList.length} item${salesList.length > 1 ? 's' : ''}, ${sumPrice})`,
-                  },
-                ],
-              };
-            });
+            const replaceList =
+              replacedIds && replacedIds.length > 0
+                ? replacedIds
+                : isEdit
+                ? [salesList[0].id]
+                : [];
+            const replaceSet = new Set(replaceList);
+            const newIdsSet = new Set(salesList.map((s) => s.id));
+            const removedIds = replaceList.filter((id) => !newIdsSet.has(id));
+            const removedSet = new Set(removedIds);
+
+            mutateLedger(
+              (prev) => {
+                let nextSales: SaleTransaction[];
+                if (isEdit && replaceSet.size > 0) {
+                  const firstIdx = prev.sales.findIndex((s) => replaceSet.has(s.id));
+                  const remaining = prev.sales.filter((s) => !replaceSet.has(s.id));
+                  if (firstIdx >= 0) {
+                    const insertAt = prev.sales
+                      .slice(0, firstIdx)
+                      .filter((s) => !replaceSet.has(s.id)).length;
+                    nextSales = [
+                      ...remaining.slice(0, insertAt),
+                      ...salesList,
+                      ...remaining.slice(insertAt),
+                    ];
+                  } else {
+                    nextSales = [...remaining, ...salesList];
+                  }
+                } else {
+                  nextSales = [...prev.sales, ...salesList];
+                }
+                const nextSettlements =
+                  removedSet.size > 0
+                    ? prev.settlements.filter(
+                        (st) => !(st.kind === 'ar' && removedSet.has(st.referenceId))
+                      )
+                    : prev.settlements;
+                const nextSavedCustomers = frequentCustomer
+                  ? upsertSavedParty(prev.savedCustomers, 'customer', frequentCustomer)
+                  : prev.savedCustomers;
+                const sumPrice = round2(salesList.reduce((acc, s) => acc + s.totalPrice, 0));
+                return {
+                  ...prev,
+                  sales: nextSales,
+                  settlements: nextSettlements,
+                  savedCustomers: nextSavedCustomers,
+                  auditLog: [
+                    ...prev.auditLog,
+                    {
+                      id: `aud_${Date.now()}`,
+                      timestamp: new Date().toISOString(),
+                      action: isEdit ? 'edit' : 'create',
+                      entityType: 'Sale',
+                      summary: `${isEdit ? 'Edited' : 'Recorded'} sale to ${salesList[0].customerName} (${salesList.length} item${salesList.length > 1 ? 's' : ''}, ${sumPrice})`,
+                    },
+                  ],
+                };
+              },
+              removedIds.length > 0 ? removedIds : undefined
+            );
             setSelectedMonth(salesList[0].date.slice(0, 7));
           }}
           onDeleteSale={(saleId: string) => {
@@ -1215,7 +1293,8 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
-          onEnsureInvoiceNumber={handleEnsureInvoiceNumber}
+          onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
+          onUpdateProfilePatch={handleUpdateProfilePatch}
           onDismissOutOfStockReminder={(productId: string) => {
             mutateLedger((prev) => {
               const cur = prev.profile.dismissedOutOfStockIds || [];
@@ -1240,60 +1319,93 @@ export default function App() {
               email?: string;
               address?: string;
               addressType?: PartyAddressType;
-            }
+            },
+            replacedIds?: string[]
           ) => {
             if (purchaseList.length === 0) return;
-            mutateLedger((prev) => {
-              const existingProdIds = new Set(prev.products.map((pr) => pr.id));
-              const mergedProducts = [...prev.products];
-              for (const np of newProducts) {
-                if (!existingProdIds.has(np.id)) {
-                  mergedProducts.push(np);
-                  existingProdIds.add(np.id);
+            const replaceList =
+              replacedIds && replacedIds.length > 0
+                ? replacedIds
+                : isEdit
+                ? [purchaseList[0].id]
+                : [];
+            const replaceSet = new Set(replaceList);
+            const newIdsSet = new Set(purchaseList.map((p) => p.id));
+            const removedIds = replaceList.filter((id) => !newIdsSet.has(id));
+            const removedSet = new Set(removedIds);
+
+            mutateLedger(
+              (prev) => {
+                const existingProdIds = new Set(prev.products.map((pr) => pr.id));
+                const mergedProducts = [...prev.products];
+                for (const np of newProducts) {
+                  if (!existingProdIds.has(np.id)) {
+                    mergedProducts.push(np);
+                    existingProdIds.add(np.id);
+                  }
                 }
-              }
 
-              let nextPurchases = prev.purchases;
-              if (isEdit && purchaseList.length === 1) {
-                const updatedPurchase = purchaseList[0];
-                nextPurchases = prev.purchases.map((p) =>
-                  p.id === updatedPurchase.id ? updatedPurchase : p
+                let nextPurchases: PurchaseTransaction[];
+                if (isEdit && replaceSet.size > 0) {
+                  const firstIdx = prev.purchases.findIndex((p) => replaceSet.has(p.id));
+                  const remaining = prev.purchases.filter((p) => !replaceSet.has(p.id));
+                  if (firstIdx >= 0) {
+                    const insertAt = prev.purchases
+                      .slice(0, firstIdx)
+                      .filter((p) => !replaceSet.has(p.id)).length;
+                    nextPurchases = [
+                      ...remaining.slice(0, insertAt),
+                      ...purchaseList,
+                      ...remaining.slice(insertAt),
+                    ];
+                  } else {
+                    nextPurchases = [...remaining, ...purchaseList];
+                  }
+                } else {
+                  nextPurchases = [...prev.purchases, ...purchaseList];
+                }
+
+                const nextSettlements =
+                  removedSet.size > 0
+                    ? prev.settlements.filter(
+                        (st) => !(st.kind === 'ap' && removedSet.has(st.referenceId))
+                      )
+                    : prev.settlements;
+
+                const restockedIds = new Set(purchaseList.map((p) => p.productId));
+                const nextDismissed = (prev.profile.dismissedOutOfStockIds || []).filter(
+                  (id) => !restockedIds.has(id)
                 );
-              } else {
-                nextPurchases = [...prev.purchases, ...purchaseList];
-              }
 
-              const restockedIds = new Set(purchaseList.map((p) => p.productId));
-              const nextDismissed = (prev.profile.dismissedOutOfStockIds || []).filter(
-                (id) => !restockedIds.has(id)
-              );
+                const nextSavedSuppliers = supplierInfo
+                  ? upsertSavedParty(prev.savedSuppliers, 'supplier', supplierInfo)
+                  : prev.savedSuppliers;
+                const sumPrice = round2(purchaseList.reduce((acc, p) => acc + p.totalPrice, 0));
 
-              const nextSavedSuppliers = supplierInfo
-                ? upsertSavedParty(prev.savedSuppliers, 'supplier', supplierInfo)
-                : prev.savedSuppliers;
-              const sumPrice = round2(purchaseList.reduce((acc, p) => acc + p.totalPrice, 0));
-
-              return {
-                ...prev,
-                profile: {
-                  ...prev.profile,
-                  dismissedOutOfStockIds: nextDismissed,
-                },
-                products: mergedProducts,
-                purchases: nextPurchases,
-                savedSuppliers: nextSavedSuppliers,
-                auditLog: [
-                  ...prev.auditLog,
-                  {
-                    id: `aud_${Date.now()}`,
-                    timestamp: new Date().toISOString(),
-                    action: isEdit ? 'edit' : 'create',
-                    entityType: 'Purchase',
-                    summary: `${isEdit ? 'Edited' : 'Recorded'} purchase from ${purchaseList[0].supplierName} (${purchaseList.length} item${purchaseList.length > 1 ? 's' : ''}, ${sumPrice})`,
+                return {
+                  ...prev,
+                  profile: {
+                    ...prev.profile,
+                    dismissedOutOfStockIds: nextDismissed,
                   },
-                ],
-              };
-            });
+                  products: mergedProducts,
+                  purchases: nextPurchases,
+                  settlements: nextSettlements,
+                  savedSuppliers: nextSavedSuppliers,
+                  auditLog: [
+                    ...prev.auditLog,
+                    {
+                      id: `aud_${Date.now()}`,
+                      timestamp: new Date().toISOString(),
+                      action: isEdit ? 'edit' : 'create',
+                      entityType: 'Purchase',
+                      summary: `${isEdit ? 'Edited' : 'Recorded'} purchase from ${purchaseList[0].supplierName} (${purchaseList.length} item${purchaseList.length > 1 ? 's' : ''}, ${sumPrice})`,
+                    },
+                  ],
+                };
+              },
+              removedIds.length > 0 ? removedIds : undefined
+            );
             setSelectedMonth(purchaseList[0].date.slice(0, 7));
           }}
           onDeletePurchase={(purchaseId: string) => {

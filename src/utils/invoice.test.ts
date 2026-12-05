@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import {
   buildConsolidatedInvoices,
   buildInvoicePdfFileName,
+  computeInvoiceContentHash,
   findConsolidatedInvoiceForRow,
   getOrAssignInvoiceNumber,
   makeInvoiceGroupKey,
   paginateInvoiceItems,
+  recordInvoicePreviewOrExport,
 } from './invoice';
 import { createEmptyLedger } from './demoSeed';
 
@@ -259,4 +261,83 @@ test('Aggregates split payments, other MFS, AR/AP credit, and expected receive/p
   assert.equal(purInv.paymentSummary.credit, 1000);
   assert.deepEqual(purInv.paymentSummary.expectedDates, ['2026-12-20']);
 });
+
+test('Detects order edits via contentHash and marks regenerated invoice as Revised cleanly', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.products = [
+    { id: 'p1', name: 'Shagun Door', unit: 'Piece', createdAt: '2026-12-01T00:00:00Z' },
+  ];
+  ledger.sales = [
+    {
+      id: 's1',
+      customerName: 'Abdul Karim',
+      date: '2026-12-02',
+      productId: 'p1',
+      quantity: 2,
+      totalPrice: 10000,
+      payments: { cash: 10000, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-12-02T09:00:00Z',
+      updatedAt: '2026-12-02T09:00:00Z',
+    },
+  ];
+
+  const inv1 = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  const hash1 = computeInvoiceContentHash(inv1);
+  assert.equal(hash1.length, 16);
+
+  const firstGen = recordInvoicePreviewOrExport(
+    ledger.invoiceRegistry,
+    'sale',
+    inv1.groupKey,
+    hash1,
+    '2026-12-02T09:05:00Z'
+  );
+  assert.equal(firstGen.invoiceNumber, 'INV-S-0001');
+  assert.equal(firstGen.revisionCount, 0);
+  assert.equal(firstGen.isRevised, false);
+  assert.equal(firstGen.changed, true);
+
+  // Re-opening unchanged order does NOT mark Revised
+  const repeatGen = recordInvoicePreviewOrExport(
+    firstGen.registry,
+    'sale',
+    inv1.groupKey,
+    hash1,
+    '2026-12-02T09:06:00Z'
+  );
+  assert.equal(repeatGen.revisionCount, 0);
+  assert.equal(repeatGen.isRevised, false);
+  assert.equal(repeatGen.changed, false);
+
+  // Edit quantity/price in ledger
+  ledger.invoiceRegistry = repeatGen.registry;
+  ledger.sales[0] = {
+    ...ledger.sales[0],
+    quantity: 3,
+    totalPrice: 15000,
+    payments: { cash: 10000, bank: 0, bkash: 0, otherMfs: {}, credit: 5000 },
+    expectedCollectionDate: '2026-12-20',
+  };
+
+  // Even before recording again, consolidated invoice flags isRevised: true
+  const invEdited = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  assert.equal(invEdited.isRevised, true);
+  assert.equal(invEdited.revisionCount, 1);
+
+  const hash2 = computeInvoiceContentHash(invEdited);
+  assert.notEqual(hash2, hash1);
+
+  const secondGen = recordInvoicePreviewOrExport(
+    ledger.invoiceRegistry,
+    'sale',
+    invEdited.groupKey,
+    hash2,
+    '2026-12-02T09:10:00Z'
+  );
+  assert.equal(secondGen.invoiceNumber, 'INV-S-0001');
+  assert.equal(secondGen.revisionCount, 1);
+  assert.equal(secondGen.isRevised, true);
+  assert.equal(secondGen.changed, true);
+});
+
 

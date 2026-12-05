@@ -27,6 +27,7 @@ import { t } from '../utils/i18n';
 import { AccountsEZBannerLogo, AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents } from './BrandDecoration';
+import { DismissibleOverlay } from './DismissibleOverlay';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
@@ -349,7 +350,12 @@ export const AppShell: React.FC<Props> = ({
 
       {/* Mobile "More" Drawer */}
       {moreOpen && (
-        <div className="no-print lg:hidden fixed inset-0 z-50 bg-black/50 flex items-end">
+        <DismissibleOverlay
+          variant="drawer-bottom"
+          onClose={() => setMoreOpen(false)}
+          overlayClassName="no-print lg:hidden"
+          ariaLabel={t('more', lang)}
+        >
           <div className="w-full rounded-t-3xl bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] p-5 max-h-[82vh] overflow-y-auto">
             <div className="w-10 h-1.5 bg-[var(--border-hairline)] rounded-full mx-auto mb-4" />
             <div className="flex items-start justify-between mb-4 gap-3">
@@ -467,7 +473,7 @@ export const AppShell: React.FC<Props> = ({
               </button>
             </div>
           </div>
-        </div>
+        </DismissibleOverlay>
       )}
     </div>
   );

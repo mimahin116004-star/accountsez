@@ -1,4 +1,9 @@
 import type { InvoiceRegistry, InvoiceRegistryEntry, LedgerData } from '../types/ledger.ts';
+import {
+  clampSignaturePosition,
+  sanitizeCustomBilingualPairs,
+  sanitizeImageDataUrl,
+} from './imageAssets.ts';
 import { createEmptyInvoiceRegistry } from './invoice.ts';
 import { normalizeFontSize, normalizeFontStyle } from './typography.ts';
 
@@ -93,10 +98,20 @@ export function sanitizeInvoiceRegistry(reg?: LedgerData['invoiceRegistry']): In
         typeof entry.invoiceNumber === 'string' &&
         entry.invoiceNumber.trim() !== ''
       ) {
-        cleanEntries[key] = {
+        const cleanEntry: InvoiceRegistryEntry = {
           invoiceNumber: entry.invoiceNumber.trim(),
           createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : '',
         };
+        if (typeof entry.contentHash === 'string' && entry.contentHash.trim()) {
+          cleanEntry.contentHash = entry.contentHash.trim().slice(0, 128);
+        }
+        if (typeof entry.revisionCount === 'number' && Number.isFinite(entry.revisionCount)) {
+          cleanEntry.revisionCount = Math.max(0, Math.floor(entry.revisionCount));
+        }
+        if (typeof entry.updatedAt === 'string' && entry.updatedAt.trim()) {
+          cleanEntry.updatedAt = entry.updatedAt.trim().slice(0, 64);
+        }
+        cleanEntries[key] = cleanEntry;
       }
     }
   }
@@ -114,12 +129,22 @@ export function sanitizeInvoiceRegistry(reg?: LedgerData['invoiceRegistry']): In
  */
 export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
   const rawProfile = rawLedger.profile || ({} as LedgerData['profile']);
+  const safeLogo = sanitizeImageDataUrl(rawProfile.logoPngDataUrl);
+  const safeSignature = sanitizeImageDataUrl(rawProfile.signaturePngDataUrl);
+  const safeSigPos = rawProfile.signaturePosition
+    ? clampSignaturePosition(rawProfile.signaturePosition)
+    : undefined;
+  const safeCustomPairs = sanitizeCustomBilingualPairs(rawProfile.customBilingualPairs);
   return {
     ...rawLedger,
     profile: {
       ...rawProfile,
       businessName: typeof rawProfile.businessName === 'string' ? rawProfile.businessName : '',
       phone: typeof rawProfile.phone === 'string' ? rawProfile.phone : '',
+      ...(safeLogo ? { logoPngDataUrl: safeLogo } : {}),
+      ...(safeSignature ? { signaturePngDataUrl: safeSignature } : {}),
+      ...(safeSigPos ? { signaturePosition: safeSigPos } : {}),
+      ...(safeCustomPairs.length > 0 ? { customBilingualPairs: safeCustomPairs } : {}),
       mfsAccounts: Array.isArray(rawProfile.mfsAccounts) ? rawProfile.mfsAccounts : [],
       language: rawProfile.language === 'bn' ? 'bn' : 'en',
       theme: ['emerald', 'indigo', 'amber', 'slate'].includes(rawProfile.theme)
@@ -275,13 +300,26 @@ function mergeInvoiceRegistries(
 ): InvoiceRegistry {
   const safeServer = sanitizeInvoiceRegistry(serverReg);
   const safeClient = sanitizeInvoiceRegistry(clientReg);
+  const mergedEntries: Record<string, InvoiceRegistryEntry> = { ...safeServer.entries };
+  for (const [key, clientEntry] of Object.entries(safeClient.entries)) {
+    const serverEntry = mergedEntries[key];
+    if (!serverEntry) {
+      mergedEntries[key] = clientEntry;
+      continue;
+    }
+    const serverRev = serverEntry.revisionCount || 0;
+    const clientRev = clientEntry.revisionCount || 0;
+    const serverUpd = serverEntry.updatedAt || serverEntry.createdAt || '';
+    const clientUpd = clientEntry.updatedAt || clientEntry.createdAt || '';
+    mergedEntries[key] =
+      clientRev > serverRev || (clientRev === serverRev && clientUpd >= serverUpd)
+        ? clientEntry
+        : serverEntry;
+  }
   return {
     salesSeq: Math.max(safeServer.salesSeq, safeClient.salesSeq),
     purchasesSeq: Math.max(safeServer.purchasesSeq, safeClient.purchasesSeq),
-    entries: {
-      ...safeServer.entries,
-      ...safeClient.entries,
-    },
+    entries: mergedEntries,
   };
 }
 
@@ -297,9 +335,20 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
   const hasProfileAddress = typeof clean.profile?.address === 'string';
   const cleanEmail = hasProfileEmail ? String(clean.profile.email).trim().slice(0, 160) : '';
   const cleanAddress = hasProfileAddress ? String(clean.profile.address).trim().slice(0, 300) : '';
+  const cleanLogo = sanitizeImageDataUrl(clean.profile?.logoPngDataUrl);
+  const cleanSignature = sanitizeImageDataUrl(clean.profile?.signaturePngDataUrl);
+  const cleanSigPos = clean.profile?.signaturePosition
+    ? clampSignaturePosition(clean.profile.signaturePosition)
+    : undefined;
+  const cleanCustomPairs = sanitizeCustomBilingualPairs(clean.profile?.customBilingualPairs);
+
   const cleanProfileBase = { ...clean.profile };
   delete cleanProfileBase.email;
   delete cleanProfileBase.address;
+  delete cleanProfileBase.logoPngDataUrl;
+  delete cleanProfileBase.signaturePngDataUrl;
+  delete cleanProfileBase.signaturePosition;
+  delete cleanProfileBase.customBilingualPairs;
 
   const constructed: LedgerData = {
     ...clean,
@@ -309,6 +358,10 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       phone: String(clean.profile?.phone ?? '').slice(0, 40),
       ...(hasProfileEmail ? { email: cleanEmail } : {}),
       ...(hasProfileAddress ? { address: cleanAddress } : {}),
+      ...(cleanLogo ? { logoPngDataUrl: cleanLogo } : {}),
+      ...(cleanSignature ? { signaturePngDataUrl: cleanSignature } : {}),
+      ...(cleanSigPos ? { signaturePosition: cleanSigPos } : {}),
+      ...(cleanCustomPairs.length > 0 ? { customBilingualPairs: cleanCustomPairs } : {}),
       language: clean.profile?.language === 'bn' ? 'bn' : 'en',
       theme: ['emerald', 'indigo', 'amber', 'slate'].includes(clean.profile?.theme)
         ? clean.profile.theme
