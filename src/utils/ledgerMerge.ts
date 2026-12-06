@@ -1,5 +1,6 @@
 import type { InvoiceRegistry, InvoiceRegistryEntry, LedgerData } from '../types/ledger.ts';
 import {
+  clampImageScale,
   clampSignaturePosition,
   sanitizeCustomBilingualPairs,
   sanitizeImageDataUrl,
@@ -134,6 +135,16 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
   const safeSigPos = rawProfile.signaturePosition
     ? clampSignaturePosition(rawProfile.signaturePosition)
     : undefined;
+  const rawLogoScale = rawProfile.logoScale;
+  const rawSigScale = rawProfile.signatureScale;
+  const safeLogoScale =
+    typeof rawLogoScale === 'number' && Number.isFinite(rawLogoScale)
+      ? clampImageScale(rawLogoScale)
+      : undefined;
+  const safeSignatureScale =
+    typeof rawSigScale === 'number' && Number.isFinite(rawSigScale)
+      ? clampImageScale(rawSigScale)
+      : undefined;
   const safeCustomPairs = sanitizeCustomBilingualPairs(rawProfile.customBilingualPairs);
   return {
     ...rawLedger,
@@ -142,8 +153,10 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       businessName: typeof rawProfile.businessName === 'string' ? rawProfile.businessName : '',
       phone: typeof rawProfile.phone === 'string' ? rawProfile.phone : '',
       ...(safeLogo ? { logoPngDataUrl: safeLogo } : {}),
+      ...(safeLogoScale !== undefined ? { logoScale: safeLogoScale } : {}),
       ...(safeSignature ? { signaturePngDataUrl: safeSignature } : {}),
       ...(safeSigPos ? { signaturePosition: safeSigPos } : {}),
+      ...(safeSignatureScale !== undefined ? { signatureScale: safeSignatureScale } : {}),
       ...(safeCustomPairs.length > 0 ? { customBilingualPairs: safeCustomPairs } : {}),
       mfsAccounts: Array.isArray(rawProfile.mfsAccounts) ? rawProfile.mfsAccounts : [],
       language: rawProfile.language === 'bn' ? 'bn' : 'en',
@@ -168,7 +181,20 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
         ? rawProfile.dismissedOutOfStockIds
         : [],
     },
-    products: Array.isArray(rawLedger.products) ? rawLedger.products : [],
+    products: Array.isArray(rawLedger.products)
+      ? rawLedger.products.map((p) => {
+          const cleanGroupKey =
+            typeof p?.groupKey === 'string' && p.groupKey.trim()
+              ? p.groupKey.trim().slice(0, 80)
+              : undefined;
+          if (!cleanGroupKey) {
+            const copy = { ...p };
+            delete copy.groupKey;
+            return copy;
+          }
+          return { ...p, groupKey: cleanGroupKey };
+        })
+      : [],
     openingBalances: isPlainObject(rawLedger.openingBalances)
       ? rawLedger.openingBalances
       : {
@@ -340,14 +366,25 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
   const cleanSigPos = clean.profile?.signaturePosition
     ? clampSignaturePosition(clean.profile.signaturePosition)
     : undefined;
+  const cleanLogoScale =
+    typeof clean.profile?.logoScale === 'number' && Number.isFinite(clean.profile.logoScale)
+      ? clampImageScale(clean.profile.logoScale)
+      : undefined;
+  const cleanSignatureScale =
+    typeof clean.profile?.signatureScale === 'number' &&
+    Number.isFinite(clean.profile.signatureScale)
+      ? clampImageScale(clean.profile.signatureScale)
+      : undefined;
   const cleanCustomPairs = sanitizeCustomBilingualPairs(clean.profile?.customBilingualPairs);
 
   const cleanProfileBase = { ...clean.profile };
   delete cleanProfileBase.email;
   delete cleanProfileBase.address;
   delete cleanProfileBase.logoPngDataUrl;
+  delete cleanProfileBase.logoScale;
   delete cleanProfileBase.signaturePngDataUrl;
   delete cleanProfileBase.signaturePosition;
+  delete cleanProfileBase.signatureScale;
   delete cleanProfileBase.customBilingualPairs;
 
   const constructed: LedgerData = {
@@ -359,8 +396,10 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       ...(hasProfileEmail ? { email: cleanEmail } : {}),
       ...(hasProfileAddress ? { address: cleanAddress } : {}),
       ...(cleanLogo ? { logoPngDataUrl: cleanLogo } : {}),
+      ...(cleanLogoScale !== undefined ? { logoScale: cleanLogoScale } : {}),
       ...(cleanSignature ? { signaturePngDataUrl: cleanSignature } : {}),
       ...(cleanSigPos ? { signaturePosition: cleanSigPos } : {}),
+      ...(cleanSignatureScale !== undefined ? { signatureScale: cleanSignatureScale } : {}),
       ...(cleanCustomPairs.length > 0 ? { customBilingualPairs: cleanCustomPairs } : {}),
       language: clean.profile?.language === 'bn' ? 'bn' : 'en',
       theme: ['emerald', 'indigo', 'amber', 'slate'].includes(clean.profile?.theme)
@@ -373,7 +412,18 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
         ? clean.profile.dismissedOutOfStockIds.filter((id): id is string => typeof id === 'string').slice(-500)
         : [],
     },
-    products: (clean.products || []).slice(0, 2000),
+    products: (clean.products || []).slice(0, 2000).map((p) => {
+      const cleanGroupKey =
+        typeof p?.groupKey === 'string' && p.groupKey.trim()
+          ? p.groupKey.trim().slice(0, 80)
+          : undefined;
+      if (!cleanGroupKey) {
+        const copy = { ...p };
+        delete copy.groupKey;
+        return copy;
+      }
+      return { ...p, groupKey: cleanGroupKey };
+    }),
     openingInventory: (clean.openingInventory || []).slice(0, 2000),
     sales: (clean.sales || []).slice(-5000),
     purchases: (clean.purchases || []).slice(-5000),

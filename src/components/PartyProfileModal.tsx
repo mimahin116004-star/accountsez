@@ -1,11 +1,16 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Building2, Phone, User, X } from 'lucide-react';
 import type { Language, LedgerData } from '../types/ledger';
-import { buildPartyLedgerStatement, ComputedLedgerState } from '../utils/accounting';
+import {
+  buildPartyLedgerStatement,
+  buildPartyProfileSummary,
+  ComputedLedgerState,
+} from '../utils/accounting';
 import { toBanglaDigits } from '../utils/banglaInput';
 import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName, t } from '../utils/i18n';
+import { getUnitDisplayLabel } from '../utils/units';
 import { CardBrushAccents } from './BrandDecoration';
 import { DismissibleOverlay } from './DismissibleOverlay';
 
@@ -26,12 +31,39 @@ export const PartyProfileModal: React.FC<Props> = ({
   lang,
   onClose,
 }) => {
-  void ledgerState;
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'purchase' | 'sale'>('all');
 
   const statement = useMemo(
     () => buildPartyLedgerStatement(ledger, role, partyName),
     [ledger, role, partyName]
   );
+
+  const profileSummary = useMemo(
+    () => buildPartyProfileSummary(ledger, ledgerState, role, partyName),
+    [ledger, ledgerState, role, partyName]
+  );
+
+  const buySellRecords = useMemo(
+    () =>
+      profileSummary.records.filter(
+        (r) => r.kind === 'purchase' || r.kind === 'sale'
+      ),
+    [profileSummary.records]
+  );
+
+  const buyCount = useMemo(
+    () => buySellRecords.filter((r) => r.kind === 'purchase').length,
+    [buySellRecords]
+  );
+  const sellCount = useMemo(
+    () => buySellRecords.filter((r) => r.kind === 'sale').length,
+    [buySellRecords]
+  );
+
+  const filteredBuySellRecords = useMemo(() => {
+    if (historyFilter === 'all') return buySellRecords;
+    return buySellRecords.filter((r) => r.kind === historyFilter);
+  }, [buySellRecords, historyFilter]);
 
   const isSupplier = role === 'supplier';
   const mfsAccounts = ledger.profile.mfsAccounts || [];
@@ -130,45 +162,182 @@ export const PartyProfileModal: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Clean Top Summary Card (3 Essential Figures Only) */}
+        {/* Clean Top Summary Card */}
         <div
           data-testid="party-summary-card"
-          className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+          className="p-4 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] space-y-2.5"
         >
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3">
-            <div className="text-xs font-medium text-[var(--text-secondary)]">{billedLabel}</div>
-            <div className="mt-1 text-base font-semibold font-mono-num text-[var(--text-primary)]">
-              {formatBDT(statement.totalBilled, lang)}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3">
+              <div className="text-xs font-medium text-[var(--text-secondary)]">{billedLabel}</div>
+              <div className="mt-1 text-base font-semibold font-mono-num text-[var(--text-primary)]">
+                {formatBDT(statement.totalBilled, lang)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3">
+              <div className="text-xs font-medium text-[var(--text-secondary)]">{settledLabel}</div>
+              <div className="mt-1 text-base font-semibold font-mono-num text-emerald-700">
+                {formatBDT(statement.totalSettled, lang)}
+              </div>
+            </div>
+
+            <div className="rounded-xl border-2 border-amber-400/80 bg-amber-50/70 px-4 py-3">
+              <div className="text-xs font-bold text-amber-900">{netDueLabel}</div>
+              <div className="mt-1 text-lg font-extrabold font-mono-num text-amber-950">
+                {formatBDT(statement.netDue, lang)}
+              </div>
             </div>
           </div>
 
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 px-4 py-3">
-            <div className="text-xs font-medium text-[var(--text-secondary)]">{settledLabel}</div>
-            <div className="mt-1 text-base font-semibold font-mono-num text-emerald-700">
-              {formatBDT(statement.totalSettled, lang)}
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30 px-3.5 py-2 flex items-center justify-between gap-2">
+              <span className="font-medium text-[var(--text-secondary)]">
+                {lang === 'bn' ? 'মোট ক্রয় (Buy)' : 'Total Bought (Purchases)'}
+              </span>
+              <span className="font-mono-num font-bold text-blue-700">
+                {formatBDT(profileSummary.totalPurchases, lang)}
+              </span>
             </div>
-          </div>
-
-          <div className="rounded-xl border-2 border-amber-400/80 bg-amber-50/70 px-4 py-3">
-            <div className="text-xs font-bold text-amber-900">{netDueLabel}</div>
-            <div className="mt-1 text-lg font-extrabold font-mono-num text-amber-950">
-              {formatBDT(statement.netDue, lang)}
+            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/30 px-3.5 py-2 flex items-center justify-between gap-2">
+              <span className="font-medium text-[var(--text-secondary)]">
+                {lang === 'bn' ? 'মোট বিক্রয় (Sell)' : 'Total Sold (Sales)'}
+              </span>
+              <span className="font-mono-num font-bold text-emerald-700">
+                {formatBDT(profileSummary.totalSales, lang)}
+              </span>
             </div>
           </div>
         </div>
 
-        {/* Minimalist 4-Column Transaction History Table */}
-        <div className="flex-1 overflow-y-auto p-4">
-          <h4 className="text-xs font-bold text-[var(--text-secondary)] mb-2.5">
-            {lang === 'bn' ? 'লেনদেনের ইতিহাস' : 'Transaction History'} (
-            {formatNumber(statement.entries.length, lang)})
-          </h4>
+        {/* Buy & Sell History + Running-Balance Ledger Statement */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-5">
+          {/* Buy & Sell History */}
+          <div data-testid="party-buy-sell-history" className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold text-[var(--text-secondary)]">
+                {lang === 'bn' ? 'ক্রয় ও বিক্রয় ইতিহাস (Buy & Sell)' : 'Buy & Sell History'} (
+                {formatNumber(buySellRecords.length, lang)})
+              </h4>
+              <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[11px]">
+                {(
+                  [
+                    {
+                      id: 'all',
+                      label: lang === 'bn' ? `সব (${formatNumber(buySellRecords.length, lang)})` : `All (${buySellRecords.length})`,
+                    },
+                    {
+                      id: 'purchase',
+                      label: lang === 'bn' ? `ক্রয় (${formatNumber(buyCount, lang)})` : `Buy (${buyCount})`,
+                    },
+                    {
+                      id: 'sale',
+                      label: lang === 'bn' ? `বিক্রয় (${formatNumber(sellCount, lang)})` : `Sell (${sellCount})`,
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setHistoryFilter(tab.id)}
+                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                      historyFilter === tab.id
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-          {statement.entries.length === 0 ? (
-            <p className="py-8 text-center text-sm text-[var(--text-muted)]">
-              {lang === 'bn' ? 'কোনো লেনদেন পাওয়া যায়নি।' : 'No transactions recorded yet.'}
-            </p>
-          ) : (
+            {filteredBuySellRecords.length === 0 ? (
+              <p className="py-4 text-center text-xs text-[var(--text-muted)] border border-[var(--border-hairline)] rounded-xl">
+                {lang === 'bn' ? 'এই বিভাগে কোনো ক্রয় বা বিক্রয় রেকর্ড নেই।' : 'No buy or sell records match this filter.'}
+              </p>
+            ) : (
+              <div className="overflow-x-auto border border-[var(--border-hairline)] rounded-xl">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[var(--bg-subtle)] text-[var(--text-secondary)] border-b border-[var(--border-hairline)]">
+                      <th className="py-2 px-3 font-semibold">{t('date', lang)}</th>
+                      <th className="py-2 px-3 font-semibold">{lang === 'bn' ? 'ধরন' : 'Type'}</th>
+                      <th className="py-2 px-3 font-semibold">{t('goodsName', lang)}</th>
+                      <th className="py-2 px-3 font-semibold text-right">{t('quantity', lang)}</th>
+                      <th className="py-2 px-3 font-semibold text-right">{lang === 'bn' ? 'মোট মূল্য' : 'Total'}</th>
+                      <th className="py-2 px-3 font-semibold text-right">{lang === 'bn' ? 'বকেয়া' : 'Due'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
+                    {filteredBuySellRecords.map((rec) => {
+                      const isBuy = rec.kind === 'purchase';
+                      return (
+                        <tr key={rec.id} className="hover:bg-[var(--bg-subtle)]/40">
+                          <td className="py-2 px-3 font-mono-num whitespace-nowrap text-[var(--text-secondary)]">
+                            {formatDateDDMMYYYY(rec.date, lang)}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
+                                isBuy
+                                  ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              }`}
+                            >
+                              {isBuy
+                                ? lang === 'bn'
+                                  ? 'ক্রয় (Buy)'
+                                  : 'Buy'
+                                : lang === 'bn'
+                                ? 'বিক্রয় (Sell)'
+                                : 'Sell'}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 font-medium text-[var(--text-primary)]">
+                            {localizeLedgerText(rec.productName, lang, 'product')}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono-num whitespace-nowrap">
+                            {rec.quantity !== undefined
+                              ? `${formatNumber(rec.quantity, lang)} ${
+                                  rec.unit ? getUnitDisplayLabel(rec.unit, lang) : ''
+                                }`
+                              : '—'}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono-num font-semibold whitespace-nowrap">
+                            {formatBDT(rec.totalAmount, lang)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono-num whitespace-nowrap">
+                            {rec.outstandingAmount > 0 ? (
+                              <span className="font-semibold text-amber-800">
+                                {formatBDT(rec.outstandingAmount, lang)}
+                              </span>
+                            ) : (
+                              <span className="text-emerald-700 font-medium">
+                                {lang === 'bn' ? 'পরিশোধিত' : 'Settled'}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <h4 className="text-xs font-bold text-[var(--text-secondary)] mb-2.5">
+              {lang === 'bn' ? 'খতিয়ান বিবরণী (চলতি জের)' : 'Ledger Statement'} (
+              {formatNumber(statement.entries.length, lang)})
+            </h4>
+
+            {statement.entries.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[var(--text-muted)]">
+                {lang === 'bn' ? 'কোনো লেনদেন পাওয়া যায়নি।' : 'No transactions recorded yet.'}
+              </p>
+            ) : (
             <div className="overflow-x-auto border border-[var(--border-hairline)] rounded-xl">
               <table
                 data-testid="party-ledger-table"
@@ -283,7 +452,8 @@ export const PartyProfileModal: React.FC<Props> = ({
                 </tbody>
               </table>
             </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </DismissibleOverlay>

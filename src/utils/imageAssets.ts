@@ -5,7 +5,57 @@ export const DEFAULT_SIGNATURE_POSITION: SignaturePosition = {
   yPct: 86,
 };
 
+export const DEFAULT_IMAGE_SCALE = 100;
+export const MIN_IMAGE_SCALE = 50;
+export const MAX_IMAGE_SCALE = 180;
+
+export function clampImageScale(raw?: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) {
+    return DEFAULT_IMAGE_SCALE;
+  }
+  return Math.round(Math.min(MAX_IMAGE_SCALE, Math.max(MIN_IMAGE_SCALE, num)));
+}
+
+export function getScaledLogoDimensions(scale?: unknown): {
+  maxWidthPx: number;
+  maxHeightPx: number;
+} {
+  const pct = clampImageScale(scale) / 100;
+  return {
+    maxWidthPx: Math.round(140 * pct),
+    maxHeightPx: Math.round(52 * pct),
+  };
+}
+
+export function getScaledSignatureDimensions(scale?: unknown): {
+  maxWidthPx: number;
+  maxHeightPx: number;
+} {
+  const pct = clampImageScale(scale) / 100;
+  return {
+    maxWidthPx: Math.round(160 * pct),
+    maxHeightPx: Math.round(56 * pct),
+  };
+}
+
 export const MAX_IMAGE_DATA_URL_LENGTH = 180_000;
+
+const SUPPORTED_IMAGE_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'gif',
+  'bmp',
+  'svg',
+  'avif',
+  'heic',
+  'heif',
+  'ico',
+  'tif',
+  'tiff',
+]);
 
 export function clampSignaturePosition(
   pos?: Partial<SignaturePosition> | null
@@ -24,17 +74,41 @@ export function clampSignaturePosition(
   return { xPct, yPct };
 }
 
+function decodeBase64Safe(b64: string): string {
+  try {
+    if (typeof atob === 'function') {
+      return atob(b64);
+    }
+    if (typeof Buffer !== 'undefined') {
+      return Buffer.from(b64, 'base64').toString('utf8');
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 export function sanitizeImageDataUrl(raw?: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (trimmed.length > MAX_IMAGE_DATA_URL_LENGTH) return undefined;
-  if (
-    /^data:image\/(png|webp|jpeg);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
-  ) {
-    return trimmed;
+
+  const match =
+    /^data:image\/(png|webp|jpeg|jpg|gif|bmp|avif|x-icon|vnd\.microsoft\.icon|svg\+xml|heic|heif|tiff?);base64,([A-Za-z0-9+/=]+)$/i.exec(
+      trimmed
+    );
+  if (!match) return undefined;
+
+  const subtype = match[1].toLowerCase();
+  if (subtype === 'svg+xml') {
+    const decoded = decodeBase64Safe(match[2]);
+    if (!decoded || /<script|foreignobject|on\w+\s*=|javascript:/i.test(decoded)) {
+      return undefined;
+    }
   }
-  return undefined;
+
+  return trimmed;
 }
 
 export function sanitizeCustomBilingualPairs(
@@ -57,6 +131,13 @@ export function sanitizeCustomBilingualPairs(
   return out;
 }
 
+export function isSupportedImageFile(file: Pick<File, 'type' | 'name'>): boolean {
+  const mime = (file.type || '').toLowerCase().trim();
+  if (mime.startsWith('image/')) return true;
+  const ext = (file.name.split('.').pop() || '').toLowerCase().trim();
+  return SUPPORTED_IMAGE_EXTENSIONS.has(ext);
+}
+
 function loadImageFromFile(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -67,16 +148,28 @@ function loadImageFromFile(file: File): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      reject(new Error('Failed to decode PNG image'));
+      reject(new Error('Failed to decode image'));
     };
     img.src = objectUrl;
   });
 }
 
-function renderScaledPng(
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderScaledImage(
   img: HTMLImageElement,
   targetW: number,
-  targetH: number
+  targetH: number,
+  mimeType: 'image/png' | 'image/webp' | 'image/jpeg',
+  quality?: number,
+  opaqueBackground = false
 ): string {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(targetW));
@@ -86,18 +179,24 @@ function renderScaledPng(
     throw new Error('Canvas 2D context unavailable');
   }
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (opaqueBackground) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/png');
+  return quality !== undefined
+    ? canvas.toDataURL(mimeType, quality)
+    : canvas.toDataURL(mimeType);
 }
 
 /**
- * Validates and downscales a user-uploaded PNG file on a transparent canvas,
- * preserving alpha transparency while keeping the base64 PNG under Firestore's
- * document budget (`<= 180 KB`).
+ * Validates and safely downscales any browser-supported image file (PNG, JPG/JPEG,
+ * WEBP, GIF, BMP, SVG, AVIF, HEIC/HEIF, ICO, TIFF) while preserving transparency
+ * wherever possible and keeping the encoded Data URL within Firestore's document budget.
  */
-export async function processPngUpload(
+export async function processImageUpload(
   file: File,
   options?: {
     maxWidth?: number;
@@ -108,61 +207,130 @@ export async function processPngUpload(
   | { ok: true; dataUrl: string }
   | { ok: false; errorEn: string; errorBn: string }
 > {
-  const isPngMime = file.type.toLowerCase() === 'image/png';
-  const isPngExt = file.name.toLowerCase().endsWith('.png');
-  if (!isPngMime && !isPngExt) {
+  if (!isSupportedImageFile(file)) {
     return {
       ok: false,
-      errorEn: 'Please upload a valid PNG (.png) file with transparent or clean background.',
-      errorBn: 'অনুগ্রহ করে একটি সঠিক পিএনজি (.png) ফাইল আপলোড করুন।',
+      errorEn:
+        'Please upload a valid image file (PNG, JPG, JPEG, WEBP, GIF, BMP, SVG, etc.).',
+      errorBn:
+        'অনুগ্রহ করে একটি সঠিক ইমেজ ফাইল (PNG, JPG, JPEG, WEBP, GIF, SVG ইত্যাদি) আপলোড করুন।',
     };
   }
 
-  if (file.size > 8 * 1024 * 1024) {
+  if (file.size > 10 * 1024 * 1024) {
     return {
       ok: false,
-      errorEn: 'PNG file is too large (max 8 MB).',
-      errorBn: 'পিএনজি ফাইলটি অনেক বড় (সর্বোচ্চ ৮ মেগাবাইট)।',
+      errorEn: 'Image file is too large (max 10 MB).',
+      errorBn: 'ইমেজ ফাইলটি অনেক বড় (সর্বোচ্চ ১০ মেগাবাইট)।',
     };
   }
 
   const maxW = options?.maxWidth ?? 420;
   const maxH = options?.maxHeight ?? 180;
   const maxLen = options?.maxDataUrlLen ?? MAX_IMAGE_DATA_URL_LENGTH;
+  const isSvg =
+    file.type.toLowerCase() === 'image/svg+xml' ||
+    file.name.toLowerCase().endsWith('.svg');
 
   try {
     const img = await loadImageFromFile(file);
-    const naturalW = img.naturalWidth || img.width;
-    const naturalH = img.naturalHeight || img.height;
+    const naturalW = img.naturalWidth || img.width || (isSvg ? maxW : 0);
+    const naturalH = img.naturalHeight || img.height || (isSvg ? maxH : 0);
     if (!naturalW || !naturalH) {
+      if (isSvg) {
+        const rawSvgUrl = await readFileAsDataUrl(file);
+        const safeSvg = sanitizeImageDataUrl(rawSvgUrl);
+        if (safeSvg && safeSvg.length <= maxLen) {
+          return { ok: true, dataUrl: safeSvg };
+        }
+      }
       return {
         ok: false,
-        errorEn: 'Could not read image dimensions. Please choose another PNG.',
-        errorBn: 'ছবির মাপ পড়া যায়নি। অন্য একটি পিএনজি ফাইল বেছে নিন।',
+        errorEn: 'Could not read image dimensions. Please choose another image.',
+        errorBn: 'ছবির মাপ পড়া যায়নি। অনুগ্রহ করে অন্য একটি ইমেজ ফাইল বেছে নিন।',
       };
     }
 
     const baseScale = Math.min(1, maxW / naturalW, maxH / naturalH);
-    let dataUrl = '';
-    for (const factor of [1, 0.78, 0.6, 0.45, 0.32]) {
+
+    // 1. Prefer PNG first to preserve lossless edges and alpha transparency cleanly
+    for (const factor of [1, 0.78, 0.6, 0.45]) {
       const w = Math.max(24, Math.round(naturalW * baseScale * factor));
       const h = Math.max(16, Math.round(naturalH * baseScale * factor));
-      dataUrl = renderScaledPng(img, w, h);
-      if (dataUrl.length <= maxLen) {
-        return { ok: true, dataUrl };
+      const pngUrl = renderScaledImage(img, w, h, 'image/png');
+      if (pngUrl.length <= maxLen) {
+        return { ok: true, dataUrl: pngUrl };
+      }
+    }
+
+    // 2. Fall back to WebP (preserves transparency) for detailed raster photos
+    for (const [factor, quality] of [
+      [1, 0.86],
+      [0.82, 0.76],
+      [0.65, 0.68],
+      [0.48, 0.6],
+    ] as const) {
+      const w = Math.max(24, Math.round(naturalW * baseScale * factor));
+      const h = Math.max(16, Math.round(naturalH * baseScale * factor));
+      const webpUrl = renderScaledImage(img, w, h, 'image/webp', quality);
+      if (webpUrl.startsWith('data:image/webp;') && webpUrl.length <= maxLen) {
+        return { ok: true, dataUrl: webpUrl };
+      }
+    }
+
+    // 3. Final JPEG fallback on clean white backdrop for high-entropy photos
+    for (const [factor, quality] of [
+      [1, 0.84],
+      [0.8, 0.72],
+      [0.6, 0.62],
+    ] as const) {
+      const w = Math.max(24, Math.round(naturalW * baseScale * factor));
+      const h = Math.max(16, Math.round(naturalH * baseScale * factor));
+      const jpegUrl = renderScaledImage(img, w, h, 'image/jpeg', quality, true);
+      if (jpegUrl.length <= maxLen) {
+        return { ok: true, dataUrl: jpegUrl };
+      }
+    }
+
+    // 4. Compact safe SVG fallback if SVG raster exceeded threshold
+    if (isSvg) {
+      const rawSvgUrl = await readFileAsDataUrl(file);
+      const safeSvg = sanitizeImageDataUrl(rawSvgUrl);
+      if (safeSvg && safeSvg.length <= maxLen) {
+        return { ok: true, dataUrl: safeSvg };
       }
     }
 
     return {
       ok: false,
-      errorEn: 'PNG image could not be compressed small enough for cloud storage. Use a simpler PNG.',
-      errorBn: 'ছবিটি ক্লাউড স্টোরেজের জন্য যথেষ্ট ছোট করা যায়নি। অনুগ্রহ করে হালকা পিএনজি ব্যবহার করুন।',
+      errorEn:
+        'Image could not be compressed small enough for cloud storage. Please use a lighter image.',
+      errorBn:
+        'ছবিটি ক্লাউড স্টোরেজের জন্য যথেষ্ট ছোট করা যায়নি। অনুগ্রহ করে তুলনামূলক হালকা ইমেজ ব্যবহার করুন।',
     };
   } catch {
+    if (isSvg) {
+      try {
+        const rawSvgUrl = await readFileAsDataUrl(file);
+        const safeSvg = sanitizeImageDataUrl(rawSvgUrl);
+        if (safeSvg && safeSvg.length <= maxLen) {
+          return { ok: true, dataUrl: safeSvg };
+        }
+      } catch {
+        // fall through to standard error
+      }
+    }
     return {
       ok: false,
-      errorEn: 'Unable to read this PNG image. Please try another file.',
-      errorBn: 'এই পিএনজি ছবিটি পড়া যায়নি। অনুগ্রহ করে অন্য একটি ফাইল ব্যবহার করুন।',
+      errorEn:
+        'Unable to read this image format in your browser. Please try PNG, JPG, WEBP, or SVG.',
+      errorBn:
+        'আপনার ব্রাউজারে এই ইমেজ ফাইলটি পড়া যায়নি। অনুগ্রহ করে PNG, JPG, WEBP বা SVG ব্যবহার করুন।',
     };
   }
 }
+
+/**
+ * Backward-compatible alias — now accepts any valid image format (`image/*`).
+ */
+export const processPngUpload = processImageUpload;

@@ -24,12 +24,14 @@ export function containsEnglishLetters(value: string): boolean {
  * Allowed characters in strict Bangla Mode text/search fields:
  * - Bangla Unicode block: \u0980-\u09FF (includes letters, vowel signs, hasanta, ০-৯, ৳, etc.)
  * - Devanagari Danda / Double Danda used by Avro, Ridmik, and Gboard: \u0964-\u0965 (।, ॥)
- * - Whitespace: \s
- * - Standard punctuation & common ledger symbols: .,;:!?'"()[]{}<>/-+*=%@#&_—–~|
- *   (plus backslash \)
+ * - Phonetic/mobile keyboard joiners used for Bangla ligatures (e.g. র‍্যা, ত্‍): \u200C (ZWNJ), \u200D (ZWJ)
+ * - Whitespace & non-breaking space: \s, \u00A0
+ * - Standard & typographic punctuation & common ledger symbols
  */
 const ALLOWED_BANGLA_CHAR_RE =
-  /[\u0980-\u09FF\u0964\u0965\s.,;:!?'"()[\]{}<>/\\+\-*%@#&_—–~|=]/;
+  /[\u0980-\u09FF\u0964\u0965\u200C\u200D\s\u00A0.,;:!?'"()[\]{}<>/\\+\-*%@#&_—–~|=‘’“”…·•]/;
+
+const INVISIBLE_FORMAT_CHAR_RE = /[\u200B\u200E\u200F\u2060\uFEFF]/;
 
 export interface BanglaSanitizeResult {
   value: string;
@@ -40,6 +42,7 @@ export interface BanglaSanitizeResult {
  * Sanitizes text for Strict Bangla Mode:
  * - Applies Unicode NFC normalization so composite characters (যুক্তবর্ণ) match reliably
  * - Converts any ASCII digits (0-9) to Bangla numerals (০-৯)
+ * - Preserves Avro/Ridmik/Gboard joiner characters (\u200C, \u200D) without false warnings
  * - Rejects English letters (A-Z, a-z) and non-Bangla script characters
  */
 export function sanitizeStrictBanglaText(raw: string): BanglaSanitizeResult {
@@ -52,8 +55,11 @@ export function sanitizeStrictBanglaText(raw: string): BanglaSanitizeResult {
       out += BANGLA_DIGITS[Number(ch)];
       continue;
     }
+    if (INVISIBLE_FORMAT_CHAR_RE.test(ch)) {
+      continue;
+    }
     if (ALLOWED_BANGLA_CHAR_RE.test(ch)) {
-      out += ch;
+      out += ch === '\u00A0' ? ' ' : ch;
       continue;
     }
     hadDisallowed = true;
@@ -80,8 +86,11 @@ export function sanitizeStrictBanglaPhone(raw: string): BanglaSanitizeResult {
       out += BANGLA_DIGITS[Number(ch)];
       continue;
     }
-    if (/[\u09E6-\u09EF\s+\-()]/.test(ch)) {
-      out += ch;
+    if (INVISIBLE_FORMAT_CHAR_RE.test(ch) || ch === '\u200C' || ch === '\u200D') {
+      continue;
+    }
+    if (/[\u09E6-\u09EF\s\u00A0+\-()]/.test(ch)) {
+      out += ch === '\u00A0' ? ' ' : ch;
       continue;
     }
     hadDisallowed = true;
@@ -97,11 +106,23 @@ export function isStrictBanglaTextValid(value: string): boolean {
   const nfc = normalizeBanglaNFC(value);
   if (containsEnglishLetters(nfc)) return false;
   for (const ch of nfc) {
+    if (INVISIBLE_FORMAT_CHAR_RE.test(ch)) continue;
     if (!ALLOWED_BANGLA_CHAR_RE.test(ch)) {
       return false;
     }
   }
   return true;
+}
+
+/**
+ * Flexible email validation supporting both standard Latin emails (user@domain.com)
+ * and Bangla-script / internationalized email addresses in Bangla Mode.
+ * Returns true for blank strings (let `required` check handle emptiness separately).
+ */
+export function isValidFlexibleEmail(email: string): boolean {
+  const trimmed = normalizeBanglaNFC(email).trim();
+  if (!trimmed) return true;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/u.test(trimmed);
 }
 
 export interface BanglaNumberSanitizeResult {
@@ -144,7 +165,7 @@ export function sanitizeStrictBanglaNumber(
       ascii += '-';
       continue;
     }
-    if (/\s/.test(ch)) {
+    if (/[\s\u00A0]/.test(ch) || INVISIBLE_FORMAT_CHAR_RE.test(ch) || ch === '\u200C' || ch === '\u200D') {
       continue;
     }
     hadDisallowed = true;

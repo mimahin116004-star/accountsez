@@ -3,7 +3,12 @@ import { toBanglaDigits } from './banglaInput';
 import { localizeLedgerText } from './bilingualEngine';
 import { formatDateDDMMYYYY } from './dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from './i18n';
-import { clampSignaturePosition, sanitizeImageDataUrl } from './imageAssets';
+import {
+  clampSignaturePosition,
+  getScaledLogoDimensions,
+  getScaledSignatureDimensions,
+  sanitizeImageDataUrl,
+} from './imageAssets';
 import {
   buildInvoicePdfFileName,
   ConsolidatedInvoice,
@@ -60,6 +65,8 @@ export async function downloadConsolidatedInvoicePdf(params: {
   lang: Language;
   revisionCount?: number;
   signaturePosition?: SignaturePosition;
+  logoScale?: number;
+  signatureScale?: number;
 }): Promise<string> {
   const { invoice, invoiceNumber, businessProfile, lang } = params;
   const isBn = lang === 'bn';
@@ -69,6 +76,10 @@ export async function downloadConsolidatedInvoicePdf(params: {
   const signaturePngDataUrl = sanitizeImageDataUrl(businessProfile.signaturePngDataUrl);
   const sigPos = clampSignaturePosition(
     params.signaturePosition ?? businessProfile.signaturePosition
+  );
+  const logoDims = getScaledLogoDimensions(params.logoScale ?? businessProfile.logoScale);
+  const sigDims = getScaledSignatureDimensions(
+    params.signatureScale ?? businessProfile.signatureScale
   );
 
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
@@ -287,7 +298,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
             <div style="display:flex;align-items:flex-start;gap:12px;max-width:60%;">
               ${
                 logoPngDataUrl
-                  ? `<img src="${escapeHtml(logoPngDataUrl)}" alt="${escapeHtml(businessName)}" style="max-height:56px;max-width:128px;object-fit:contain;flex-shrink:0;" />`
+                  ? `<img src="${escapeHtml(logoPngDataUrl)}" alt="${escapeHtml(businessName)}" style="max-height:${logoDims.maxHeightPx}px;max-width:${logoDims.maxWidthPx}px;object-fit:contain;flex-shrink:0;" />`
                   : ''
               }
               <div style="min-width:0;">
@@ -469,13 +480,34 @@ export async function downloadConsolidatedInvoicePdf(params: {
         isLastPage && signaturePngDataUrl
           ? `
             <div style="position:absolute;left:${sigPos.xPct}%;top:${sigPos.yPct}%;transform:translate(-50%,-50%);z-index:5;text-align:center;">
-              <img src="${escapeHtml(signaturePngDataUrl)}" alt="${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}" style="max-height:56px;max-width:175px;object-fit:contain;display:block;margin:0 auto;" />
+              <img src="${escapeHtml(signaturePngDataUrl)}" alt="${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}" style="max-height:${sigDims.maxHeightPx}px;max-width:${sigDims.maxWidthPx}px;object-fit:contain;display:block;margin:0 auto;" />
               <div style="margin-top:4px;padding-top:3px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
                 ${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
               </div>
             </div>
           `
           : '';
+
+      const counterPartySignatureHtml = isLastPage
+        ? `
+          <div style="margin-top:24px;display:flex;justify-content:flex-start;align-items:flex-end;">
+            <div style="width:190px;text-align:center;">
+              <div style="height:46px;"></div>
+              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
+                ${
+                  isBn
+                    ? isSale
+                      ? 'ক্রেতার স্বাক্ষর'
+                      : 'সরবরাহকারীর স্বাক্ষর'
+                    : isSale
+                    ? 'Customer Signature'
+                    : 'Supplier Signature'
+                }
+              </div>
+            </div>
+          </div>
+        `
+        : '';
 
       const pageEl = document.createElement('div');
       pageEl.style.position = 'relative';
@@ -510,20 +542,32 @@ export async function downloadConsolidatedInvoicePdf(params: {
           ${totalsHtml}
         </div>
         ${signatureHtml}
-        <div style="padding-top:12px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
-          <div>
-            ${isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ'}
+        <div>
+          ${counterPartySignatureHtml}
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
+            <div>
+              ${isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ'}
+            </div>
+            <div style="font-variant-numeric:tabular-nums;">${
+              isBn
+                ? `পৃষ্ঠা ${formatNumber(pageIdx + 1, 'bn')} / ${formatNumber(totalPages, 'bn')}`
+                : `Page ${pageIdx + 1} of ${totalPages}`
+            }</div>
           </div>
-          <div style="font-variant-numeric:tabular-nums;">${
-            isBn
-              ? `পৃষ্ঠা ${formatNumber(pageIdx + 1, 'bn')} / ${formatNumber(totalPages, 'bn')}`
-              : `Page ${pageIdx + 1} of ${totalPages}`
-          }</div>
         </div>
       `;
 
       mount.innerHTML = '';
       mount.appendChild(pageEl);
+
+      const imgs = Array.from(pageEl.querySelectorAll('img'));
+      if (imgs.length > 0) {
+        await Promise.all(
+          imgs.map((imgEl) =>
+            typeof imgEl.decode === 'function' ? imgEl.decode().catch(() => {}) : Promise.resolve()
+          )
+        );
+      }
 
       const canvas = await html2canvas(pageEl, {
         scale: 2,

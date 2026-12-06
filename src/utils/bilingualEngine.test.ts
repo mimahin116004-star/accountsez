@@ -124,3 +124,59 @@ test('arbitrary unseen phonetic names transliterate cleanly both ways', () => {
   const enBack = convertBanglaToEnglish('সালাম এন্টারপ্রাইজ', 'business');
   assert.equal(enBack, 'Salam Enterprise');
 });
+
+test('converts abbreviations, initialisms, and compact codes intelligently between EN and BN', () => {
+  // Mandatory SS / ss -> এস এস (not সস) and bidirectional phrase switching
+  assert.equal(localizeLedgerText('SS', 'bn', 'product'), 'এস এস');
+  assert.equal(localizeLedgerText('ss', 'bn', 'product'), 'এস এস');
+  assert.equal(localizeLedgerText('SS Pipe', 'bn', 'product'), 'এস এস পাইপ');
+  assert.equal(localizeLedgerText('ss pipe', 'bn', 'product'), 'এস এস পাইপ');
+  assert.equal(localizeLedgerText('এস এস পাইপ', 'en', 'product'), 'SS Pipe');
+  assert.equal(localizeLedgerText('এস এস', 'en', 'product'), 'SS');
+
+  // Common hardware/electrical/construction abbreviations
+  assert.equal(localizeLedgerText('GI Wire', 'bn', 'product'), 'জি আই তার');
+  assert.equal(localizeLedgerText('জি আই তার', 'en', 'product'), 'GI Wire');
+  assert.equal(localizeLedgerText('MS Rod', 'bn', 'product'), 'এম এস রড');
+  assert.equal(localizeLedgerText('এম এস রড', 'en', 'product'), 'MS Rod');
+  assert.equal(localizeLedgerText('PVC Pipe', 'bn', 'product'), 'পিভিসি পাইপ');
+  assert.equal(localizeLedgerText('পিভিসি পাইপ', 'en', 'product'), 'PVC Pipe');
+  assert.equal(localizeLedgerText('LED Bulb', 'bn', 'product'), 'এলইডি বাল্ব');
+
+  // Dotted initialisms and compact alphanumeric codes
+  assert.equal(localizeLedgerText('S.S. Gate', 'bn', 'product'), 'এস এস গেট');
+  assert.equal(localizeLedgerText('SS-304', 'bn', 'product'), 'এস এস-৩০৪');
+  assert.equal(localizeLedgerText('SS304', 'bn', 'product'), 'এস এস৩০৪');
+  assert.equal(localizeLedgerText('এস এস৩০৪', 'en', 'product'), 'SS304');
+  assert.equal(localizeLedgerText('A4', 'bn', 'product'), 'এ৪');
+  assert.equal(localizeLedgerText('এ৪', 'en', 'product'), 'A4');
+
+  // Unseen vowelless acronyms and space-triggered conversion
+  assert.equal(localizeLedgerText('RFL', 'bn', 'business'), 'আরএফএল');
+  assert.equal(localizeLedgerText('আরএফএল', 'en', 'business'), 'RFL');
+  assert.equal(localizeLedgerText('xyz', 'bn', 'generic'), 'এক্সওয়াইজেড');
+  assert.equal(localizeLedgerText('এক্স ওয়াই জেড', 'en', 'generic'), 'XYZ');
+
+  const gboardSs = convertTrailingEnglishWordOnSpace('SS', 'product');
+  assert.equal(gboardSs.nextValue, 'এস এস ');
+});
+
+test('converts personal honorifics and titles intelligently while preserving uppercase MD', () => {
+  assert.equal(localizeLedgerText('Mr. Ahmed', 'bn', 'person'), 'জনাব আহমেদ');
+  assert.equal(localizeLedgerText('জনাব আহমেদ', 'en', 'person'), 'Mr. Ahmed');
+
+  assert.equal(localizeLedgerText('Md. Rakib', 'bn', 'person'), 'মুহাম্মাদ রাকিব');
+  assert.equal(localizeLedgerText('মুহাম্মাদ রাকিব', 'en', 'person'), 'Md. Rakib');
+
+  assert.equal(localizeLedgerText('Mrs. Fatema', 'bn', 'person'), 'মিসেস ফাতেমা');
+  assert.equal(localizeLedgerText('মিসেস ফাতেমা', 'en', 'person'), 'Mrs. Fatema');
+
+  assert.equal(localizeLedgerText('Dr. Karim', 'bn', 'person'), 'ডা. করিম');
+  assert.equal(localizeLedgerText('ডা. করিম', 'en', 'person'), 'Dr. Karim');
+
+  assert.equal(localizeLedgerText('Prof. Rahman', 'bn', 'person'), 'অধ্যাপক রহমান');
+  assert.equal(localizeLedgerText('Engr. Hasan', 'bn', 'person'), 'প্রকৌশলী হাসান');
+
+  assert.equal(localizeLedgerText('MD', 'bn', 'business'), 'এমডি');
+  assert.equal(localizeLedgerText('এমডি', 'en', 'business'), 'MD');
+});

@@ -22,6 +22,7 @@ export interface DateInputProps {
   disabled?: boolean;
   min?: string;
   max?: string;
+  openCalendarOnClick?: boolean;
 }
 
 function resolveLang(lang?: Language): Language {
@@ -75,6 +76,7 @@ export const DateInput: React.FC<DateInputProps> = ({
   disabled = false,
   min,
   max,
+  openCalendarOnClick = false,
 }) => {
   const activeLang = resolveLang(lang);
   const isBangla = activeLang === 'bn';
@@ -86,9 +88,27 @@ export const DateInput: React.FC<DateInputProps> = ({
       : 'dd/mm/yyyy';
 
   const isComposingRef = useRef(false);
+  const nativeDateRef = useRef<HTMLInputElement | null>(null);
+  const iconWrapRef = useRef<HTMLDivElement | null>(null);
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState(() => formatDateDDMMYYYY(value, activeLang));
   const [hasBanglaWarning, setHasBanglaWarning] = useState(false);
+
+  const openNativeCalendar = () => {
+    if (disabled) return;
+    const el = nativeDateRef.current as (HTMLInputElement & { showPicker?: () => void }) | null;
+    if (!el) return;
+    try {
+      if (typeof el.showPicker === 'function') {
+        el.showPicker();
+        return;
+      }
+    } catch {
+      // Fallback for browsers without showPicker support
+    }
+    el.focus();
+    el.click();
+  };
 
   useEffect(() => {
     if (!focused) {
@@ -165,7 +185,14 @@ export const DateInput: React.FC<DateInputProps> = ({
 
   return (
     <div className="w-full">
-      <div className={wrapperClassName}>
+      <div
+        className={`${wrapperClassName} ${openCalendarOnClick && !disabled ? 'cursor-pointer' : ''}`}
+        onClick={(e) => {
+          if (!openCalendarOnClick || disabled) return;
+          if (iconWrapRef.current && iconWrapRef.current.contains(e.target as Node)) return;
+          openNativeCalendar();
+        }}
+      >
         <input
           id={id}
           type="text"
@@ -187,16 +214,19 @@ export const DateInput: React.FC<DateInputProps> = ({
             applyCommittedDateText(e.currentTarget.value);
           }}
           onBlur={handleBlur}
-          className={`${className} pr-10 ${
+          className={`${className} pr-10 ${openCalendarOnClick && !disabled ? 'cursor-pointer' : ''} ${
             isBangla && hasBanglaWarning ? 'border-red-500 focus:ring-red-500/20' : ''
           }`}
         />
         <div
+          ref={iconWrapRef}
           className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
           title={resolvedPlaceholder}
         >
           <Calendar className="w-4 h-4 pointer-events-none" />
           <input
+            ref={nativeDateRef}
+            data-picker-for={id}
             type="date"
             tabIndex={-1}
             disabled={disabled}

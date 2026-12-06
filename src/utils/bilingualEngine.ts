@@ -518,6 +518,88 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Due', bn: 'বকেয়া', domains: ['note', 'generic'] },
   { en: 'Partial', bn: 'আংশিক', domains: ['note', 'generic'] },
   { en: 'Full', bn: 'সম্পূর্ণ', domains: ['note', 'generic'] },
+
+  // Hardware, Electrical, Construction, Industrial & Commercial Abbreviations
+  { en: 'SS', bn: 'এস এস', aliasesEn: ['s.s.', 's.s'], aliasesBn: ['এসএস'], domains: ['product', 'generic'] },
+  { en: 'MS', bn: 'এম এস', aliasesEn: ['m.s.', 'm.s'], aliasesBn: ['এমএস'], domains: ['product', 'generic'] },
+  { en: 'GI', bn: 'জি আই', aliasesEn: ['g.i.', 'g.i'], aliasesBn: ['জিআই'], domains: ['product', 'generic'] },
+  { en: 'CI', bn: 'সি আই', aliasesEn: ['c.i.', 'c.i'], aliasesBn: ['সিআই'], domains: ['product', 'generic'] },
+  { en: 'PVC', bn: 'পিভিসি', aliasesEn: ['p.v.c.', 'p.v.c'], aliasesBn: ['পি ভি সি'], domains: ['product', 'generic'] },
+  { en: 'UPVC', bn: 'ইউপিভিসি', aliasesBn: ['ইউ পি ভি সি'], domains: ['product', 'generic'] },
+  { en: 'CPVC', bn: 'সিপিভিসি', aliasesBn: ['সি পি ভি সি'], domains: ['product', 'generic'] },
+  { en: 'HDPE', bn: 'এইচডিপিই', domains: ['product', 'generic'] },
+  { en: 'PPR', bn: 'পিপিআর', domains: ['product', 'generic'] },
+  { en: 'ABS', bn: 'এবিএস', domains: ['product', 'generic'] },
+  { en: 'MDF', bn: 'এমডিএফ', domains: ['product', 'generic'] },
+  { en: 'HDF', bn: 'এইচডিএফ', domains: ['product', 'generic'] },
+  { en: 'WPC', bn: 'ডব্লিউপিসি', domains: ['product', 'generic'] },
+  { en: 'FRP', bn: 'এফআরপি', domains: ['product', 'generic'] },
+  { en: 'RCC', bn: 'আরসিসি', domains: ['product', 'generic'] },
+  { en: 'LED', bn: 'এলইডি', domains: ['product', 'generic'] },
+  { en: 'LCD', bn: 'এলসিডি', domains: ['product', 'generic'] },
+  { en: 'SMD', bn: 'এসএমডি', domains: ['product', 'generic'] },
+  { en: 'COB', bn: 'সিওবি', domains: ['product', 'generic'] },
+  { en: 'AC', bn: 'এসি', aliasesBn: ['এ সি'], domains: ['product', 'generic'] },
+  { en: 'DC', bn: 'ডিসি', aliasesBn: ['ডি সি'], domains: ['product', 'generic'] },
+  { en: 'MCB', bn: 'এমসিবি', domains: ['product', 'generic'] },
+  { en: 'MCCB', bn: 'এমসিসিবি', domains: ['product', 'generic'] },
+  { en: 'DB', bn: 'ডিবি', aliasesBn: ['ডি বি'], domains: ['product', 'generic'] },
+  { en: 'IPS', bn: 'আইপিএস', domains: ['product', 'generic'] },
+  { en: 'UPS', bn: 'ইউপিএস', domains: ['product', 'generic'] },
+  { en: 'CCTV', bn: 'সিসিটিভি', domains: ['product', 'generic'] },
+  { en: 'DVR', bn: 'ডিভিআর', domains: ['product', 'generic'] },
+  { en: 'NVR', bn: 'এনভিআর', domains: ['product', 'generic'] },
+  { en: 'HP', bn: 'এইচপি', aliasesBn: ['এইচ পি'], domains: ['product', 'generic'] },
+  { en: 'KV', bn: 'কেভি', aliasesBn: ['কে ভি'], domains: ['product', 'generic'] },
+  { en: 'KVA', bn: 'কেভিএ', domains: ['product', 'generic'] },
+  { en: 'KW', bn: 'কেডব্লিউ', domains: ['product', 'generic'] },
+  { en: 'RPM', bn: 'আরপিএম', domains: ['product', 'generic'] },
+  { en: 'CNC', bn: 'সিএনসি', domains: ['product', 'generic'] },
+  { en: 'UV', bn: 'ইউভি', aliasesBn: ['ইউ ভি'], domains: ['product', 'generic'] },
+  { en: 'HD', bn: 'এইচডি', aliasesBn: ['এইচ ডি'], domains: ['product', 'generic'] },
+  { en: 'PKT', bn: 'প্যাকেট', domains: ['product'] },
+  { en: 'CTN', bn: 'কার্টন', domains: ['product'] },
+  { en: 'DOZ', bn: 'ডজন', domains: ['product'] },
+  { en: 'SQFT', bn: 'এসএফটি', domains: ['product'] },
+  { en: 'Nos', bn: 'নং', domains: ['product', 'generic'] },
+  { en: 'Taka', bn: 'টাকা', aliasesEn: ['tk', 'bdt'], domains: ['note', 'generic'] },
+  { en: 'VAT', bn: 'ভ্যাট', domains: ['note', 'business', 'generic'] },
+  { en: 'GST', bn: 'জিএসটি', domains: ['note', 'business', 'generic'] },
+  { en: 'BIN', bn: 'বিন', domains: ['business', 'note', 'generic'] },
+  { en: 'NID', bn: 'এনআইডি', domains: ['person', 'note', 'generic'] },
+  { en: 'VIP', bn: 'ভিআইপি', domains: ['person', 'business', 'generic'] },
+  { en: 'MD', bn: 'এমডি', aliasesBn: ['এম ডি'], domains: ['business', 'generic'] },
+  { en: 'Md.', bn: 'মুহাম্মাদ', aliasesEn: ['md'], aliasesBn: ['মোঃ', 'মো.', 'মুহাম্মদ', 'মোহাম্মাদ'], domains: ['person'] },
+  { en: 'Mr.', bn: 'জনাব', aliasesEn: ['mr'], aliasesBn: ['মি.', 'মিঃ'], domains: ['person', 'generic'] },
+  { en: 'Mrs.', bn: 'মিসেস', aliasesEn: ['mrs'], aliasesBn: ['বেগম'], domains: ['person', 'generic'] },
+  { en: 'Ms.', bn: 'মিস', aliasesEn: ['ms'], aliasesBn: ['জনাবা'], domains: ['person', 'generic'] },
+  { en: 'Dr.', bn: 'ডা.', aliasesEn: ['dr'], aliasesBn: ['ডাঃ', 'ডক্টর'], domains: ['person', 'generic'] },
+  { en: 'Prof.', bn: 'অধ্যাপক', aliasesEn: ['prof'], aliasesBn: ['প্রফেসর'], domains: ['person', 'generic'] },
+  { en: 'Engr.', bn: 'প্রকৌশলী', aliasesEn: ['engr'], aliasesBn: ['ইঞ্জিনিয়ার'], domains: ['person', 'generic'] },
+  { en: 'CEO', bn: 'সিইও', domains: ['business', 'person', 'generic'] },
+  { en: 'GM', bn: 'জিএম', aliasesBn: ['জি এম'], domains: ['business', 'person'] },
+  { en: 'HR', bn: 'এইচআর', aliasesBn: ['এইচ আর'], domains: ['business', 'generic'] },
+  { en: 'BD', bn: 'বিডি', aliasesBn: ['বি ডি'], domains: ['business', 'address', 'generic'] },
+  { en: 'USA', bn: 'ইউএসএ', aliasesEn: ['u.s.a.', 'u.s.a'], domains: ['address', 'generic'] },
+  { en: 'UK', bn: 'ইউকে', aliasesEn: ['u.k.', 'u.k'], aliasesBn: ['ইউ কে'], domains: ['address', 'generic'] },
+  { en: 'UAE', bn: 'ইউএই', domains: ['address', 'generic'] },
+  { en: 'TV', bn: 'টিভি', aliasesBn: ['টি ভি'], domains: ['product', 'generic'] },
+  { en: 'PC', bn: 'পিসি', aliasesBn: ['পি সি'], domains: ['product', 'generic'] },
+  { en: 'USB', bn: 'ইউএসবি', domains: ['product', 'generic'] },
+  { en: 'WiFi', bn: 'ওয়াইফাই', aliasesEn: ['wi-fi'], domains: ['product', 'generic'] },
+  { en: 'OK', bn: 'ওকে', aliasesBn: ['ও কে'], domains: ['note', 'generic'] },
+  { en: 'COD', bn: 'সিওডি', domains: ['note', 'business', 'generic'] },
+  { en: 'EMI', bn: 'ইএমআই', domains: ['note', 'business', 'generic'] },
+  { en: 'POS', bn: 'পিওএস', domains: ['note', 'business', 'generic'] },
+  { en: 'SKU', bn: 'এসকেইউ', domains: ['product', 'generic'] },
+  { en: 'MRP', bn: 'এমআরপি', domains: ['product', 'note', 'generic'] },
+  { en: 'Qty', bn: 'পরিমাণ', domains: ['product', 'note', 'generic'] },
+  { en: 'Avg', bn: 'গড়', domains: ['product', 'note', 'generic'] },
+  { en: 'Max', bn: 'সর্বোচ্চ', domains: ['note', 'generic'] },
+  { en: 'Min', bn: 'সর্বনিম্ন', domains: ['note', 'generic'] },
+  { en: 'Ref', bn: 'রেফারেন্স', domains: ['note', 'generic'] },
+  { en: 'A/C', bn: 'অ্যাকাউন্ট', domains: ['business', 'note', 'generic'] },
+  { en: 'Rd', bn: 'রোড', domains: ['address'] },
 ];
 
 // Build fast generic + domain-aware lookup maps
@@ -534,92 +616,72 @@ const DOMAIN_WORD_BN_TO_EN = new Map<string, string>();
 const SORTED_EN_PHRASES: Array<{ lower: string; bn: string }> = [];
 const SORTED_BN_PHRASES: Array<{ norm: string; en: string }> = [];
 
+function registerEnSideEntry(enKeyRaw: string, bnVal: string, domains: BilingualDomainHint[]) {
+  const lower = enKeyRaw.trim().toLowerCase();
+  if (!lower) return;
+  if (/\s|\//.test(lower)) {
+    if (!PHRASE_EN_TO_BN.has(lower)) {
+      PHRASE_EN_TO_BN.set(lower, bnVal);
+      SORTED_EN_PHRASES.push({ lower, bn: bnVal });
+    }
+    for (const d of domains) {
+      const k = `${d}::${lower}`;
+      if (!DOMAIN_PHRASE_EN_TO_BN.has(k)) DOMAIN_PHRASE_EN_TO_BN.set(k, bnVal);
+    }
+  } else {
+    if (domains.includes('generic') && !WORD_EN_TO_BN.has(lower)) {
+      WORD_EN_TO_BN.set(lower, bnVal);
+    }
+    if (!WORD_EN_TO_BN.has(lower)) {
+      WORD_EN_TO_BN.set(lower, bnVal);
+    }
+    for (const d of domains) {
+      const k = `${d}::${lower}`;
+      if (!DOMAIN_WORD_EN_TO_BN.has(k)) DOMAIN_WORD_EN_TO_BN.set(k, bnVal);
+    }
+  }
+}
+
+function registerBnSideEntry(bnKeyRaw: string, enVal: string, domains: BilingualDomainHint[]) {
+  const norm = normalizeBanglaNFC(bnKeyRaw.trim());
+  if (!norm) return;
+  if (/\s/.test(norm)) {
+    if (!PHRASE_BN_TO_EN.has(norm)) {
+      PHRASE_BN_TO_EN.set(norm, enVal);
+      SORTED_BN_PHRASES.push({ norm, en: enVal });
+    }
+    for (const d of domains) {
+      const k = `${d}::${norm}`;
+      if (!DOMAIN_PHRASE_BN_TO_EN.has(k)) DOMAIN_PHRASE_BN_TO_EN.set(k, enVal);
+    }
+  } else {
+    if (domains.includes('generic') && !WORD_BN_TO_EN.has(norm)) {
+      WORD_BN_TO_EN.set(norm, enVal);
+    }
+    if (!WORD_BN_TO_EN.has(norm)) {
+      WORD_BN_TO_EN.set(norm, enVal);
+    }
+    for (const d of domains) {
+      const k = `${d}::${norm}`;
+      if (!DOMAIN_WORD_BN_TO_EN.has(k)) DOMAIN_WORD_BN_TO_EN.set(k, enVal);
+    }
+  }
+}
+
 for (const entry of BILINGUAL_ENTRIES) {
   const enTrim = entry.en.trim();
   const bnTrim = normalizeBanglaNFC(entry.bn.trim());
-  const isMulti = /\s/.test(enTrim);
   const domains: BilingualDomainHint[] =
     entry.domains && entry.domains.length > 0 ? entry.domains : ['generic'];
 
-  if (isMulti) {
-    if (!PHRASE_EN_TO_BN.has(enTrim.toLowerCase())) {
-      PHRASE_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
-    }
-    if (!PHRASE_BN_TO_EN.has(bnTrim)) {
-      PHRASE_BN_TO_EN.set(bnTrim, enTrim);
-    }
-    for (const d of domains) {
-      const enKey = `${d}::${enTrim.toLowerCase()}`;
-      const bnKey = `${d}::${bnTrim}`;
-      if (!DOMAIN_PHRASE_EN_TO_BN.has(enKey)) DOMAIN_PHRASE_EN_TO_BN.set(enKey, bnTrim);
-      if (!DOMAIN_PHRASE_BN_TO_EN.has(bnKey)) DOMAIN_PHRASE_BN_TO_EN.set(bnKey, enTrim);
-    }
-    SORTED_EN_PHRASES.push({ lower: enTrim.toLowerCase(), bn: bnTrim });
-    SORTED_BN_PHRASES.push({ norm: bnTrim, en: enTrim });
-    for (const alias of entry.aliasesEn || []) {
-      const al = alias.trim().toLowerCase();
-      if (al && !PHRASE_EN_TO_BN.has(al)) {
-        PHRASE_EN_TO_BN.set(al, bnTrim);
-        SORTED_EN_PHRASES.push({ lower: al, bn: bnTrim });
-      }
-      for (const d of domains) {
-        const enKey = `${d}::${al}`;
-        if (al && !DOMAIN_PHRASE_EN_TO_BN.has(enKey)) DOMAIN_PHRASE_EN_TO_BN.set(enKey, bnTrim);
-      }
-    }
-    for (const aliasBn of entry.aliasesBn || []) {
-      const ab = normalizeBanglaNFC(aliasBn.trim());
-      if (ab && !PHRASE_BN_TO_EN.has(ab)) {
-        PHRASE_BN_TO_EN.set(ab, enTrim);
-        SORTED_BN_PHRASES.push({ norm: ab, en: enTrim });
-      }
-      for (const d of domains) {
-        const bnKey = `${d}::${ab}`;
-        if (ab && !DOMAIN_PHRASE_BN_TO_EN.has(bnKey)) DOMAIN_PHRASE_BN_TO_EN.set(bnKey, enTrim);
-      }
-    }
-  } else {
-    if (domains.includes('generic') && !WORD_EN_TO_BN.has(enTrim.toLowerCase())) {
-      WORD_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
-    }
-    if (!WORD_EN_TO_BN.has(enTrim.toLowerCase())) {
-      WORD_EN_TO_BN.set(enTrim.toLowerCase(), bnTrim);
-    }
-    for (const d of domains) {
-      const enKey = `${d}::${enTrim.toLowerCase()}`;
-      if (!DOMAIN_WORD_EN_TO_BN.has(enKey)) DOMAIN_WORD_EN_TO_BN.set(enKey, bnTrim);
-    }
+  registerEnSideEntry(enTrim, bnTrim, domains);
+  for (const alias of entry.aliasesEn || []) {
+    registerEnSideEntry(alias, bnTrim, domains);
+  }
 
-    for (const alias of entry.aliasesEn || []) {
-      const al = alias.trim().toLowerCase();
-      if (!al) continue;
-      if (!WORD_EN_TO_BN.has(al)) WORD_EN_TO_BN.set(al, bnTrim);
-      for (const d of domains) {
-        const enKey = `${d}::${al}`;
-        if (!DOMAIN_WORD_EN_TO_BN.has(enKey)) DOMAIN_WORD_EN_TO_BN.set(enKey, bnTrim);
-      }
-    }
-
-    if (domains.includes('generic') && !WORD_BN_TO_EN.has(bnTrim)) {
-      WORD_BN_TO_EN.set(bnTrim, enTrim);
-    }
-    if (!WORD_BN_TO_EN.has(bnTrim)) {
-      WORD_BN_TO_EN.set(bnTrim, enTrim);
-    }
-    for (const d of domains) {
-      const bnKey = `${d}::${bnTrim}`;
-      if (!DOMAIN_WORD_BN_TO_EN.has(bnKey)) DOMAIN_WORD_BN_TO_EN.set(bnKey, enTrim);
-    }
-
-    for (const aliasBn of entry.aliasesBn || []) {
-      const normAlias = normalizeBanglaNFC(aliasBn.trim());
-      if (!normAlias) continue;
-      if (!WORD_BN_TO_EN.has(normAlias)) WORD_BN_TO_EN.set(normAlias, enTrim);
-      for (const d of domains) {
-        const bnKey = `${d}::${normAlias}`;
-        if (!DOMAIN_WORD_BN_TO_EN.has(bnKey)) DOMAIN_WORD_BN_TO_EN.set(bnKey, enTrim);
-      }
-    }
+  registerBnSideEntry(bnTrim, enTrim, domains);
+  for (const aliasBn of entry.aliasesBn || []) {
+    registerBnSideEntry(aliasBn, enTrim, domains);
   }
 }
 
@@ -753,8 +815,17 @@ export function registerBilingualPair(enText: string, bnText: string): void {
   if (!enClean || !bnClean) return;
   if (!ENGLISH_CHAR_RE.test(enClean) || !BANGLA_CHAR_RE.test(bnClean)) return;
 
+  const existingDictEn = WORD_BN_TO_EN.get(bnClean);
+  const isOnlyLowercaseOfDictWord =
+    existingDictEn &&
+    !/\s/.test(enClean) &&
+    enClean === enClean.toLowerCase() &&
+    existingDictEn.toLowerCase() === enClean;
+
   sessionEnToBn.set(enClean.toLowerCase(), bnClean);
-  sessionBnToEn.set(bnClean, enClean);
+  if (!isOnlyLowercaseOfDictWord) {
+    sessionBnToEn.set(bnClean, enClean);
+  }
 
   // Also learn single-token correspondence when word counts match cleanly
   const enWords = enClean.split(/\s+/).filter(Boolean);
@@ -1088,6 +1159,137 @@ export function transliterateBnWordToEn(word: string): string {
 // Core Bidirectional Conversion & Localization
 // ============================================================================
 
+const EN_LETTER_BN: Record<string, string> = {
+  a: 'এ',
+  b: 'বি',
+  c: 'সি',
+  d: 'ডি',
+  e: 'ই',
+  f: 'এফ',
+  g: 'জি',
+  h: 'এইচ',
+  i: 'আই',
+  j: 'জে',
+  k: 'কে',
+  l: 'এল',
+  m: 'এম',
+  n: 'এন',
+  o: 'ও',
+  p: 'পি',
+  q: 'কিউ',
+  r: 'আর',
+  s: 'এস',
+  t: 'টি',
+  u: 'ইউ',
+  v: 'ভি',
+  w: 'ডব্লিউ',
+  x: 'এক্স',
+  y: 'ওয়াই',
+  z: 'জেড',
+};
+
+const BN_SPOKEN_LETTER_TO_EN = new Map<string, string>(
+  Object.entries(EN_LETTER_BN).map(([enLetter, bnSound]) => [
+    normalizeBanglaNFC(bnSound),
+    enLetter.toUpperCase(),
+  ])
+);
+
+const BN_SPOKEN_KEYS_LONGEST = Array.from(BN_SPOKEN_LETTER_TO_EN.keys()).sort(
+  (a, b) => b.length - a.length
+);
+
+// Bangla single-token spoken letters that also exist as everyday Bangla function words
+const AMBIGUOUS_BN_SPOKEN_WORDS = new Set(['ও', 'আর', 'এ', 'কে', 'টি', 'ই']);
+
+const COMMON_UPPER_WORDS_NON_ACRONYMS = new Set([
+  'THE', 'AND', 'FOR', 'ARE', 'BUT', 'NOT', 'YOU', 'ALL', 'ANY', 'CAN', 'HAD', 'HER', 'WAS',
+  'ONE', 'OUR', 'OUT', 'DAY', 'GET', 'HAS', 'HIM', 'HIS', 'HOW', 'MAN', 'NEW', 'NOW', 'OLD',
+  'SEE', 'TWO', 'WAY', 'WHO', 'BOY', 'DID', 'ITS', 'LET', 'PUT', 'SAY', 'SHE', 'TOO', 'USE',
+  'WITH', 'THAT', 'THIS', 'FROM', 'THEY', 'HAVE', 'WERE', 'BEEN', 'WILL', 'WHAT', 'WHEN',
+  'MAKE', 'LIKE', 'TIME', 'JUST', 'KNOW', 'TAKE', 'INTO', 'YEAR', 'YOUR', 'GOOD', 'SOME',
+  'THEM', 'THAN', 'THEN', 'LOOK', 'ONLY', 'COME', 'OVER', 'ALSO', 'BACK', 'WORK', 'WELL',
+  'EVEN', 'WANT', 'GIVE', 'MOST', 'VERY', 'MUCH', 'MORE', 'PAID', 'DUE', 'CASH', 'BANK',
+  'SALE', 'SOLD', 'COST', 'RATE', 'UNIT', 'ITEM', 'NAME', 'DATE', 'NOTE', 'RENT', 'LOSS',
+  'TOP', 'LOW', 'HOT', 'DRY', 'WET', 'PRO', 'YES', 'OFF', 'OWN', 'RUN', 'BIG', 'RED',
+]);
+
+const EXACT_UPPER_TWO_LETTER_ACRONYMS = new Set([
+  'IT', 'ID', 'AM', 'PM', 'AI', 'HR', 'RO', 'PU', 'UV', 'HD', 'DB', 'OK', 'TV', 'PC', 'AC', 'DC',
+]);
+
+const BN_LETTER_RE_SRC = '[\\u0980-\\u09E5\\u09F0-\\u09FF]';
+
+function spellOutAcronymToBn(letters: string): string {
+  const parts = letters
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+    .split('')
+    .map((ch) => EN_LETTER_BN[ch] || ch);
+  if (parts.length === 0) return letters;
+  if (parts.length === 2) return parts.join(' ');
+  return parts.join('');
+}
+
+function tryDecodeCompactBnAcronym(normToken: string): string | null {
+  let pos = 0;
+  const out: string[] = [];
+  while (pos < normToken.length) {
+    let matched = false;
+    for (const key of BN_SPOKEN_KEYS_LONGEST) {
+      if (normToken.startsWith(key, pos)) {
+        out.push(BN_SPOKEN_LETTER_TO_EN.get(key) || '');
+        pos += key.length;
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) return null;
+  }
+  if (out.length < 3) return null;
+  return out.join('');
+}
+
+function collapseSpokenBnAcronymRuns(text: string): string {
+  // Split into alternating Bangla word tokens and non-Bangla separators
+  const parts = text.split(/([\u0980-\u09E5\u09F0-\u09FF]+)/);
+  if (parts.length < 5) return text;
+
+  const isSpaceSep = (s: string) => /^[ \t]+$/.test(s);
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < parts.length) {
+    const token = parts[i];
+    const spoken = i % 2 === 1 ? BN_SPOKEN_LETTER_TO_EN.get(token) : undefined;
+    if (spoken) {
+      const letters: string[] = [spoken];
+      const rawTokens: string[] = [token];
+      let j = i;
+      while (
+        j + 2 < parts.length &&
+        isSpaceSep(parts[j + 1]) &&
+        BN_SPOKEN_LETTER_TO_EN.has(parts[j + 2])
+      ) {
+        j += 2;
+        letters.push(BN_SPOKEN_LETTER_TO_EN.get(parts[j])!);
+        rawTokens.push(parts[j]);
+      }
+
+      const hasUnambiguous = rawTokens.some((t) => !AMBIGUOUS_BN_SPOKEN_WORDS.has(t));
+      if (letters.length >= 2 && hasUnambiguous) {
+        out.push(letters.join(''));
+        i = j + 1;
+        continue;
+      }
+    }
+    out.push(token);
+    i++;
+  }
+
+  return out.join('');
+}
+
 function lookupEnWord(lower: string, domainHint: BilingualDomainHint): string | undefined {
   return (
     CUSTOM_WORD_EN_TO_BN.get(lower) ||
@@ -1108,18 +1310,43 @@ function lookupBnWord(norm: string, domainHint: BilingualDomainHint): string | u
 
 function convertSingleEnTokenToBn(
   token: string,
-  domainHint: BilingualDomainHint = 'generic'
+  domainHint: BilingualDomainHint = 'generic',
+  isForcedAcronym = false
 ): string {
   if (!token) return token;
   if (/^\d+$/.test(token)) return toBanglaDigits(token);
 
-  // Mixed digit + unit token like "50kg", "5L", "500ml"
+  // Mixed digit + unit/code token like "50kg", "5L", "500ml", "3S"
   const numUnitMatch = /^(\d+(?:\.\d+)?)([a-zA-Z]+)$/.exec(token);
   if (numUnitMatch) {
     const numBn = toBanglaDigits(numUnitMatch[1]);
     const unitBn = lookupEnWord(numUnitMatch[2].toLowerCase(), 'product');
     if (unitBn) return `${numBn}${unitBn}`;
-    return `${numBn}${transliterateEnWordToBn(numUnitMatch[2])}`;
+    const codeSuffix = convertSingleEnTokenToBn(numUnitMatch[2], domainHint, isForcedAcronym);
+    return `${numBn}${codeSuffix}`;
+  }
+
+  // Compact letter + digit grade/size code like "SS304", "A4", "M8", "CAT6"
+  const alphaNumMatch = /^([A-Za-z]+)(\d+(?:\.\d+)?)$/.exec(token);
+  if (alphaNumMatch) {
+    const alphaPart = alphaNumMatch[1];
+    const numBn = toBanglaDigits(alphaNumMatch[2]);
+    if (alphaPart.length === 1) {
+      const singleBn = EN_LETTER_BN[alphaPart.toLowerCase()];
+      if (singleBn) return `${singleBn}${numBn}`;
+    }
+    const alphaBn = convertSingleEnTokenToBn(alphaPart, domainHint, isForcedAcronym);
+    return `${alphaBn}${numBn}`;
+  }
+
+  // Context-sensitive all-caps short acronyms vs person honorifics
+  if (token === 'MD' && domainHint !== 'person') return 'এমডি';
+  if (/^Md\.?$/i.test(token) && (token !== 'MD' || domainHint === 'person')) {
+    return lookupEnWord('md.', 'person') || 'মুহাম্মাদ';
+  }
+  if (token === 'GM' && domainHint !== 'product') return 'জিএম';
+  if (EXACT_UPPER_TWO_LETTER_ACRONYMS.has(token)) {
+    return lookupEnWord(token.toLowerCase(), domainHint) || spellOutAcronymToBn(token);
   }
 
   const lower = token.toLowerCase();
@@ -1131,6 +1358,22 @@ function convertSingleEnTokenToBn(
     const singular = lower.slice(0, -1);
     const singularHit = lookupEnWord(singular, domainHint);
     if (singularHit) return singularHit;
+  }
+
+  // Unseen vowelless alphabetic clusters (e.g. "ss", "rfl", "xyz", "bsrm", "bpl")
+  if (
+    /^[a-z]{2,6}$/i.test(token) &&
+    (!/[aeiouy]/i.test(lower) || (!/[aeiou]/i.test(lower) && (lower.includes('x') || /^y[bcdfghjklmnpqrstvwxz]+$/i.test(lower))))
+  ) {
+    return spellOutAcronymToBn(token);
+  }
+
+  // Explicit dotted or uppercase short acronyms (e.g. "G.I.", "AB", "EVA", "CPU")
+  if (
+    isForcedAcronym ||
+    (/^[A-Z]{2,4}$/.test(token) && !COMMON_UPPER_WORDS_NON_ACRONYMS.has(token))
+  ) {
+    return spellOutAcronymToBn(token);
   }
 
   return transliterateEnWordToBn(token);
@@ -1150,8 +1393,21 @@ function convertSingleBnTokenToEn(token: string, domainHint: BilingualDomainHint
     return `${numEn}${transliterateBnWordToEn(numUnitMatch[2])}`;
   }
 
+  // Mixed Bangla letters + Bangla digits like "এ৪", "প্লট৫"
+  const alphaNumBnMatch = /^([\u0980-\u09E5\u09F0-\u09FF]+)([\u09E6-\u09EF]+)$/.exec(norm);
+  if (alphaNumBnMatch) {
+    const alphaEn = BN_SPOKEN_LETTER_TO_EN.get(alphaNumBnMatch[1]) ||
+      lookupBnWord(alphaNumBnMatch[1], domainHint) ||
+      transliterateBnWordToEn(alphaNumBnMatch[1]);
+    return `${alphaEn}${toAsciiDigits(alphaNumBnMatch[2])}`;
+  }
+
   const hit = lookupBnWord(norm, domainHint);
   if (hit) return hit;
+
+  // Handle compact unseen Bangla acronym tokens such as "আরএফএল" -> "RFL", "এক্সওয়াইজেড" -> "XYZ"
+  const decodedAcronym = tryDecodeCompactBnAcronym(norm);
+  if (decodedAcronym) return decodedAcronym;
 
   // Handle common Bengali suffixes like "-কে" ("করিমকে" -> "Karim") or "-এর" ("বিকাশের" -> "bKash")
   if (norm.endsWith('কে') && norm.length > 3) {
@@ -1189,7 +1445,7 @@ function convertSingleBnTokenToEn(token: string, domainHint: BilingualDomainHint
 
 /**
  * Converts English phrase or word string into natural Bangla using curated
- * semantic/phonetic dictionary + custom glossary + phrase memory + phonetic fallback.
+ * semantic/phonetic dictionary + custom glossary + phrase memory + abbreviation & phonetic fallback.
  */
 export function convertEnglishToBangla(
   input: string,
@@ -1224,8 +1480,34 @@ export function convertEnglishToBangla(
   // Replace '&' surrounded by spaces with 'অ্যান্ড'
   working = working.replace(/\s&\s/g, ' অ্যান্ড ');
 
+  // 2b) Handle dotted initialisms like "S.S.", "S.S", "M.S.", "G.I.", "U.S.A."
+  working = working.replace(
+    /(?<![A-Za-z0-9])((?:[A-Za-z]\.){2,}[A-Za-z]?|[A-Za-z]\.[A-Za-z])(?![A-Za-z0-9.])/g,
+    (match) => {
+      const lowerDot = match.toLowerCase();
+      const directHit = lookupEnWord(lowerDot, domainHint);
+      if (directHit) return directHit;
+      const compact = match.replace(/\./g, '');
+      return convertSingleEnTokenToBn(compact, domainHint, true);
+    }
+  );
+
+  // 2c) Handle English honorific abbreviations with trailing period (e.g. "Mr. Ahmed", "Md. Rakib", "Mrs. Fatema", "Dr. Karim")
+  working = working.replace(
+    /(?<![A-Za-z0-9])(Mrs|Ms|Mr|Dr|Prof|Engr|Md)\.(?=\s|$)/gi,
+    (full, stem: string) => {
+      if (full === 'MD.' && domainHint === 'business') {
+        return 'এমডি';
+      }
+      const hit =
+        lookupEnWord(full.toLowerCase(), 'person') ||
+        lookupEnWord(stem.toLowerCase(), 'person');
+      return hit || full;
+    }
+  );
+
   // 3) Token-by-token conversion preserving whitespace & punctuation
-  const replaced = working.replace(/[A-Za-z0-9]+(?:\.[0-9]+)?[A-Za-z]*/g, (tok) =>
+  const replaced = working.replace(/[A-Za-z0-9]+(?:\.[0-9]+)?[A-Za-z0-9]*/g, (tok) =>
     convertSingleEnTokenToBn(tok, domainHint)
   );
 
@@ -1258,13 +1540,18 @@ export function convertBanglaToEnglish(
     return `${leading}${exactHit}${trailing}`;
   }
 
-  // 2) Replace embedded known custom + curated multi-word Bangla phrases
+  // 2) Replace embedded known custom + curated multi-word Bangla phrases on token boundaries
   let working = norm;
   for (const ph of [...customBnPhrasesSorted, ...SORTED_BN_PHRASES]) {
     if (working.includes(ph.norm)) {
-      working = working.split(ph.norm).join(ph.en);
+      const escaped = ph.norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?<!${BN_LETTER_RE_SRC})${escaped}(?!${BN_LETTER_RE_SRC})`, 'g');
+      working = working.replace(re, ph.en);
     }
   }
+
+  // 2b) Collapse unseen spoken-letter Bangla acronym sequences (e.g. "আর এফ এল" -> "RFL")
+  working = collapseSpokenBnAcronymRuns(working);
 
   // Replace 'অ্যান্ড' with '&' in business contexts or 'and' otherwise
   working = working.replace(
@@ -1272,10 +1559,15 @@ export function convertBanglaToEnglish(
     domainHint === 'business' ? ' & ' : ' and '
   );
 
-  // 3) Token-by-token conversion preserving punctuation & whitespace
-  const replaced = working.replace(/[\u0980-\u09FF]+/g, (tok) =>
-    convertSingleBnTokenToEn(tok, domainHint)
-  );
+  // 3) Token-by-token conversion preserving punctuation & whitespace (include optional trailing dot for honorifics like "ডা.", "মি.", "মো.")
+  const replaced = working.replace(/[\u0980-\u09FF]+\.?/g, (tok) => {
+    if (tok.endsWith('.')) {
+      const exactDotHit = lookupBnWord(normalizeBanglaNFC(tok), domainHint);
+      if (exactDotHit) return exactDotHit;
+      return `${convertSingleBnTokenToEn(tok.slice(0, -1), domainHint)}.`;
+    }
+    return convertSingleBnTokenToEn(tok, domainHint);
+  });
 
   return toAsciiDigits(replaced).replace(/[\u0964\u0965]/g, '.');
 }
@@ -1316,7 +1608,7 @@ export function convertTrailingEnglishWordOnSpace(
   rawValue: string,
   domainHint: BilingualDomainHint = 'generic'
 ): { nextValue: string; convertedPair?: { en: string; bn: string } } {
-  const match = /^(.*?)([A-Za-z][A-Za-z0-9'-]*)$/.exec(rawValue);
+  const match = /^(.*?)([A-Za-z][A-Za-z0-9'-]*\.?)$/.exec(rawValue);
   if (!match) {
     return { nextValue: `${toBanglaDigits(rawValue)} ` };
   }

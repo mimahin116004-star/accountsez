@@ -8,6 +8,7 @@ import type {
   PaymentAllocation,
   SaleTransaction,
   SignaturePosition,
+  UnitType,
 } from '../types/ledger';
 import {
   allocateInvoicePayments,
@@ -19,13 +20,20 @@ import {
   sumPaymentAllocation,
 } from '../utils/accounting';
 import {
+  BANGLA_ONLY_WARNING,
   containsEnglishLetters,
   isStrictBanglaTextValid,
+  isValidFlexibleEmail,
   normalizeBanglaNFC,
   toBanglaDigits,
 } from '../utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
 import { localizeLedgerText } from '../utils/bilingualEngine';
+import {
+  fieldHighlightClass,
+  FormFieldError,
+  scrollAndFocusField,
+} from '../utils/formErrorHelper';
 import { buildProductSearchItems } from '../utils/fuzzySearch';
 import { formatBDT, formatNumber, formatPercent, t } from '../utils/i18n';
 import {
@@ -40,6 +48,7 @@ import { extractVocabularyWords } from '../utils/wordAutocomplete';
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
 import { InvoicePreviewModal } from './InvoicePreviewModal';
 import { InvoiceSelectorModal } from './InvoiceSelectorModal';
@@ -75,6 +84,7 @@ interface Props {
   ) => void;
   onDeleteSale: (saleId: string) => void;
   onGoToInventory: () => void;
+  onQuickEditProduct?: (productId: string, patch: { name: string; unit: UnitType }) => void;
   onEnsureInvoiceRevision: (
     kind: 'sale' | 'purchase',
     groupKey: string,
@@ -92,6 +102,7 @@ export const SalesView: React.FC<Props> = ({
   onSaveSales,
   onDeleteSale,
   onGoToInventory,
+  onQuickEditProduct,
   onEnsureInvoiceRevision,
   onUpdateProfilePatch,
 }) => {
@@ -132,7 +143,11 @@ export const SalesView: React.FC<Props> = ({
   });
   const [expectedCollectionDate, setExpectedCollectionDate] = useState('');
   const [payments, setPayments] = useState<PaymentAllocation>(() => emptyPaymentAllocation(mfsAccounts));
-  const [error, setError] = useState('');
+  const [error, setError] = useState<FormFieldError | null>(null);
+  const reportError = (next: FormFieldError) => {
+    setError(next);
+    scrollAndFocusField(next.fieldId);
+  };
   const [lastSavedProductId, setLastSavedProductId] = useState<string | null>(null);
   const [profileCustomerName, setProfileCustomerName] = useState<string | null>(null);
   const [banglaWarnings, setBanglaWarnings] = useState<Record<string, boolean>>({});
@@ -142,7 +157,6 @@ export const SalesView: React.FC<Props> = ({
       return { ...prev, [key]: next };
     });
   };
-  const hasBanglaWarning = lang === 'bn' && Object.values(banglaWarnings).some(Boolean);
 
   const effectiveSaleDate = date || getDhakaToday();
 
@@ -244,7 +258,7 @@ export const SalesView: React.FC<Props> = ({
   }, [previewState, consolidatedInvoices]);
 
   const handleOpenInvoicePreview = (invoice: ConsolidatedInvoice) => {
-    setError('');
+    setError(null);
     setInvoiceFeedback('');
     const hash = invoice.contentHash || computeInvoiceContentHash(invoice);
     const revInfo = onEnsureInvoiceRevision('sale', invoice.groupKey, hash);
@@ -259,7 +273,13 @@ export const SalesView: React.FC<Props> = ({
 
   const handleDownloadConsolidatedInvoice = async (
     invoice: ConsolidatedInvoice,
-    overrideMeta?: { invoiceNumber: string; revisionCount: number }
+    overrideMeta?: {
+      invoiceNumber: string;
+      revisionCount: number;
+      signaturePosition?: SignaturePosition;
+      logoScale?: number;
+      signatureScale?: number;
+    }
   ) => {
     setInvoiceFeedback('');
     setGeneratingInvoiceKey(invoice.groupKey);
@@ -276,7 +296,9 @@ export const SalesView: React.FC<Props> = ({
         invoiceNumber: revInfo.invoiceNumber,
         revisionCount: revInfo.revisionCount,
         businessProfile: ledger.profile,
-        signaturePosition: ledger.profile.signaturePosition,
+        signaturePosition: overrideMeta?.signaturePosition ?? ledger.profile.signaturePosition,
+        logoScale: overrideMeta?.logoScale ?? ledger.profile.logoScale,
+        signatureScale: overrideMeta?.signatureScale ?? ledger.profile.signatureScale,
         lang,
       });
       setShowInvoiceSelector(false);
@@ -286,18 +308,23 @@ export const SalesView: React.FC<Props> = ({
           : `Downloaded invoice ${revInfo.invoiceNumber} (${fileName}).`
       );
     } catch {
-      setError(
-        lang === 'bn'
-          ? 'ইনভয়েস পিডিএফ তৈরি করা যায়নি। আবার চেষ্টা করুন।'
-          : 'Failed to generate PDF invoice. Please try again.'
-      );
+      reportError({
+        message:
+          lang === 'bn'
+            ? 'ইনভয়েস পিডিএফ তৈরি করা যায়নি। আবার চেষ্টা করুন।'
+            : 'Failed to generate PDF invoice. Please try again.',
+        suggestion:
+          lang === 'bn'
+            ? 'পপ-আপ বা ডাউনলোড অনুমতি পরীক্ষা করে আবার ক্লিক করুন।'
+            : 'Check browser download permissions and click Download PDF again.',
+      });
     } finally {
       setGeneratingInvoiceKey(null);
     }
   };
 
   const handleGenerateInvoiceClick = () => {
-    setError('');
+    setError(null);
     setInvoiceFeedback('');
     if (consolidatedInvoices.length === 0) {
       setInvoiceFeedback(
@@ -371,6 +398,30 @@ export const SalesView: React.FC<Props> = ({
     });
   }, [lines, ledger.products, availabilityByProduct]);
 
+  const hasBanglaWarning = useMemo(() => {
+    if (lang !== 'bn') return false;
+    if (
+      banglaWarnings.customerName ||
+      banglaWarnings.customerEntity ||
+      banglaWarnings.phone ||
+      banglaWarnings.customerAddress ||
+      banglaWarnings.payments
+    ) {
+      return true;
+    }
+    for (const comp of lineComputations) {
+      const k = comp.line.key;
+      if (
+        banglaWarnings[`qty:${k}`] ||
+        banglaWarnings[`total:${k}`] ||
+        banglaWarnings[`varCost:${k}`]
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [lang, banglaWarnings, lineComputations]);
+
   const grandTotal = useMemo(
     () => round2(lineComputations.reduce((sum, c) => sum + c.totalNum, 0)),
     [lineComputations]
@@ -405,7 +456,7 @@ export const SalesView: React.FC<Props> = ({
     setExpectedCollectionDate('');
     setPayments(emptyPaymentAllocation(mfsAccounts));
     setBanglaWarnings({});
-    setError('');
+    setError(null);
   };
 
   const handleEdit = (sale: SaleTransaction) => {
@@ -440,7 +491,7 @@ export const SalesView: React.FC<Props> = ({
       ...sale.payments,
       otherMfs: { ...sale.payments.otherMfs },
     });
-    setError('');
+    setError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -490,7 +541,8 @@ export const SalesView: React.FC<Props> = ({
     const dueDate = rows.map((r) => r.expectedCollectionDate).find((d) => Boolean(d)) || '';
     setExpectedCollectionDate(dueDate);
     setPreviewState(null);
-    setError('');
+    setBanglaWarnings({});
+    setError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -504,64 +556,191 @@ export const SalesView: React.FC<Props> = ({
 
   const handleRemoveLine = (key: string) => {
     setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
+    setBanglaWarnings((prev) => {
+      const next = { ...prev };
+      delete next[`qty:${key}`];
+      delete next[`total:${key}`];
+      delete next[`varCost:${key}`];
+      return next;
+    });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setError(null);
 
     if (lang === 'bn') {
-      const textFields = [customerName, customerEntity, customerAddress];
-      if (
-        hasBanglaWarning ||
-        textFields.some((v) => v && !isStrictBanglaTextValid(v)) ||
-        containsEnglishLetters(phone)
-      ) {
-        setError('অনুগ্রহ করে বাংলায় লিখুন — ইংরেজি গ্রহণযোগ্য নয়।');
+      if (banglaWarnings.customerName || (customerName && !isStrictBanglaTextValid(customerName))) {
+        reportError({
+          fieldId: 'sale-customer',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'ক্রেতার নাম বাংলায় লিখুন (যেমন: আব্দুর রহমান)।',
+        });
+        return;
+      }
+      if (banglaWarnings.customerEntity || (customerEntity && !isStrictBanglaTextValid(customerEntity))) {
+        reportError({
+          fieldId: 'sale-entity',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'ক্রেতার প্রতিষ্ঠানের নাম বাংলায় লিখুন।',
+        });
+        return;
+      }
+      if (banglaWarnings.phone || containsEnglishLetters(phone)) {
+        reportError({
+          fieldId: 'sale-phone',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'ফোন নম্বরে শুধুমাত্র বাংলা সংখ্যা (০-৯) ব্যবহার করুন।',
+        });
+        return;
+      }
+      if (banglaWarnings.customerAddress || (customerAddress && !isStrictBanglaTextValid(customerAddress))) {
+        reportError({
+          fieldId: 'sale-address',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'ক্রেতার ঠিকানা বাংলায় লিখুন।',
+        });
+        return;
+      }
+      for (let i = 0; i < lineComputations.length; i++) {
+        const k = lineComputations[i].line.key;
+        if (banglaWarnings[`qty:${k}`]) {
+          reportError({
+            fieldId: `sale-qty-${i}`,
+            message: BANGLA_ONLY_WARNING,
+            suggestion: 'পরিমাণে শুধুমাত্র বাংলা সংখ্যা (০-৯) লিখুন।',
+          });
+          return;
+        }
+        if (banglaWarnings[`total:${k}`]) {
+          reportError({
+            fieldId: `sale-total-${i}`,
+            message: BANGLA_ONLY_WARNING,
+            suggestion: 'মোট বিক্রয় মূল্যে শুধুমাত্র বাংলা সংখ্যা (০-৯) লিখুন।',
+          });
+          return;
+        }
+        if (banglaWarnings[`varCost:${k}`]) {
+          reportError({
+            fieldId: `sale-varcost-${i}`,
+            message: BANGLA_ONLY_WARNING,
+            suggestion: 'পরিবর্তনশীল ব্যয়ে বাংলা সংখ্যা (০-৯) লিখুন।',
+          });
+          return;
+        }
+      }
+      if (banglaWarnings.payments) {
+        reportError({
+          fieldId: 'sale-payments-section',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'পেমেন্ট বিভাজনের ঘরে বাংলা সংখ্যা (০-৯) লিখুন।',
+        });
         return;
       }
     }
 
     if (!customerName.trim()) {
-      setError(lang === 'bn' ? 'ক্রেতার নাম আবশ্যক।' : 'Customer Name is required.');
+      reportError({
+        fieldId: 'sale-customer',
+        message: lang === 'bn' ? 'ক্রেতার নাম আবশ্যক।' : 'Customer Name is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'ক্রেতার নাম লিখুন বা নিয়মিত ক্রেতাদের তালিকা থেকে বাছুন।'
+            : 'Enter the customer name or select a frequent customer.',
+      });
+      return;
+    }
+
+    if (!date) {
+      reportError({
+        fieldId: 'sale-date',
+        message: lang === 'bn' ? 'তারিখ আবশ্যক।' : 'Sale Date is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'বিক্রয়ের তারিখ নির্বাচন করুন।'
+            : 'Pick the sale date before recording.',
+      });
+      return;
+    }
+
+    if (customerEmail.trim() && !isValidFlexibleEmail(customerEmail)) {
+      reportError({
+        fieldId: 'sale-email',
+        message: lang === 'bn' ? 'ক্রেতার ইমেইল ঠিকানা সঠিক নয়।' : 'Customer email format is invalid.',
+        suggestion:
+          lang === 'bn'
+            ? 'সঠিক ইমেইল লিখুন (যেমন: name@example.com) অথবা ঘরটি খালি রাখুন।'
+            : 'Enter a valid email like customer@example.com or leave it blank.',
+      });
       return;
     }
 
     for (let i = 0; i < lineComputations.length; i++) {
       const c = lineComputations[i];
       if (!c.line.productId || !c.prod) {
-        setError(
-          lang === 'bn'
-            ? `পণ্য #${formatNumber(i + 1, lang)} নির্বাচন করুন।`
-            : `Please select a product for item #${i + 1}.`
-        );
+        reportError({
+          fieldId: `sale-product-${i}`,
+          message:
+            lang === 'bn'
+              ? `পণ্য #${formatNumber(i + 1, lang)} নির্বাচন করুন।`
+              : `Please select a product for item #${i + 1}.`,
+          suggestion:
+            lang === 'bn'
+              ? 'সার্চ বক্স থেকে মজুদ থাকা একটি পণ্য নির্বাচন করুন।'
+              : 'Pick an in-stock item from the search dropdown.',
+        });
         return;
       }
       const dispProdName = localizeLedgerText(c.prod.name, lang, 'product');
       if (c.qtyNum <= 0) {
-        setError(lang === 'bn' ? `${dispProdName}: পরিমাণ ০-এর বেশি হতে হবে।` : `${dispProdName}: Quantity must be greater than zero.`);
+        reportError({
+          fieldId: `sale-qty-${i}`,
+          message: lang === 'bn' ? `${dispProdName}: পরিমাণ ০-এর বেশি হতে হবে।` : `${dispProdName}: Quantity must be greater than zero.`,
+          suggestion:
+            lang === 'bn'
+              ? 'সর্বনিম্ন বিক্রয় পরিমাণ লিখুন।'
+              : 'Enter a positive selling quantity.',
+        });
         return;
       }
       if (!c.stockValid) {
-        setError(
-          `${t('insufficientStock', lang)} (${dispProdName} · ${lang === 'bn' ? 'মজুদ আছে' : 'Available'}: ${formatNumber(
+        reportError({
+          fieldId: `sale-qty-${i}`,
+          message: `${t('insufficientStock', lang)} (${dispProdName} · ${lang === 'bn' ? 'মজুদ আছে' : 'Available'}: ${formatNumber(
             c.availableForLine,
             lang
-          )} ${getUnitDisplayLabel(c.prod.unit, lang)})`
-        );
+          )} ${getUnitDisplayLabel(c.prod.unit, lang)})`,
+          suggestion:
+            lang === 'bn'
+              ? `পরিমাণ কমিয়ে ${formatNumber(c.availableForLine, lang)} বা তার নিচে আনুন অথবা আগে ক্রয় যোগ করুন।`
+              : `Reduce quantity to ${c.availableForLine} or less, or record a Purchase first.`,
+        });
         return;
       }
       if (c.totalNum <= 0) {
-        setError(
-          lang === 'bn' ? `${dispProdName}: মোট বিক্রয় মূল্য লিখুন।` : `${dispProdName}: Total Selling Price must be greater than zero.`
-        );
+        reportError({
+          fieldId: `sale-total-${i}`,
+          message:
+            lang === 'bn' ? `${dispProdName}: মোট বিক্রয় মূল্য লিখুন।` : `${dispProdName}: Total Selling Price must be greater than zero.`,
+          suggestion:
+            lang === 'bn'
+              ? 'এই পণ্যের মোট বিক্রয় মূল্য লিখুন।'
+              : 'Enter the total selling price for this item.',
+        });
         return;
       }
     }
 
     const allocated = sumPaymentAllocation(payments, otherMfsIds);
     if (Math.abs(allocated - grandTotal) > 0.01) {
-      setError(t('allocationMismatch', lang));
+      reportError({
+        fieldId: 'sale-payments-section',
+        message: t('allocationMismatch', lang),
+        suggestion:
+          lang === 'bn'
+            ? '"সম্পূর্ণ নগদ" অথবা "সম্পূর্ণ পাওনা" বাটনে ক্লিক করে মোট মূল্য বিভাজন করুন।'
+            : 'Click "All Cash" or "All Receivable" (or adjust amounts) so Allocated Total matches total selling price.',
+      });
       return;
     }
 
@@ -670,6 +849,7 @@ export const SalesView: React.FC<Props> = ({
           {/* Sales Entry Form */}
           <form
             onSubmit={handleSubmit}
+            noValidate
             className="aez-card-decorated xl:col-span-8 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5"
           >
             <CardBrushAccents corners="tr" tone="subtle" />
@@ -693,14 +873,7 @@ export const SalesView: React.FC<Props> = ({
               )}
             </div>
 
-            {error && (
-              <div
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
-              >
-                {error}
-              </div>
-            )}
+            <FormErrorBanner error={error} lang={lang} />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -718,7 +891,7 @@ export const SalesView: React.FC<Props> = ({
                   onChangeValue={handleCustomerNameChange}
                   onWarningChange={(w) => setFieldWarning('customerName', w)}
                   placeholder={lang === 'bn' ? 'নাম লিখুন বা সেভ করা ক্রেতা বেছে নিন' : 'Type name or pick saved frequent customer'}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-customer', error?.fieldId)}`}
                 />
                 <datalist id="saved-customers-list">
                   {savedCustomers.map((c) => (
@@ -745,7 +918,7 @@ export const SalesView: React.FC<Props> = ({
                   value={customerEntity}
                   onChangeValue={setCustomerEntity}
                   onWarningChange={(w) => setFieldWarning('customerEntity', w)}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-entity', error?.fieldId)}`}
                 />
               </div>
               <div>
@@ -760,7 +933,7 @@ export const SalesView: React.FC<Props> = ({
                   value={phone}
                   onChangeValue={setPhone}
                   onWarningChange={(w) => setFieldWarning('phone', w)}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-phone', error?.fieldId)}`}
                 />
               </div>
               <div>
@@ -773,6 +946,7 @@ export const SalesView: React.FC<Props> = ({
                   required
                   value={date}
                   onChange={setDate}
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num ${fieldHighlightClass('sale-date', error?.fieldId)}`}
                 />
               </div>
               <div>
@@ -781,11 +955,13 @@ export const SalesView: React.FC<Props> = ({
                 </label>
                 <input
                   id="sale-email"
-                  type="email"
+                  type="text"
+                  inputMode="email"
+                  autoComplete="email"
                   value={customerEmail}
                   onChange={(e) => setCustomerEmail(e.target.value)}
-                  placeholder={lang === 'bn' ? 'ক্রেতার ইমেইল (ঐচ্ছিক)' : 'customer@example.com'}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                  placeholder={lang === 'bn' ? 'ক্রেতার ইমেইল (ইংরেজি বা বাংলা)' : 'customer@example.com'}
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-email', error?.fieldId)}`}
                 />
               </div>
               <div>
@@ -833,7 +1009,7 @@ export const SalesView: React.FC<Props> = ({
                       ? lang === 'bn' ? 'প্রতিষ্ঠানের ঠিকানা লিখুন' : 'Enter entity / shop address'
                       : lang === 'bn' ? 'ঠিকানা লিখুন (ঐচ্ছিক)' : 'Enter address (optional)'
                   }
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-address', error?.fieldId)}`}
                 />
               </div>
             </div>
@@ -854,14 +1030,6 @@ export const SalesView: React.FC<Props> = ({
                 <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
                   {lang === 'bn' ? 'পণ্য সমূহ' : 'Products'} ({formatNumber(lines.length, lang)})
                 </span>
-                <button
-                  type="button"
-                  onClick={handleAddProductLine}
-                  className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t('addProductLine', lang)}</span>
-                </button>
               </div>
 
               {sellableProducts.length === 0 && !isEditing && (
@@ -922,6 +1090,9 @@ export const SalesView: React.FC<Props> = ({
                           corpusWords={productCorpusWords}
                           selectedId={line.productId}
                           onSelect={(item) => updateLine(line.key, { productId: item.id })}
+                          onEditItem={(item, patch) => {
+                            onQuickEditProduct?.(item.id, patch);
+                          }}
                           lang={lang}
                           required
                           ariaLabel={`${t('goodsName', lang)} ${formatNumber(idx + 1, lang)}`}
@@ -935,6 +1106,7 @@ export const SalesView: React.FC<Props> = ({
                               ? 'মজুদ থাকা কোনো পণ্য নেই'
                               : 'No in-stock items available'
                           }
+                          inputClassName={fieldHighlightClass(`sale-product-${idx}`, error?.fieldId)}
                         />
                       </div>
                       <div className="sm:col-span-2">
@@ -960,8 +1132,8 @@ export const SalesView: React.FC<Props> = ({
                           required
                           value={line.quantity}
                           onChangeValue={(val) => updateLine(line.key, { quantity: val })}
-                          onWarningChange={(w) => setFieldWarning(`qty-${idx}`, w)}
-                          className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                          onWarningChange={(w) => setFieldWarning(`qty:${line.key}`, w)}
+                          className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num ${fieldHighlightClass(`sale-qty-${idx}`, error?.fieldId)}`}
                         />
                       </div>
                       <div className="sm:col-span-3">
@@ -979,8 +1151,8 @@ export const SalesView: React.FC<Props> = ({
                           required
                           value={line.totalPrice}
                           onChangeValue={(val) => updateLine(line.key, { totalPrice: val })}
-                          onWarningChange={(w) => setFieldWarning(`total-${idx}`, w)}
-                          className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                          onWarningChange={(w) => setFieldWarning(`total:${line.key}`, w)}
+                          className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num ${fieldHighlightClass(`sale-total-${idx}`, error?.fieldId)}`}
                         />
                       </div>
                     </div>
@@ -1026,19 +1198,20 @@ export const SalesView: React.FC<Props> = ({
                       </div>
                       <div>
                         <LocalizedNumberInput
+                          id={`sale-varcost-${idx}`}
                           lang={lang}
                           min="0"
                           step="any"
                           value={line.variableCost}
                           onChangeValue={(val) => updateLine(line.key, { variableCost: val })}
-                          onWarningChange={(w) => setFieldWarning(`varCost-${idx}`, w)}
+                          onWarningChange={(w) => setFieldWarning(`varCost:${line.key}`, w)}
                           placeholder={`${t('variableCost', lang)}`}
                           aria-label={
                             lang === 'bn'
                               ? `${t('variableCost', lang)} ${formatNumber(idx + 1, lang)}`
                               : `${t('variableCost', lang)} item ${idx + 1}`
                           }
-                          className="w-full min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-num"
+                          className={`w-full min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-num ${fieldHighlightClass(`sale-varcost-${idx}`, error?.fieldId)}`}
                         />
                       </div>
                     </div>
@@ -1052,12 +1225,27 @@ export const SalesView: React.FC<Props> = ({
                   </div>
                 );
               })}
+
+              <button
+                type="button"
+                data-testid="sale-add-product-btn"
+                onClick={handleAddProductLine}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border-2 border-dashed border-[var(--accent-border)] bg-[var(--accent-soft)]/70 hover:bg-[var(--accent-soft)] text-[var(--accent-ink)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>{t('addProductLine', lang)}</span>
+              </button>
             </div>
 
             <PaymentAllocationInputs
+              id="sale-payments-section"
+              className={fieldHighlightClass('sale-payments-section', error?.fieldId)}
               totalAmount={grandTotal}
               value={payments}
-              onChange={setPayments}
+              onChange={(next) => {
+                setPayments(next);
+                if (error) setError(null);
+              }}
               mfsAccounts={mfsAccounts}
               cashLabel={t('cashReceived', lang)}
               bankLabel={t('bankReceived', lang)}
@@ -1078,6 +1266,7 @@ export const SalesView: React.FC<Props> = ({
                 <DateInput
                   id="sale-due-date"
                   lang={lang}
+                  openCalendarOnClick
                   value={expectedCollectionDate}
                   onChange={setExpectedCollectionDate}
                 />
@@ -1262,7 +1451,7 @@ export const SalesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => setProfileCustomerName(s.customerName)}
-                          className="text-left font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+                          className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
                         >
                           {localizeLedgerText(s.customerName, lang, 'person')}
                         </button>
@@ -1395,15 +1584,32 @@ export const SalesView: React.FC<Props> = ({
           lang={lang}
           downloading={generatingInvoiceKey === livePreviewInvoice.groupKey}
           onEditOrder={handleEditOrder}
-          onDownloadPdf={() => {
+          onDownloadPdf={(opts) => {
             void handleDownloadConsolidatedInvoice(livePreviewInvoice, {
               invoiceNumber: previewState.invoiceNumber,
               revisionCount: previewState.revisionCount,
+              signaturePosition: opts?.signaturePosition,
+              logoScale: opts?.logoScale,
+              signatureScale: opts?.signatureScale,
             });
           }}
           onChangeSignaturePosition={(pos: SignaturePosition) => {
             onUpdateProfilePatch?.({ signaturePosition: pos });
           }}
+          onChangeLogoScale={
+            onUpdateProfilePatch
+              ? (scale: number) => {
+                  onUpdateProfilePatch({ logoScale: scale });
+                }
+              : undefined
+          }
+          onChangeSignatureScale={
+            onUpdateProfilePatch
+              ? (scale: number) => {
+                  onUpdateProfilePatch({ signatureScale: scale });
+                }
+              : undefined
+          }
           onUploadSignaturePng={
             onUpdateProfilePatch
               ? (dataUrl: string) => {

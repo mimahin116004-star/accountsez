@@ -37,6 +37,7 @@ import type {
   SettlementRecord,
   ThemeId,
   TransferRecord,
+  UnitType,
   UserAccount,
 } from './types/ledger';
 import {
@@ -58,9 +59,15 @@ import {
   subscribeUserBusinesses,
   switchCloudActiveBusiness,
 } from './utils/cloudLedger';
-import { syncCustomDictionaryEntries } from './utils/bilingualEngine';
+import {
+  containsBanglaChars,
+  registerBilingualPair,
+  syncCustomDictionaryEntries,
+} from './utils/bilingualEngine';
+import { containsEnglishLetters, normalizeBanglaNFC } from './utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
 import { recordInvoicePreviewOrExport } from './utils/invoice';
+import type { ProductGroupDescriptor } from './utils/productGrouping';
 import { DEFAULT_MFS_ACCOUNTS } from './utils/demoSeed';
 import {
   LOCAL_OFFLINE_TOKEN,
@@ -205,6 +212,8 @@ export default function App() {
   const [previewFontSize, setPreviewFontSize] = useState<FontSizeId | null>(null);
   const [previewFontStyle, setPreviewFontStyle] = useState<FontStyleId | null>(null);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [openNewProductInPurchase, setOpenNewProductInPurchase] = useState(false);
+  const [targetProductGroup, setTargetProductGroup] = useState<ProductGroupDescriptor | null>(null);
   const [dhakaToday, setDhakaToday] = useState<string>(() => getDhakaToday());
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getDhakaMonthKey());
 
@@ -727,6 +736,47 @@ export default function App() {
     [mutateLedger]
   );
 
+  const handleQuickEditProduct = useCallback(
+    (productId: string, patch: { name: string; unit: UnitType }) => {
+      if (!ledger) return;
+      const existing = ledger.products.find((p) => p.id === productId);
+      if (!existing) return;
+      const cleanName = normalizeBanglaNFC(patch.name).trim();
+      const cleanUnit = normalizeBanglaNFC(patch.unit).trim() || existing.unit;
+      if (!cleanName) return;
+
+      // Sync EN <-> BN memory only across genuine language scripts so same-language typo fixes
+      // keep converting cleanly without locking an older misspelling.
+      if (activeLang === 'bn' && containsBanglaChars(cleanName) && containsEnglishLetters(existing.name)) {
+        registerBilingualPair(existing.name, cleanName);
+      } else if (
+        activeLang === 'en' &&
+        containsEnglishLetters(cleanName) &&
+        containsBanglaChars(existing.name)
+      ) {
+        registerBilingualPair(cleanName, existing.name);
+      }
+
+      mutateLedger((prev) => ({
+        ...prev,
+        products: prev.products.map((p) =>
+          p.id === productId ? { ...p, name: cleanName, unit: cleanUnit } : p
+        ),
+        auditLog: [
+          ...prev.auditLog,
+          {
+            id: `aud_${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            action: 'edit',
+            entityType: 'Product',
+            summary: `Updated product ${cleanName} (${cleanUnit})`,
+          },
+        ],
+      }));
+    },
+    [ledger, activeLang, mutateLedger]
+  );
+
   // Keep selectedMonth valid
   useEffect(() => {
     if (ledgerState && !ledgerState.months[selectedMonth]) {
@@ -1180,6 +1230,7 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
+          onQuickEditProduct={handleQuickEditProduct}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onSaveSales={(
@@ -1293,6 +1344,11 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onGoToInventory={() => setActiveModule('inventory')}
+          onQuickEditProduct={handleQuickEditProduct}
+          openNewProductOnEnter={openNewProductInPurchase}
+          targetProductGroup={targetProductGroup}
+          onClearTargetProductGroup={() => setTargetProductGroup(null)}
+          onNewProductIntentConsumed={() => setOpenNewProductInPurchase(false)}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onDismissOutOfStockReminder={(productId: string) => {
@@ -1444,6 +1500,12 @@ export default function App() {
           monthSnapshot={monthSnapshot}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
+          onGoToPurchaseNewProduct={(group) => {
+            setTargetProductGroup(group || null);
+            setOpenNewProductInPurchase(true);
+            setActiveModule('purchases');
+          }}
+          onQuickEditProduct={handleQuickEditProduct}
           onAddProduct={(product: Product) => {
             mutateLedger((prev) => ({
               ...prev,

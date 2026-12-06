@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import {
   BookOpen,
@@ -32,6 +32,7 @@ import type {
 import {
   BANGLA_ONLY_WARNING,
   isStrictBanglaTextValid,
+  isValidFlexibleEmail,
   normalizeBanglaNFC,
   toBanglaDigits,
 } from '../utils/banglaInput';
@@ -40,10 +41,15 @@ import {
   linkGoogleToCurrentAccount,
   updateFirebaseAccountCredentials,
 } from '../utils/cloudLedger';
+import {
+  FormFieldError,
+  fieldHighlightClass,
+  scrollAndFocusField,
+} from '../utils/formErrorHelper';
 import { LOCAL_OFFLINE_TOKEN, localUpdateCredentials } from '../utils/localAuthFallback';
 import { localizeLedgerText, syncCustomDictionaryEntries } from '../utils/bilingualEngine';
 import { t } from '../utils/i18n';
-import { processPngUpload } from '../utils/imageAssets';
+import { processImageUpload } from '../utils/imageAssets';
 import {
   FONT_SIZE_OPTIONS,
   FONT_STYLE_OPTIONS,
@@ -56,6 +62,7 @@ import { THEME_PALETTES } from './BusinessSetupWizard';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BanglaTextInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { FormErrorBanner } from './FormErrorBanner';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
@@ -116,8 +123,10 @@ export const SettingsView: React.FC<Props> = ({
   const [phoneWarning, setPhoneWarning] = useState(false);
   const [addressWarning, setAddressWarning] = useState(false);
   const [newMfsWarning, setNewMfsWarning] = useState(false);
-  const [profileError, setProfileError] = useState('');
+  const [profileError, setProfileError] = useState<FormFieldError | null>(null);
+  const [profileSaved, setProfileSaved] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const profileSavedTimerRef = useRef<number | null>(null);
 
   const hasBanglaProfileWarning =
     lang === 'bn' && (bizNameWarning || phoneWarning || addressWarning);
@@ -130,12 +139,48 @@ export const SettingsView: React.FC<Props> = ({
   const [linkingGoogle, setLinkingGoogle] = useState(false);
   const [importingBackup, setImportingBackup] = useState(false);
   const [providerTick, setProviderTick] = useState(0);
+  const [credFieldError, setCredFieldError] = useState<FormFieldError | null>(null);
+  const [credSaved, setCredSaved] = useState(false);
+  const credSavedTimerRef = useRef<number | null>(null);
   const [credNotice, setCredNotice] = useState<{
     ok: boolean;
     text: string;
     needsEmailProviderEnable?: boolean;
     requiresRecentLogin?: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (profileSavedTimerRef.current) window.clearTimeout(profileSavedTimerRef.current);
+      if (credSavedTimerRef.current) window.clearTimeout(credSavedTimerRef.current);
+    };
+  }, []);
+
+  const markProfileDirty = () => {
+    if (profileSaved) setProfileSaved(false);
+    if (profileError) setProfileError(null);
+  };
+
+  const reportProfileError = (err: FormFieldError) => {
+    setProfileError(err);
+    setProfileSaved(false);
+    scrollAndFocusField(err.fieldId);
+  };
+
+  const reportCredError = (
+    err: FormFieldError,
+    opts?: { needsEmailProviderEnable?: boolean; requiresRecentLogin?: boolean }
+  ) => {
+    setCredFieldError(err);
+    setCredSaved(false);
+    setCredNotice({
+      ok: false,
+      text: err.message,
+      needsEmailProviderEnable: opts?.needsEmailProviderEnable,
+      requiresRecentLogin: opts?.requiresRecentLogin,
+    });
+    scrollAndFocusField(err.fieldId);
+  };
 
   // Sync language selection if toggled from the global header while Settings is open
   useEffect(() => {
@@ -197,7 +242,7 @@ export const SettingsView: React.FC<Props> = ({
     setAssetError('');
     setLogoUploading(true);
     try {
-      const res = await processPngUpload(file, { maxWidth: 420, maxHeight: 160 });
+      const res = await processImageUpload(file, { maxWidth: 420, maxHeight: 160 });
       if (!res.ok) {
         setAssetError(lang === 'bn' ? res.errorBn : res.errorEn);
         return;
@@ -215,7 +260,7 @@ export const SettingsView: React.FC<Props> = ({
     setAssetError('');
     setSignatureUploading(true);
     try {
-      const res = await processPngUpload(file, { maxWidth: 380, maxHeight: 140 });
+      const res = await processImageUpload(file, { maxWidth: 380, maxHeight: 140 });
       if (!res.ok) {
         setAssetError(lang === 'bn' ? res.errorBn : res.errorEn);
         return;
@@ -253,19 +298,78 @@ export const SettingsView: React.FC<Props> = ({
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
-    setProfileError('');
+    setProfileError(null);
     const cleanBiz = normalizeBanglaNFC(businessName.trim());
     const cleanPhone = normalizeBanglaNFC(phone.trim());
+    const cleanEmail = normalizeBanglaNFC(email.trim());
     const cleanAddress = normalizeBanglaNFC(address.trim());
 
-    if (
-      lang === 'bn' &&
-      (hasBanglaProfileWarning ||
-        !isStrictBanglaTextValid(cleanBiz) ||
-        !isStrictBanglaTextValid(cleanPhone) ||
-        !isStrictBanglaTextValid(cleanAddress))
-    ) {
-      setProfileError(BANGLA_ONLY_WARNING);
+    if (!cleanBiz) {
+      reportProfileError({
+        fieldId: 'settings-biz-name',
+        message: lang === 'bn' ? 'ব্যবসা বা প্রতিষ্ঠানের নাম লিখুন।' : 'Business / Entity Name is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'আপনার দোকানের বা প্রতিষ্ঠানের নাম লিখে আবার সংরক্ষণ করুন।'
+            : 'Enter your shop or business name in the highlighted field.',
+      });
+      return;
+    }
+
+    if (lang === 'bn' && (bizNameWarning || !isStrictBanglaTextValid(cleanBiz))) {
+      reportProfileError({
+        fieldId: 'settings-biz-name',
+        message: BANGLA_ONLY_WARNING,
+        suggestion:
+          'বাংলা মোডে ব্যবসার নাম বাংলায় লিখুন (ইংরেজি অক্ষর বাদ দিন)।',
+      });
+      return;
+    }
+
+    if (!cleanPhone) {
+      reportProfileError({
+        fieldId: 'settings-phone',
+        message: lang === 'bn' ? 'মোবাইল বা ফোন নম্বর লিখুন।' : 'Phone number is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'বৈধ যোগাযোগের ফোন নম্বর দিন (যেমন: ০১৭১২-৩৪৫৬৭৮)।'
+            : 'Provide a valid contact phone number.',
+      });
+      return;
+    }
+
+    if (lang === 'bn' && (phoneWarning || !isStrictBanglaTextValid(cleanPhone))) {
+      reportProfileError({
+        fieldId: 'settings-phone',
+        message: BANGLA_ONLY_WARNING,
+        suggestion:
+          'বাংলা মোডে ফোন নম্বর বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
+      return;
+    }
+
+    if (cleanEmail && !isValidFlexibleEmail(cleanEmail)) {
+      reportProfileError({
+        fieldId: 'settings-biz-email',
+        message:
+          lang === 'bn'
+            ? 'অনুগ্রহ করে সঠিক ইমেইল ঠিকানা লিখুন।'
+            : 'Please enter a valid email address.',
+        suggestion:
+          lang === 'bn'
+            ? 'ইমেইল ঠিকানায় @ এবং ডোমেইন নাম থাকতে হবে (যেমন: shop@example.com অথবা বাংলা ইমেইল)।'
+            : 'Include @ and a valid domain name (e.g. business@example.com).',
+      });
+      return;
+    }
+
+    if (lang === 'bn' && cleanAddress && (addressWarning || !isStrictBanglaTextValid(cleanAddress))) {
+      reportProfileError({
+        fieldId: 'settings-biz-address',
+        message: BANGLA_ONLY_WARNING,
+        suggestion:
+          'বাংলা মোডে ব্যবসার ঠিকানা বাংলায় লিখুন।',
+      });
       return;
     }
 
@@ -274,7 +378,7 @@ export const SettingsView: React.FC<Props> = ({
       ...ledger.profile,
       businessName: cleanBiz,
       phone: cleanPhone,
-      email: email.trim() || undefined,
+      email: cleanEmail || undefined,
       address: cleanAddress || undefined,
       logoPngDataUrl: logoPngDataUrl || undefined,
       signaturePngDataUrl: signaturePngDataUrl || undefined,
@@ -286,12 +390,16 @@ export const SettingsView: React.FC<Props> = ({
       mfsAccounts,
     });
     onPreviewTypography?.(null, null);
+    setProfileSaved(true);
+    if (profileSavedTimerRef.current) window.clearTimeout(profileSavedTimerRef.current);
+    profileSavedTimerRef.current = window.setTimeout(() => setProfileSaved(false), 3500);
     setSavedNotice(lang === 'bn' ? 'সেটিংস সংরক্ষিত হয়েছে।' : 'Settings saved.');
     setTimeout(() => setSavedNotice(''), 3000);
   };
 
   const toggleMfs = (id: string) => {
     if (id === 'bkash') return;
+    markProfileDirty();
     setMfsAccounts((prev) =>
       prev.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m))
     );
@@ -299,12 +407,29 @@ export const SettingsView: React.FC<Props> = ({
 
   const handleAddMfs = () => {
     const trimmed = normalizeBanglaNFC(newMfs.trim());
-    if (!trimmed) return;
-    if (lang === 'bn' && (newMfsWarning || !isStrictBanglaTextValid(trimmed))) {
-      setProfileError(BANGLA_ONLY_WARNING);
+    if (!trimmed) {
+      reportProfileError({
+        fieldId: 'settings-new-mfs',
+        message:
+          lang === 'bn'
+            ? 'নতুন এমএফএস অ্যাকাউন্টের নাম লিখুন।'
+            : 'Enter a name for the new MFS account.',
+        suggestion:
+          lang === 'bn'
+            ? 'উপায় বা রকেট-এর মতো এমএফএস নাম লিখে যোগ বাটনে চাপুন।'
+            : 'Type an MFS provider name such as Upay or Rocket before clicking Add.',
+      });
       return;
     }
-    setProfileError('');
+    if (lang === 'bn' && (newMfsWarning || !isStrictBanglaTextValid(trimmed))) {
+      reportProfileError({
+        fieldId: 'settings-new-mfs',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'বাংলা মোডে এমএফএস-এর নাম বাংলায় লিখুন।',
+      });
+      return;
+    }
+    markProfileDirty();
     const id = `mfs_${trimmed.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'bn'}_${Date.now().toString().slice(-4)}`;
     setMfsAccounts((prev) => [
       ...prev,
@@ -333,23 +458,33 @@ export const SettingsView: React.FC<Props> = ({
   const handleSaveCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     setCredNotice(null);
-    const cleanEmail = accountEmail.trim().toLowerCase();
+    setCredFieldError(null);
+    const cleanEmail = normalizeBanglaNFC(accountEmail.trim()).toLowerCase();
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setCredNotice({
-        ok: false,
-        text: lang === 'bn' ? 'অনুগ্রহ করে সঠিক ইমেইল ঠিকানা লিখুন।' : 'Please enter a valid email address.',
+    if (!cleanEmail || !isValidFlexibleEmail(cleanEmail)) {
+      reportCredError({
+        fieldId: 'settings-account-email',
+        message:
+          lang === 'bn' ? 'অনুগ্রহ করে সঠিক ইমেইল ঠিকানা লিখুন।' : 'Please enter a valid email address.',
+        suggestion:
+          lang === 'bn'
+            ? 'একটি বৈধ ইমেইল ঠিকানা দিন (যেমন: name@business.com)।'
+            : 'Enter a valid email address with @ and a domain (e.g. name@business.com).',
       });
       return;
     }
 
     if (newPass && newPass.length < 8) {
-      setCredNotice({
-        ok: false,
-        text:
+      reportCredError({
+        fieldId: 'settings-new-password',
+        message:
           lang === 'bn'
             ? 'নতুন পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।'
             : 'New password must be at least 8 characters.',
+        suggestion:
+          lang === 'bn'
+            ? 'কমপক্ষে ৮টি অক্ষর বা সংখ্যা দিয়ে নতুন পাসওয়ার্ড লিখুন।'
+            : 'Use at least 8 characters for the new password, or leave it blank if updating only email.',
       });
       return;
     }
@@ -363,7 +498,14 @@ export const SettingsView: React.FC<Props> = ({
           newPassword: newPass,
         });
         if (!localRes.ok) {
-          setCredNotice({ ok: false, text: localRes.error });
+          reportCredError({
+            fieldId: 'settings-account-email',
+            message: localRes.error,
+            suggestion:
+              lang === 'bn'
+                ? 'লগইন ইমেইল ও পাসওয়ার্ড যাচাই করে আবার চেষ্টা করুন।'
+                : 'Verify your login email and password fields, then try again.',
+          });
           return;
         }
         const emailChanged = localRes.updatedEmail !== user.email.trim().toLowerCase();
@@ -371,6 +513,9 @@ export const SettingsView: React.FC<Props> = ({
           onUserEmailUpdated?.(localRes.updatedEmail);
         }
         setNewPass('');
+        setCredSaved(true);
+        if (credSavedTimerRef.current) window.clearTimeout(credSavedTimerRef.current);
+        credSavedTimerRef.current = window.setTimeout(() => setCredSaved(false), 3500);
         setCredNotice({
           ok: true,
           text:
@@ -405,14 +550,32 @@ export const SettingsView: React.FC<Props> = ({
           onUserEmailUpdated?.(res.updatedEmail);
         }
         setNewPass('');
+        setCredSaved(true);
+        if (credSavedTimerRef.current) window.clearTimeout(credSavedTimerRef.current);
+        credSavedTimerRef.current = window.setTimeout(() => setCredSaved(false), 3500);
         setCredNotice({ ok: true, text: res.message });
       } else {
-        setCredNotice({
-          ok: false,
-          text: res.message,
-          needsEmailProviderEnable: res.needsEmailProviderEnable,
-          requiresRecentLogin: res.requiresRecentLogin,
-        });
+        const targetId =
+          res.requiresRecentLogin || newPass
+            ? 'settings-new-password'
+            : 'settings-account-email';
+        reportCredError(
+          {
+            fieldId: targetId,
+            message: res.message,
+            suggestion: res.requiresRecentLogin
+              ? lang === 'bn'
+                ? 'নিচের বাটনে ক্লিক করে ইমেইলে পাসওয়ার্ড সেট করার লিংক পাঠান অথবা আবার লগইন করুন।'
+                : 'Send the password setup email link below, or sign out and sign in again before changing credentials.'
+              : lang === 'bn'
+              ? 'ইমেইল ও পাসওয়ার্ড তথ্য যাচাই করে আবার চেষ্টা করুন।'
+              : 'Check your email and password fields and try again.',
+          },
+          {
+            needsEmailProviderEnable: res.needsEmailProviderEnable,
+            requiresRecentLogin: res.requiresRecentLogin,
+          }
+        );
       }
     } finally {
       setCredSubmitting(false);
@@ -518,6 +681,7 @@ export const SettingsView: React.FC<Props> = ({
       )}
 
       <form
+        noValidate
         onSubmit={handleSaveProfile}
         className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-6"
       >
@@ -526,14 +690,7 @@ export const SettingsView: React.FC<Props> = ({
           {lang === 'bn' ? 'ব্যবসা ও পছন্দসমূহ' : 'Business & Preferences'}
         </h3>
 
-        {profileError && (
-          <div
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-800"
-          >
-            {profileError}
-          </div>
-        )}
+        <FormErrorBanner error={profileError} lang={lang} />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -550,9 +707,12 @@ export const SettingsView: React.FC<Props> = ({
               lang={lang}
               domainHint="business"
               value={businessName}
-              onChangeValue={setBusinessName}
+              onChangeValue={(v) => {
+                setBusinessName(v);
+                markProfileDirty();
+              }}
               onWarningChange={setBizNameWarning}
-              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+              className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settings-biz-name', profileError?.fieldId)}`}
             />
           </div>
           <div>
@@ -569,9 +729,12 @@ export const SettingsView: React.FC<Props> = ({
               lang={lang}
               validationMode="phone"
               value={phone}
-              onChangeValue={setPhone}
+              onChangeValue={(v) => {
+                setPhone(v);
+                markProfileDirty();
+              }}
               onWarningChange={setPhoneWarning}
-              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+              className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settings-phone', profileError?.fieldId)}`}
             />
           </div>
           <div>
@@ -585,11 +748,16 @@ export const SettingsView: React.FC<Props> = ({
             </label>
             <input
               id="settings-biz-email"
-              type="email"
+              type="text"
+              inputMode="email"
+              autoComplete="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="business@example.com"
-              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+              onChange={(e) => {
+                setEmail(e.target.value);
+                markProfileDirty();
+              }}
+              placeholder={lang === 'bn' ? 'business@example.com অথবা বাংলা ইমেইল' : 'business@example.com'}
+              className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settings-biz-email', profileError?.fieldId)}`}
             />
           </div>
           <div>
@@ -607,28 +775,31 @@ export const SettingsView: React.FC<Props> = ({
               lang={lang}
               domainHint="address"
               value={address}
-              onChangeValue={setAddress}
+              onChangeValue={(v) => {
+                setAddress(v);
+                markProfileDirty();
+              }}
               onWarningChange={setAddressWarning}
               placeholder={
                 lang === 'bn'
                   ? 'যেমন: ৪২ চকবাজার রোড, ঢাকা'
                   : 'e.g. 42 Chawk Bazaar Road, Dhaka'
               }
-              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+              className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settings-biz-address', profileError?.fieldId)}`}
             />
           </div>
         </div>
 
-        {/* Business Logo (PNG) & Authorized Signature (PNG) for Invoices */}
+        {/* Business Logo & Authorized Signature for Invoices */}
         <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
           <div>
             <h4 className="text-sm font-bold text-[var(--text-primary)]">
-              {lang === 'bn' ? 'ইনভয়েসের লোগো ও স্বাক্ষর (PNG)' : 'Invoice Logo & Signature (PNG)'}
+              {lang === 'bn' ? 'ইনভয়েসের লোগো ও স্বাক্ষর' : 'Invoice Logo & Signature'}
             </h4>
             <p className="text-xs text-[var(--text-muted)]">
               {lang === 'bn'
-                ? 'স্বচ্ছ (transparent) পিএনজি ফাইল আপলোড করলে ইনভয়েস ও পিডিএফ-এ লোগো ও স্বাক্ষর সুন্দরভাবে প্রদর্শিত হবে।'
-                : 'Upload PNG images (preserving transparency) for your business logo and signature on invoices and PDFs.'}
+                ? 'যেকোনো ইমেজ ফরম্যাট (PNG, JPG, WEBP, GIF, SVG ইত্যাদি) আপলোড করলে ইনভয়েস ও পিডিএফ-এ লোগো ও স্বাক্ষর সুন্দরভাবে প্রদর্শিত হবে।'
+                : 'Upload any image format (PNG, JPG, WEBP, GIF, SVG, etc.) for your business logo and signature on invoices and PDFs.'}
             </p>
           </div>
 
@@ -642,12 +813,12 @@ export const SettingsView: React.FC<Props> = ({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Business Logo PNG */}
+            {/* Business Logo */}
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
                   <ImagePlus className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
-                  <span>{lang === 'bn' ? 'ব্যবসার লোগো (PNG)' : 'Business Logo (PNG)'}</span>
+                  <span>{lang === 'bn' ? 'ব্যবসার লোগো' : 'Business Logo'}</span>
                 </span>
                 {logoPngDataUrl && (
                   <button
@@ -680,7 +851,7 @@ export const SettingsView: React.FC<Props> = ({
                   />
                 ) : (
                   <span className="text-[11px] text-[var(--text-muted)] text-center">
-                    {lang === 'bn' ? 'কোনো লোগো আপলোড করা হয়নি' : 'No PNG logo uploaded'}
+                    {lang === 'bn' ? 'কোনো লোগো আপলোড করা হয়নি' : 'No logo image uploaded'}
                   </span>
                 )}
               </div>
@@ -691,12 +862,12 @@ export const SettingsView: React.FC<Props> = ({
                   {logoUploading
                     ? lang === 'bn' ? 'প্রক্রিয়াকরণ হচ্ছে...' : 'Processing...'
                     : logoPngDataUrl
-                    ? lang === 'bn' ? 'লোগো পরিবর্তন করুন (PNG)' : 'Change Logo (PNG)'
-                    : lang === 'bn' ? 'লোগো আপলোড করুন (PNG)' : 'Upload Logo (PNG)'}
+                    ? lang === 'bn' ? 'লোগো পরিবর্তন করুন' : 'Change Logo'
+                    : lang === 'bn' ? 'লোগো আপলোড করুন' : 'Upload Logo'}
                 </span>
                 <input
                   type="file"
-                  accept="image/png,.png"
+                  accept="image/*"
                   data-testid="settings-logo-input"
                   disabled={logoUploading}
                   onChange={handleLogoFileChange}
@@ -705,12 +876,12 @@ export const SettingsView: React.FC<Props> = ({
               </label>
             </div>
 
-            {/* Authorized Signature PNG */}
+            {/* Authorized Signature */}
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
                   <PenTool className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
-                  <span>{lang === 'bn' ? 'অনুমোদিত স্বাক্ষর (PNG)' : 'Signature (PNG)'}</span>
+                  <span>{lang === 'bn' ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}</span>
                 </span>
                 {signaturePngDataUrl && (
                   <button
@@ -745,7 +916,7 @@ export const SettingsView: React.FC<Props> = ({
                   <span className="text-[11px] text-[var(--text-muted)] text-center">
                     {lang === 'bn'
                       ? 'ইনভয়েস প্রিভিউতে ড্র্যাগ করে বসানো যাবে'
-                      : 'Upload PNG — draggable on Invoice Preview'}
+                      : 'Upload image — draggable on Invoice Preview'}
                   </span>
                 )}
               </div>
@@ -756,12 +927,12 @@ export const SettingsView: React.FC<Props> = ({
                   {signatureUploading
                     ? lang === 'bn' ? 'প্রক্রিয়াকরণ হচ্ছে...' : 'Processing...'
                     : signaturePngDataUrl
-                    ? lang === 'bn' ? 'স্বাক্ষর পরিবর্তন করুন (PNG)' : 'Change Signature (PNG)'
-                    : lang === 'bn' ? 'স্বাক্ষর আপলোড করুন (PNG)' : 'Upload Signature (PNG)'}
+                    ? lang === 'bn' ? 'স্বাক্ষর পরিবর্তন করুন' : 'Change Signature'
+                    : lang === 'bn' ? 'স্বাক্ষর আপলোড করুন' : 'Upload Signature'}
                 </span>
                 <input
                   type="file"
-                  accept="image/png,.png"
+                  accept="image/*"
                   data-testid="settings-signature-input"
                   disabled={signatureUploading}
                   onChange={handleSignatureFileChange}
@@ -826,12 +997,15 @@ export const SettingsView: React.FC<Props> = ({
                 lang={lang}
                 domainHint="business"
                 value={newMfs}
-                onChangeValue={setNewMfs}
+                onChangeValue={(v) => {
+                  setNewMfs(v);
+                  markProfileDirty();
+                }}
                 onWarningChange={setNewMfsWarning}
                 placeholder={
                   lang === 'bn' ? 'নতুন এমএফএস যোগ করুন (যেমন: উপায়)' : 'Add MFS (e.g. Upay)'
                 }
-                className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs"
+                className={`w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs ${fieldHighlightClass('settings-new-mfs', profileError?.fieldId)}`}
               />
             </div>
             <button
@@ -1212,16 +1386,23 @@ export const SettingsView: React.FC<Props> = ({
 
         <button
           type="submit"
+          data-testid="settings-save-profile-btn"
           disabled={hasBanglaProfileWarning}
-          className="aez-btn-brush min-h-[44px] px-6 rounded-lg bg-[var(--accent)] text-white text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          className={`min-h-[44px] px-6 rounded-lg text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
+            profileSaved
+              ? 'bg-emerald-600 hover:bg-emerald-700'
+              : 'aez-btn-brush bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
+          }`}
         >
-          {t('save', lang)}
+          {profileSaved && <Check className="w-4 h-4" />}
+          <span>{profileSaved ? (lang === 'bn' ? 'সংরক্ষিত' : 'Saved') : t('save', lang)}</span>
         </button>
       </form>
 
       {/* Account Email & Password Login + Data Backup */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <form
+          noValidate
           onSubmit={handleSaveCredentials}
           className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3.5"
         >
@@ -1252,7 +1433,9 @@ export const SettingsView: React.FC<Props> = ({
             )}
           </div>
 
-          {credNotice && (
+          <FormErrorBanner error={credFieldError} lang={lang} testId="settings-cred-error-banner" />
+
+          {credNotice && (credNotice.ok || credNotice.requiresRecentLogin || credNotice.needsEmailProviderEnable) && (
             <div
               role="status"
               className={`rounded-lg border px-3 py-2 text-xs space-y-2 ${
@@ -1261,7 +1444,7 @@ export const SettingsView: React.FC<Props> = ({
                   : 'border-red-200 bg-red-50 text-red-800'
               }`}
             >
-              <p className="m-0">{credNotice.text}</p>
+              {credNotice.ok && <p className="m-0">{credNotice.text}</p>}
               {credNotice.requiresRecentLogin && (
                 <button
                   type="button"
@@ -1301,13 +1484,18 @@ export const SettingsView: React.FC<Props> = ({
             </label>
             <input
               id="settings-account-email"
-              type="email"
+              type="text"
+              inputMode="email"
               required
               autoComplete="email"
               value={accountEmail}
-              onChange={(e) => setAccountEmail(e.target.value)}
-              placeholder="name@business.com"
-              className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+              onChange={(e) => {
+                setAccountEmail(e.target.value);
+                if (credSaved) setCredSaved(false);
+                if (credFieldError) setCredFieldError(null);
+              }}
+              placeholder={lang === 'bn' ? 'name@business.com অথবা বাংলা ইমেইল' : 'name@business.com'}
+              className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settings-account-email', credFieldError?.fieldId)}`}
             />
           </div>
 
@@ -1331,11 +1519,15 @@ export const SettingsView: React.FC<Props> = ({
                 minLength={8}
                 autoComplete="new-password"
                 value={newPass}
-                onChange={(e) => setNewPass(e.target.value)}
+                onChange={(e) => {
+                  setNewPass(e.target.value);
+                  if (credSaved) setCredSaved(false);
+                  if (credFieldError) setCredFieldError(null);
+                }}
                 placeholder={
                   lang === 'bn' ? 'কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড লিখুন' : 'Minimum 8 characters'
                 }
-                className="w-full min-h-[42px] pl-3 pr-10 rounded-lg border border-[var(--border-hairline)] text-sm"
+                className={`w-full min-h-[42px] pl-3 pr-10 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settings-new-password', credFieldError?.fieldId)}`}
               />
               <button
                 type="button"
@@ -1359,8 +1551,13 @@ export const SettingsView: React.FC<Props> = ({
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="submit"
+              data-testid="settings-save-cred-btn"
               disabled={credSubmitting}
-              className="aez-btn-brush min-h-[42px] px-4 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center justify-center hover:opacity-95 disabled:opacity-60 cursor-pointer"
+              className={`min-h-[42px] px-4 rounded-lg text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer ${
+                !credSubmitting && credSaved
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'aez-btn-brush bg-[var(--accent)] hover:opacity-95'
+              }`}
             >
               {credSubmitting ? (
                 <AccountsEZLoader
@@ -1368,6 +1565,11 @@ export const SettingsView: React.FC<Props> = ({
                   tone="on-accent"
                   label={lang === 'bn' ? 'সংরক্ষণ হচ্ছে...' : 'Saving...'}
                 />
+              ) : credSaved ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>{lang === 'bn' ? 'সংরক্ষিত' : 'Saved'}</span>
+                </>
               ) : lang === 'bn' ? (
                 'ইমেইল ও পাসওয়ার্ড সংরক্ষণ করুন'
               ) : (

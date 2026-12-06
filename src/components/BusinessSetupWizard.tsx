@@ -7,10 +7,16 @@ import {
   normalizeBanglaNFC,
 } from '../utils/banglaInput';
 import { DEFAULT_MFS_ACCOUNTS } from '../utils/demoSeed';
+import {
+  fieldHighlightClass,
+  FormFieldError,
+  scrollAndFocusField,
+} from '../utils/formErrorHelper';
 import { AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BanglaTextInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { FormErrorBanner } from './FormErrorBanner';
 
 export const THEME_PALETTES: Array<{
   id: ThemeId;
@@ -54,7 +60,12 @@ export const BusinessSetupWizard: React.FC<Props> = ({
   const [bizNameWarning, setBizNameWarning] = useState(false);
   const [phoneWarning, setPhoneWarning] = useState(false);
   const [customMfsWarning, setCustomMfsWarning] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<FormFieldError | null>(null);
+
+  const reportError = (next: FormFieldError) => {
+    setError(next);
+    scrollAndFocusField(next.fieldId);
+  };
 
   const hasBanglaFieldWarning =
     language === 'bn' && (bizNameWarning || phoneWarning);
@@ -66,14 +77,20 @@ export const BusinessSetupWizard: React.FC<Props> = ({
       prev.map((m) => {
         if (m.id !== id) return m;
         if (!m.enabled && additionalEnabledCount >= 2) {
-          setError(
-            language === 'bn'
-              ? 'প্রাথমিকভাবে ১-২টি অতিরিক্ত এমএফএস অ্যাকাউন্ট নির্বাচন করা যাবে। পরে সেটিংস থেকে আরও যোগ করতে পারবেন।'
-              : 'Initially select 1–2 additional MFS accounts. You can add more later in Settings.'
-          );
+          reportError({
+            fieldId: 'setup-mfs-section',
+            message:
+              language === 'bn'
+                ? 'প্রাথমিকভাবে ১-২টি অতিরিক্ত এমএফএস অ্যাকাউন্ট নির্বাচন করা যাবে।'
+                : 'Initially select 1–2 additional MFS accounts.',
+            suggestion:
+              language === 'bn'
+                ? 'পরে সেটিংস থেকে আরও এমএফএস যোগ করা যাবে।'
+                : 'Uncheck one extra MFS account or add more later in Settings.',
+          });
           return m;
         }
-        setError('');
+        setError(null);
         return { ...m, enabled: !m.enabled };
       })
     );
@@ -83,15 +100,25 @@ export const BusinessSetupWizard: React.FC<Props> = ({
     const trimmed = normalizeBanglaNFC(customMfsName.trim());
     if (!trimmed) return;
     if (language === 'bn' && (customMfsWarning || !isStrictBanglaTextValid(trimmed))) {
-      setError(BANGLA_ONLY_WARNING);
+      reportError({
+        fieldId: 'setup-custom-mfs',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'বাংলা অক্ষরে এমএফএস অ্যাকাউন্টের নাম লিখুন (যেমন: উপায়)।',
+      });
       return;
     }
     if (additionalEnabledCount >= 2) {
-      setError(
-        language === 'bn'
-          ? 'শুরুতে সর্বোচ্চ ২টি অতিরিক্ত এমএফএস সক্রিয় করা যাবে।'
-          : 'Up to 2 additional MFS accounts can be enabled during initial setup.'
-      );
+      reportError({
+        fieldId: 'setup-mfs-section',
+        message:
+          language === 'bn'
+            ? 'শুরুতে সর্বোচ্চ ২টি অতিরিক্ত এমএফএস সক্রিয় করা যাবে।'
+            : 'Up to 2 additional MFS accounts can be enabled during initial setup.',
+        suggestion:
+          language === 'bn'
+            ? 'অন্য একটি সক্রিয় এমএফএস বন্ধ করুন অথবা সেটআপ শেষে সেটিংসে গিয়ে যোগ করুন।'
+            : 'Disable one extra MFS account or add this later in Settings.',
+      });
       return;
     }
     const id = `mfs_${trimmed.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'bn'}_${Date.now().toString().slice(-4)}`;
@@ -101,7 +128,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
     ]);
     setCustomMfsName('');
     setCustomMfsWarning(false);
-    setError('');
+    setError(null);
   };
 
   const handleRemoveCustom = (id: string) => {
@@ -112,21 +139,42 @@ export const BusinessSetupWizard: React.FC<Props> = ({
     e.preventDefault();
     const cleanBiz = normalizeBanglaNFC(businessName.trim());
     const cleanPhone = normalizeBanglaNFC(phone.trim());
-    if (
-      language === 'bn' &&
-      (hasBanglaFieldWarning ||
-        !isStrictBanglaTextValid(cleanBiz) ||
-        !isStrictBanglaTextValid(cleanPhone))
-    ) {
-      setError(BANGLA_ONLY_WARNING);
+    if (language === 'bn' && (bizNameWarning || !isStrictBanglaTextValid(cleanBiz))) {
+      reportError({
+        fieldId: 'setup-bizname',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'প্রতিষ্ঠানের নাম শুধুমাত্র বাংলায় লিখুন।',
+      });
+      return;
+    }
+    if (language === 'bn' && (phoneWarning || !isStrictBanglaTextValid(cleanPhone))) {
+      reportError({
+        fieldId: 'setup-phone',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'ফোন নম্বরে শুধুমাত্র বাংলা সংখ্যা (০-৯) ব্যবহার করুন।',
+      });
       return;
     }
     if (!cleanBiz) {
-      setError(language === 'bn' ? 'প্রতিষ্ঠানের নাম আবশ্যক।' : 'Business / Entity Name is required.');
+      reportError({
+        fieldId: 'setup-bizname',
+        message: language === 'bn' ? 'প্রতিষ্ঠানের নাম আবশ্যক।' : 'Business / Entity Name is required.',
+        suggestion:
+          language === 'bn'
+            ? 'আপনার দোকান বা ব্যবসার নাম লিখুন।'
+            : 'Enter your shop or business name before continuing.',
+      });
       return;
     }
     if (!cleanPhone) {
-      setError(language === 'bn' ? 'ফোন নম্বর আবশ্যক।' : 'Phone Number is required.');
+      reportError({
+        fieldId: 'setup-phone',
+        message: language === 'bn' ? 'ফোন নম্বর আবশ্যক।' : 'Phone Number is required.',
+        suggestion:
+          language === 'bn'
+            ? 'ব্যবসার সচল ফোন নম্বর লিখুন।'
+            : 'Enter a contact phone number for your business.',
+      });
       return;
     }
     onComplete({
@@ -181,13 +229,9 @@ export const BusinessSetupWizard: React.FC<Props> = ({
           )}
         </div>
 
-        {error && (
-          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
-            {error}
-          </div>
-        )}
+        <FormErrorBanner error={error} lang={language} className="mb-4" />
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-5">
           <div>
             <label htmlFor="setup-bizname" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
               {language === 'bn' ? 'ব্যবসা / প্রতিষ্ঠানের নাম *' : 'Business / Entity Name *'}
@@ -201,7 +245,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
               onChangeValue={setBusinessName}
               onWarningChange={setBizNameWarning}
               placeholder={language === 'bn' ? 'যেমন: করিম ট্রেডার্স' : 'e.g. Karim Traders'}
-              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${fieldHighlightClass('setup-bizname', error?.fieldId)}`}
             />
           </div>
 
@@ -219,11 +263,11 @@ export const BusinessSetupWizard: React.FC<Props> = ({
               onChangeValue={setPhone}
               onWarningChange={setPhoneWarning}
               placeholder={language === 'bn' ? '০১৭১২-৩৪৫৬৭৮' : '+880 17XX-XXXXXX'}
-              className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${fieldHighlightClass('setup-phone', error?.fieldId)}`}
             />
           </div>
 
-          <div>
+          <div id="setup-mfs-section">
             <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
               {language === 'bn'
                 ? 'মোবাইল ফিন্যান্সিয়াল সার্ভিস (এমএফএস) — বিকাশ ডিফল্ট, অতিরিক্ত ১–২টি নির্বাচন করুন'
@@ -270,13 +314,14 @@ export const BusinessSetupWizard: React.FC<Props> = ({
             <div className="mt-2.5 flex gap-2 items-start">
               <div className="flex-1">
                 <BanglaTextInput
+                  id="setup-custom-mfs"
                   type="text"
                   lang={language}
                   value={customMfsName}
                   onChangeValue={setCustomMfsName}
                   onWarningChange={setCustomMfsWarning}
                   placeholder={language === 'bn' ? 'অন্যান্য এমএফএস (যেমন: উপায়)' : 'Add other MFS (e.g. Upay)'}
-                  className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                  className={`w-full min-h-[40px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)] ${fieldHighlightClass('setup-custom-mfs', error?.fieldId)}`}
                 />
               </div>
               <button

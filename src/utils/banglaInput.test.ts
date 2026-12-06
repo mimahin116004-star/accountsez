@@ -4,6 +4,7 @@ import {
   BANGLA_ONLY_WARNING,
   containsEnglishLetters,
   isStrictBanglaTextValid,
+  isValidFlexibleEmail,
   normalizeBanglaNFC,
   sanitizeStrictBanglaNumber,
   sanitizeStrictBanglaPhone,
@@ -39,6 +40,23 @@ test('sanitizeStrictBanglaText blocks English letters and normalizes composite B
   const pureEnglish = sanitizeStrictBanglaText('Sugar 10 kg');
   assert.equal(pureEnglish.hadDisallowed, true);
   assert.equal(pureEnglish.value, ' ১০ ');
+});
+
+test('sanitizeStrictBanglaText preserves Avro/Ridmik/Gboard ZWJ/ZWNJ, NBSP, and typographic punctuation without false warnings', () => {
+  // র‍্যাম contains ZWJ (\u200D) between র and ্য; খণ্ড-ত / বিসর্গ combinations may use ZWNJ (\u200C)
+  const zwjSample = 'র\u200D্যাম\u00A0(৳৫০০)—ত\u09CD\u200Cস‘নতুন’';
+  const res = sanitizeStrictBanglaText(zwjSample);
+  assert.equal(res.hadDisallowed, false);
+  assert.equal(res.value, 'র\u200D্যাম (৳৫০০)—ত\u09CD\u200Cস‘নতুন’');
+  assert.equal(isStrictBanglaTextValid(res.value), true);
+});
+
+test('isValidFlexibleEmail accepts standard Latin and Bangla emails and rejects invalid formats', () => {
+  assert.equal(isValidFlexibleEmail(''), true);
+  assert.equal(isValidFlexibleEmail('karim@gmail.com'), true);
+  assert.equal(isValidFlexibleEmail('করিম@বাংলা.কম'), true);
+  assert.equal(isValidFlexibleEmail('invalid-email'), false);
+  assert.equal(isValidFlexibleEmail('a@b'), false);
 });
 
 test('sanitizeStrictBanglaNumber handles Bangla numerals, decimals, negatives, and blocks English', () => {

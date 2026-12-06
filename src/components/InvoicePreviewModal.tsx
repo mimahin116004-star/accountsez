@@ -6,9 +6,15 @@ import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from '../utils/i18n';
 import {
+  clampImageScale,
   clampSignaturePosition,
+  DEFAULT_IMAGE_SCALE,
   DEFAULT_SIGNATURE_POSITION,
-  processPngUpload,
+  getScaledLogoDimensions,
+  getScaledSignatureDimensions,
+  MAX_IMAGE_SCALE,
+  MIN_IMAGE_SCALE,
+  processImageUpload,
 } from '../utils/imageAssets';
 import type { ConsolidatedInvoice } from '../utils/invoice';
 import { getUnitDisplayLabel } from '../utils/units';
@@ -22,8 +28,14 @@ interface Props {
   lang: Language;
   downloading?: boolean;
   onEditOrder: (invoice: ConsolidatedInvoice) => void;
-  onDownloadPdf: () => void;
+  onDownloadPdf: (options?: {
+    signaturePosition: SignaturePosition;
+    logoScale: number;
+    signatureScale: number;
+  }) => void;
   onChangeSignaturePosition: (pos: SignaturePosition) => void;
+  onChangeLogoScale?: (scale: number) => void;
+  onChangeSignatureScale?: (scale: number) => void;
   onUploadSignaturePng?: (dataUrl: string) => void;
   onClose: () => void;
 }
@@ -61,6 +73,8 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   onEditOrder,
   onDownloadPdf,
   onChangeSignaturePosition,
+  onChangeLogoScale,
+  onChangeSignatureScale,
   onUploadSignaturePng,
   onClose,
 }) => {
@@ -78,12 +92,26 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   const [sigPos, setSigPos] = useState<SignaturePosition>(() =>
     clampSignaturePosition(businessProfile.signaturePosition)
   );
+  const [logoScale, setLogoScale] = useState<number>(() =>
+    clampImageScale(businessProfile.logoScale)
+  );
+  const [signatureScale, setSignatureScale] = useState<number>(() =>
+    clampImageScale(businessProfile.signatureScale)
+  );
   const [isDraggingSig, setIsDraggingSig] = useState(false);
   const [uploadErr, setUploadErr] = useState('');
 
   useEffect(() => {
     setSigPos(clampSignaturePosition(businessProfile.signaturePosition));
   }, [businessProfile.signaturePosition]);
+
+  useEffect(() => {
+    setLogoScale(clampImageScale(businessProfile.logoScale));
+  }, [businessProfile.logoScale]);
+
+  useEffect(() => {
+    setSignatureScale(clampImageScale(businessProfile.signatureScale));
+  }, [businessProfile.signatureScale]);
 
   useEffect(() => {
     const cleanupPrint = () => {
@@ -163,7 +191,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     e.target.value = '';
     if (!file || !onUploadSignaturePng) return;
     setUploadErr('');
-    const res = await processPngUpload(file, { maxWidth: 380, maxHeight: 140 });
+    const res = await processImageUpload(file, { maxWidth: 380, maxHeight: 140 });
     if (!res.ok) {
       setUploadErr(isBn ? res.errorBn : res.errorEn);
       return;
@@ -176,6 +204,21 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     setSigPos(resetPos);
     onChangeSignaturePosition(resetPos);
   };
+
+  const commitLogoScale = (next: number) => {
+    const clamped = clampImageScale(next);
+    setLogoScale(clamped);
+    onChangeLogoScale?.(clamped);
+  };
+
+  const commitSignatureScale = (next: number) => {
+    const clamped = clampImageScale(next);
+    setSignatureScale(clamped);
+    onChangeSignatureScale?.(clamped);
+  };
+
+  const logoDims = getScaledLogoDimensions(logoScale);
+  const sigDims = getScaledSignatureDimensions(signatureScale);
 
   const rawBusinessName =
     businessProfile.businessName?.trim() ||
@@ -389,14 +432,15 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                   {businessProfile.signaturePngDataUrl
                     ? isBn
                       ? 'স্বাক্ষর বদলান'
-                      : 'Signature PNG'
+                      : 'Change Signature'
                     : isBn
                     ? 'স্বাক্ষর যোগ করুন'
                     : 'Add Signature'}
                 </span>
                 <input
                   type="file"
-                  accept="image/png,.png"
+                  accept="image/*"
+                  data-testid="invoice-preview-signature-input"
                   onChange={handleQuickSigUpload}
                   className="sr-only"
                 />
@@ -429,7 +473,13 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               type="button"
               data-testid="invoice-preview-download-btn"
               disabled={downloading}
-              onClick={onDownloadPdf}
+              onClick={() =>
+                onDownloadPdf({
+                  signaturePosition: sigPos,
+                  logoScale,
+                  signatureScale,
+                })
+              }
               className="min-h-[36px] px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" />
@@ -455,6 +505,115 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             </button>
           </div>
         </div>
+
+        {(businessProfile.logoPngDataUrl || businessProfile.signaturePngDataUrl) && (
+          <div
+            data-testid="invoice-size-controls"
+            className="aez-invoice-toolbar px-4 sm:px-5 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 flex flex-wrap items-center gap-4 text-xs"
+          >
+            {businessProfile.logoPngDataUrl && (
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="invoice-logo-size-slider"
+                  className="font-semibold text-[var(--text-secondary)] whitespace-nowrap"
+                >
+                  {isBn ? 'লোগোর আকার' : 'Logo Size'}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => commitLogoScale(logoScale - 10)}
+                  aria-label={isBn ? 'লোগো ছোট করুন' : 'Decrease logo size'}
+                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+                >
+                  −
+                </button>
+                <input
+                  id="invoice-logo-size-slider"
+                  data-testid="invoice-logo-size-slider"
+                  type="range"
+                  min={MIN_IMAGE_SCALE}
+                  max={MAX_IMAGE_SCALE}
+                  step={5}
+                  value={logoScale}
+                  onChange={(e) => setLogoScale(clampImageScale(e.target.value))}
+                  onPointerUp={() => onChangeLogoScale?.(logoScale)}
+                  onKeyUp={() => onChangeLogoScale?.(logoScale)}
+                  onBlur={() => onChangeLogoScale?.(logoScale)}
+                  className="w-24 sm:w-28 accent-[var(--accent)] cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => commitLogoScale(logoScale + 10)}
+                  aria-label={isBn ? 'লোগো বড় করুন' : 'Increase logo size'}
+                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+                >
+                  +
+                </button>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)] w-10">
+                  {formatNumber(logoScale, lang)}%
+                </span>
+              </div>
+            )}
+
+            {businessProfile.signaturePngDataUrl && (
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="invoice-signature-size-slider"
+                  className="font-semibold text-[var(--text-secondary)] whitespace-nowrap"
+                >
+                  {isBn ? 'স্বাক্ষরের আকার' : 'Signature Size'}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => commitSignatureScale(signatureScale - 10)}
+                  aria-label={isBn ? 'স্বাক্ষর ছোট করুন' : 'Decrease signature size'}
+                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+                >
+                  −
+                </button>
+                <input
+                  id="invoice-signature-size-slider"
+                  data-testid="invoice-signature-size-slider"
+                  type="range"
+                  min={MIN_IMAGE_SCALE}
+                  max={MAX_IMAGE_SCALE}
+                  step={5}
+                  value={signatureScale}
+                  onChange={(e) => setSignatureScale(clampImageScale(e.target.value))}
+                  onPointerUp={() => onChangeSignatureScale?.(signatureScale)}
+                  onKeyUp={() => onChangeSignatureScale?.(signatureScale)}
+                  onBlur={() => onChangeSignatureScale?.(signatureScale)}
+                  className="w-24 sm:w-28 accent-[var(--accent)] cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => commitSignatureScale(signatureScale + 10)}
+                  aria-label={isBn ? 'স্বাক্ষর বড় করুন' : 'Increase signature size'}
+                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+                >
+                  +
+                </button>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)] w-10">
+                  {formatNumber(signatureScale, lang)}%
+                </span>
+              </div>
+            )}
+
+            {(logoScale !== DEFAULT_IMAGE_SCALE || signatureScale !== DEFAULT_IMAGE_SCALE) && (
+              <button
+                type="button"
+                data-testid="invoice-reset-sizes-btn"
+                onClick={() => {
+                  commitLogoScale(DEFAULT_IMAGE_SCALE);
+                  commitSignatureScale(DEFAULT_IMAGE_SCALE);
+                }}
+                className="px-2.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                {isBn ? 'আকার রিসেট' : 'Reset Sizes'}
+              </button>
+            )}
+          </div>
+        )}
 
         {uploadErr && (
           <div className="aez-invoice-toolbar px-5 py-2 bg-red-50 border-b border-red-200 text-xs font-medium text-red-800">
@@ -495,7 +654,11 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                       src={businessProfile.logoPngDataUrl}
                       alt={businessName}
                       data-testid="invoice-preview-logo"
-                      className="max-h-14 max-w-[130px] object-contain shrink-0"
+                      style={{
+                        maxWidth: `${logoDims.maxWidthPx}px`,
+                        maxHeight: `${logoDims.maxHeightPx}px`,
+                      }}
+                      className="object-contain shrink-0"
                     />
                   )}
                   <div className="min-w-0">
@@ -762,7 +925,11 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                   alt={isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
                   data-testid="invoice-preview-signature-img"
                   draggable={false}
-                  className="max-h-14 max-w-[175px] object-contain pointer-events-none mx-auto"
+                  style={{
+                    maxWidth: `${sigDims.maxWidthPx}px`,
+                    maxHeight: `${sigDims.maxHeightPx}px`,
+                  }}
+                  className="object-contain pointer-events-none mx-auto"
                 />
                 <div className="mt-1 pt-1 border-t border-slate-400 text-[10px] font-semibold text-slate-700 text-center whitespace-nowrap">
                   {isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
@@ -770,13 +937,33 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Footer */}
-            <div className="pt-3 mt-8 border-t border-slate-200 flex justify-between items-center text-[11px] text-slate-500">
-              <div>
-                {isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ'}
+            {/* Counter-Party Blank Signature Area + Footer */}
+            <div className="mt-12 sm:mt-10 space-y-6">
+              <div className="flex justify-start items-end">
+                <div
+                  data-testid="invoice-counterparty-signature"
+                  className="w-32 sm:w-44 text-center"
+                >
+                  <div className="h-14 sm:h-12" />
+                  <div className="pt-1 border-t border-slate-400 text-[10px] font-semibold text-slate-700 whitespace-nowrap">
+                    {isBn
+                      ? isSale
+                        ? 'ক্রেতার স্বাক্ষর'
+                        : 'সরবরাহকারীর স্বাক্ষর'
+                      : isSale
+                      ? 'Customer Signature'
+                      : 'Supplier Signature'}
+                  </div>
+                </div>
               </div>
-              <div className="tabular-nums">
-                {isBn ? 'পৃষ্ঠা ১ / ১' : 'Page 1 of 1'}
+
+              <div className="pt-3 border-t border-slate-200 flex justify-between items-center text-[11px] text-slate-500">
+                <div>
+                  {isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ'}
+                </div>
+                <div className="tabular-nums">
+                  {isBn ? 'পৃষ্ঠা ১ / ১' : 'Page 1 of 1'}
+                </div>
               </div>
             </div>
           </div>

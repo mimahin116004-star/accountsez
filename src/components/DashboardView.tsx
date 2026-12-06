@@ -203,9 +203,16 @@ export const DashboardView: React.FC<Props> = ({
       {/* 6 Main Clickable Dashboard Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
         {/* 1. Sales So Far */}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('sales')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNavigate('sales');
+            }
+          }}
           className="aez-card-decorated text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
         >
           <CardBrushAccents corners="tr-bl" tone="accent" />
@@ -222,7 +229,7 @@ export const DashboardView: React.FC<Props> = ({
               <BarChart3 className="w-5 h-5" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span>
               {formatNumber(monthSnapshot.sales.length, lang)} {lang === 'bn' ? 'টি বিক্রয়' : 'sales'} ·{' '}
               {lang === 'bn' ? 'মোট লাভ' : 'GP'}:{' '}
@@ -230,14 +237,30 @@ export const DashboardView: React.FC<Props> = ({
                 {formatBDT(monthSnapshot.grossProfit, lang)}
               </strong>
             </span>
-            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:translate-x-0.5 transition-transform" />
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('sales');
+              }}
+              className="px-3 py-1 rounded-lg bg-[var(--accent-soft)] hover:bg-[var(--accent)] text-[var(--accent-ink)] hover:text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+            >
+              {lang === 'bn' ? 'বিক্রয় দেখুন →' : 'View Sales →'}
+            </button>
           </div>
-        </button>
+        </div>
 
         {/* 2. Purchases So Far */}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('purchases')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNavigate('purchases');
+            }
+          }}
           className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
         >
           <div className="flex items-start justify-between gap-2">
@@ -253,18 +276,34 @@ export const DashboardView: React.FC<Props> = ({
               <ShoppingCart className="w-5 h-5" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span>
               {formatNumber(monthSnapshot.purchases.length, lang)} {lang === 'bn' ? 'টি ক্রয়' : 'purchases recorded'}
             </span>
-            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:translate-x-0.5 transition-transform" />
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('purchases');
+              }}
+              className="px-3 py-1 rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+            >
+              {lang === 'bn' ? 'ক্রয় দেখুন →' : 'View Purchase →'}
+            </button>
           </div>
-        </button>
+        </div>
 
         {/* 3. Inventory */}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('inventory')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNavigate('inventory');
+            }
+          }}
           className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
         >
           <div className="flex items-start justify-between gap-2">
@@ -280,7 +319,7 @@ export const DashboardView: React.FC<Props> = ({
               <Boxes className="w-5 h-5" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
             <span>
               {t('stockQty', lang)}:{' '}
               <strong className="font-mono-num text-[var(--text-primary)]">
@@ -288,14 +327,30 @@ export const DashboardView: React.FC<Props> = ({
               </strong>{' '}
               {lang === 'bn' ? 'ইউনিট' : 'units'}
             </span>
-            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] group-hover:translate-x-0.5 transition-transform" />
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('inventory');
+              }}
+              className="px-3 py-1 rounded-lg bg-[var(--bg-subtle)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+            >
+              {lang === 'bn' ? 'মজুদ দেখুন →' : 'View Inventory →'}
+            </button>
           </div>
-        </button>
+        </div>
 
         {/* 4. Cash Balance */}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('cash')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNavigate('cash');
+            }
+          }}
           className="aez-card-decorated text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
         >
           <CardBrushAccents corners="tr" tone="subtle" />
@@ -338,16 +393,30 @@ export const DashboardView: React.FC<Props> = ({
                 </span>
               ))}
             </div>
-            <span className="px-3 py-1 rounded-lg bg-[var(--accent)] text-white text-xs font-bold shadow-xs shrink-0">
-              {lang === 'bn' ? 'নগদ ব্যালেন্স →' : 'Open Cash →'}
-            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('cash');
+              }}
+              className="px-3 py-1 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-bold shadow-xs shrink-0 cursor-pointer transition-colors"
+            >
+              {lang === 'bn' ? 'নগদ দেখুন →' : 'Open Cash →'}
+            </button>
           </div>
-        </button>
+        </div>
 
         {/* 5. Accounts Payable (দেনা) */}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('payables')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNavigate('payables');
+            }
+          }}
           className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
         >
           <div className="flex items-start justify-between gap-2">
@@ -363,7 +432,7 @@ export const DashboardView: React.FC<Props> = ({
               <ArrowUpRight className="w-5 h-5" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs">
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[var(--text-secondary)]">
               <span>
                 {t('dueWithin3Days', lang)}:{' '}
@@ -378,17 +447,31 @@ export const DashboardView: React.FC<Props> = ({
                 </strong>
               </span>
             </div>
-            <span className="px-3 py-1 rounded-lg bg-amber-700 text-white text-xs font-bold shadow-xs shrink-0">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('payables');
+              }}
+              className="px-3 py-1 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold shadow-xs shrink-0 cursor-pointer transition-colors"
+            >
               {lang === 'bn' ? 'দেনা দেখুন →' : 'View Payables →'}
-            </span>
+            </button>
           </div>
-        </button>
+        </div>
 
         {/* 6. Accounts Receivable (পাওনা) */}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('receivables')}
-          className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNavigate('receivables');
+            }
+          }}
+          className="text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-emerald-500 transition-colors cursor-pointer group flex flex-col justify-between min-h-[148px]"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -403,32 +486,48 @@ export const DashboardView: React.FC<Props> = ({
               <ArrowDownLeft className="w-5 h-5" />
             </div>
           </div>
-          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs">
+          <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-[var(--text-secondary)]">
               <span>
                 {t('dueWithin3Days', lang)}:{' '}
-                <strong className="font-mono-num text-amber-700">
+                <strong className="font-mono-num text-emerald-700">
                   {formatBDT(receivablesSummary.dueIn3DaysAmount, lang)}
                 </strong>
               </span>
               <span>
                 {t('overdue', lang)}:{' '}
-                <strong className="font-mono-num text-red-700">
+                <strong className="font-mono-num text-emerald-800">
                   {formatBDT(receivablesSummary.overdueAmount, lang)}
                 </strong>
               </span>
             </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onNavigate('receivables');
+              }}
+              className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-xs shrink-0 cursor-pointer transition-colors"
+            >
+              {lang === 'bn' ? 'পাওনা দেখুন →' : 'View Receivables →'}
+            </button>
           </div>
-        </button>
+        </div>
       </div>
 
       {/* Daily Profit Target + Reminders & Reports Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Daily Profit Target Card */}
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => onNavigate('daily-target')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onNavigate('daily-target');
+            }
+          }}
           className="aez-card-decorated lg:col-span-5 text-left rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 hover:border-[var(--accent)] transition-colors cursor-pointer flex flex-col justify-between"
         >
           <CardBrushAccents corners="tr" tone="subtle" />
@@ -440,9 +539,16 @@ export const DashboardView: React.FC<Props> = ({
                   {t('dailyTarget', lang)}
                 </h3>
               </div>
-              <span className="text-xs font-medium text-[var(--accent-ink)]">
-                {lang === 'bn' ? 'বিস্তারিত দেখুন →' : 'Open Calendar →'}
-              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onNavigate('daily-target');
+                }}
+                className="px-3 py-1 rounded-lg bg-[var(--accent-soft)] hover:bg-[var(--accent)] text-[var(--accent-ink)] hover:text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+              >
+                {lang === 'bn' ? 'দৈনিক লক্ষ্য দেখুন →' : 'View Daily Target →'}
+              </button>
             </div>
 
             {dt.isHolidayToday ? (
@@ -496,7 +602,7 @@ export const DashboardView: React.FC<Props> = ({
               </strong>
             </div>
           </div>
-        </button>
+        </div>
 
         {/* Payment & Collection Reminders */}
         <div className="lg:col-span-7 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 flex flex-col justify-between">
@@ -547,18 +653,19 @@ export const DashboardView: React.FC<Props> = ({
                   <button
                     key={`ar-due-${r.id}`}
                     type="button"
+                    data-testid="dashboard-receivable-reminder"
                     onClick={() => onNavigate('receivables')}
-                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50/90 hover:bg-emerald-100/80 flex items-center justify-between gap-2 text-xs cursor-pointer"
                   >
-                    <span className="inline-flex items-center gap-2 text-amber-900 font-medium">
-                      <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span className="inline-flex items-center gap-2 text-emerald-950 font-medium">
+                      <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
                       <span>
                         {lang === 'bn'
                           ? `৩ দিনের মধ্যে প্রাপ্য: ${localizeLedgerText(r.partyName, 'bn', 'person')}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
                           : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${localizeLedgerText(r.partyName, 'en', 'person')}.`}
                       </span>
                     </span>
-                    <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
+                    <span className="font-mono-num text-[11px] text-emerald-800 shrink-0">
                       {formatDateDDMMYYYY(r.dueDate, lang)}
                     </span>
                   </button>
@@ -589,18 +696,24 @@ export const DashboardView: React.FC<Props> = ({
                   <button
                     key={`ar-over-${r.id}`}
                     type="button"
+                    data-testid="dashboard-receivable-reminder"
                     onClick={() => onNavigate('receivables')}
-                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-emerald-400 bg-emerald-50 hover:bg-emerald-100/80 flex items-center justify-between gap-2 text-xs cursor-pointer"
                   >
-                    <span className="inline-flex items-center gap-2 text-red-900 font-medium">
-                      <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
-                      <span>
-                        {lang === 'bn'
-                          ? `মেয়াদোত্তীর্ণ পাওনা: ${localizeLedgerText(r.partyName, 'bn', 'person')} · ${formatBDT(r.outstandingAmount, lang)}`
-                          : `Overdue Receivable: ${localizeLedgerText(r.partyName, 'en', 'person')} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
+                    <span className="inline-flex items-center gap-2 text-emerald-950 font-medium">
+                      <AlertTriangle className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span className="inline-flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-bold">
+                          {lang === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'Overdue'}
+                        </span>
+                        <span>
+                          {lang === 'bn'
+                            ? `পাওনা: ${localizeLedgerText(r.partyName, 'bn', 'person')} · ${formatBDT(r.outstandingAmount, lang)}`
+                            : `Receivable: ${localizeLedgerText(r.partyName, 'en', 'person')} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
+                        </span>
                       </span>
                     </span>
-                    <span className="font-mono-num text-[11px] text-red-800 shrink-0">
+                    <span className="font-mono-num text-[11px] text-emerald-800 shrink-0">
                       {formatDateDDMMYYYY(r.dueDate, lang)}
                     </span>
                   </button>

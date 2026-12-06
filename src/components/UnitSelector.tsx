@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { Language } from '../types/ledger';
 import { COMMON_UNITS, isPresetUnit } from '../utils/units';
 import { BanglaTextInput } from './BanglaInputs';
@@ -22,6 +22,15 @@ export const UnitSelector: React.FC<Props> = ({
 }) => {
   const initialCustom = Boolean(value && !isPresetUnit(value));
   const [customMode, setCustomMode] = useState(initialCustom);
+
+  useEffect(() => {
+    if (!value) return;
+    if (isPresetUnit(value)) {
+      setCustomMode(false);
+      onWarningChange?.(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
 
   const selectValue = customMode || (value && !isPresetUnit(value)) ? '__custom__' : value || 'Piece';
 

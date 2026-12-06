@@ -37,7 +37,13 @@ import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { DismissibleOverlay } from './DismissibleOverlay';
+import { FormErrorBanner } from './FormErrorBanner';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
+import {
+  FormFieldError,
+  fieldHighlightClass,
+  scrollAndFocusField,
+} from '../utils/formErrorHelper';
 
 interface Props {
   ledger: LedgerData;
@@ -98,6 +104,7 @@ export const CashBalanceView: React.FC<Props> = ({
   const [editingOpening, setEditingOpening] = useState(false);
   const [openDraft, setOpenDraft] = useState<OpeningBalanceEntry>(ledger.openingBalances);
   const [openWarnings, setOpenWarnings] = useState<Record<string, boolean>>({});
+  const [openError, setOpenError] = useState<FormFieldError | null>(null);
 
   // Adjustment modal
   const [showAdjModal, setShowAdjModal] = useState(false);
@@ -106,6 +113,7 @@ export const CashBalanceView: React.FC<Props> = ({
   const [adjDate, setAdjDate] = useState(getDhakaToday());
   const [adjReason, setAdjReason] = useState('');
   const [adjWarnings, setAdjWarnings] = useState({ amount: false, reason: false });
+  const [adjError, setAdjError] = useState<FormFieldError | null>(null);
 
   // Transfer form
   const [trFrom, setTrFrom] = useState('cash');
@@ -113,7 +121,7 @@ export const CashBalanceView: React.FC<Props> = ({
   const [trAmount, setTrAmount] = useState('');
   const [trDate, setTrDate] = useState(getDhakaToday());
   const [trNote, setTrNote] = useState('');
-  const [trError, setTrError] = useState('');
+  const [trError, setTrError] = useState<FormFieldError | null>(null);
   const [trAmountWarning, setTrAmountWarning] = useState(false);
 
   // Expense form
@@ -127,7 +135,7 @@ export const CashBalanceView: React.FC<Props> = ({
     emptyPaymentAllocation(mfsAccounts)
   );
   const [expNote, setExpNote] = useState('');
-  const [expError, setExpError] = useState('');
+  const [expError, setExpError] = useState<FormFieldError | null>(null);
   const [expWarnings, setExpWarnings] = useState({
     total: false,
     advMonths: false,
@@ -139,13 +147,14 @@ export const CashBalanceView: React.FC<Props> = ({
   const [showCatModal, setShowCatModal] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [catWarning, setCatWarning] = useState(false);
+  const [catError, setCatError] = useState<FormFieldError | null>(null);
 
   // Settle unpaid expense modal
   const [settleExpense, setSettleExpense] = useState<ExpenseRecord | null>(null);
   const [settleAmt, setSettleAmt] = useState('');
   const [settleAccount, setSettleAccount] = useState('cash');
   const [settleDate, setSettleDate] = useState(getDhakaToday());
-  const [settleError, setSettleError] = useState('');
+  const [settleError, setSettleError] = useState<FormFieldError | null>(null);
   const [settleWarning, setSettleWarning] = useState(false);
 
   const hasOpenBanglaWarning = lang === 'bn' && Object.values(openWarnings).some(Boolean);
@@ -173,11 +182,69 @@ export const CashBalanceView: React.FC<Props> = ({
     (st) => st.kind === 'expense' && st.date.slice(0, 7) === selectedMonth
   );
 
+  const reportOpenError = (err: FormFieldError) => {
+    setOpenError(err);
+    scrollAndFocusField(err.fieldId);
+  };
+
+  const reportAdjError = (err: FormFieldError) => {
+    setAdjError(err);
+    scrollAndFocusField(err.fieldId);
+  };
+
+  const reportTrError = (err: FormFieldError) => {
+    setTrError(err);
+    scrollAndFocusField(err.fieldId);
+  };
+
+  const reportExpError = (err: FormFieldError) => {
+    setExpError(err);
+    scrollAndFocusField(err.fieldId);
+  };
+
+  const reportSettleError = (err: FormFieldError) => {
+    setSettleError(err);
+    scrollAndFocusField(err.fieldId);
+  };
+
+  const reportCatError = (err: FormFieldError) => {
+    setCatError(err);
+    scrollAndFocusField(err.fieldId);
+  };
+
   const handleSaveOpeningSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (hasOpenBanglaWarning) return;
+    setOpenError(null);
+    if (hasOpenBanglaWarning) {
+      const warnKey = Object.keys(openWarnings).find((k) => openWarnings[k]);
+      const fieldId =
+        warnKey === 'cashNote'
+          ? 'open-cash-note'
+          : warnKey === 'cash'
+          ? 'open-cash'
+          : warnKey === 'bank'
+          ? 'open-bank'
+          : warnKey === 'bkash'
+          ? 'open-bkash'
+          : warnKey
+          ? `open-mfs-${warnKey}`
+          : 'open-cash';
+      reportOpenError({
+        fieldId,
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'বাংলা মোডে অনুগ্রহ করে বাংলা সংখ্যা ও অক্ষর ব্যবহার করুন।',
+      });
+      return;
+    }
     const cleanCashNote = normalizeBanglaNFC((openDraft.cashNote || '').trim());
-    if (lang === 'bn' && cleanCashNote && !isStrictBanglaTextValid(cleanCashNote)) return;
+    if (lang === 'bn' && cleanCashNote && !isStrictBanglaTextValid(cleanCashNote)) {
+      reportOpenError({
+        fieldId: 'open-cash-note',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'নগদ নোটের ঘরে বাংলায় লিখুন অথবা খালি রাখুন।',
+      });
+      return;
+    }
     onSaveOpeningBalances({
       ...openDraft,
       cashNote: cleanCashNote || undefined,
@@ -188,11 +255,66 @@ export const CashBalanceView: React.FC<Props> = ({
 
   const handleSaveAdjustment = (e: React.FormEvent) => {
     e.preventDefault();
-    if (hasAdjBanglaWarning) return;
+    setAdjError(null);
+    if (lang === 'bn' && adjWarnings.amount) {
+      reportAdjError({
+        fieldId: 'adj-amount',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'সমন্বয়ের পরিমাণ বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
+      return;
+    }
+    if (lang === 'bn' && adjWarnings.reason) {
+      reportAdjError({
+        fieldId: 'adj-reason',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'সমন্বয়ের কারণ বাংলায় লিখুন।',
+      });
+      return;
+    }
     const num = Number(adjAmount);
     const cleanReason = normalizeBanglaNFC(adjReason.trim());
-    if (!Number.isFinite(num) || num === 0 || !cleanReason) return;
-    if (lang === 'bn' && !isStrictBanglaTextValid(cleanReason)) return;
+    if (!Number.isFinite(num) || num === 0) {
+      reportAdjError({
+        fieldId: 'adj-amount',
+        message:
+          lang === 'bn'
+            ? 'সমন্বয়ের জন্য ০ বাদে সঠিক পরিমাণ লিখুন।'
+            : 'Enter a valid non-zero adjustment amount.',
+        suggestion:
+          lang === 'bn'
+            ? 'ব্যালেন্স বাড়াতে ধনাত্মক (+) বা কমাতে ঋণাত্মক (-) সংখ্যা লিখুন।'
+            : 'Enter a positive (+) amount to add or negative (-) amount to deduct.',
+      });
+      return;
+    }
+    if (!adjDate) {
+      reportAdjError({
+        fieldId: 'adj-date',
+        message: lang === 'bn' ? 'সমন্বয়ের তারিখ নির্বাচন করুন।' : 'Please select an adjustment date.',
+        suggestion: lang === 'bn' ? 'তারিখের ঘরে ক্লিক করে একটি বৈধ তারিখ দিন।' : 'Pick a valid date.',
+      });
+      return;
+    }
+    if (!cleanReason) {
+      reportAdjError({
+        fieldId: 'adj-reason',
+        message: lang === 'bn' ? 'সমন্বয়ের কারণ লিখুন।' : 'Reason for adjustment is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'কেন ব্যালেন্স সমন্বয় করছেন তা সংক্ষেপে লিখুন।'
+            : 'Enter a short explanation for why this balance is being adjusted.',
+      });
+      return;
+    }
+    if (lang === 'bn' && !isStrictBanglaTextValid(cleanReason)) {
+      reportAdjError({
+        fieldId: 'adj-reason',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'বাংলা মোডে সমন্বয়ের কারণ বাংলায় লিখুন।',
+      });
+      return;
+    }
     onAddAdjustment({
       id: `adj_${Date.now()}`,
       account: adjAccount,
@@ -204,23 +326,53 @@ export const CashBalanceView: React.FC<Props> = ({
     setAdjAmount('');
     setAdjReason('');
     setAdjWarnings({ amount: false, reason: false });
+    setAdjError(null);
     setShowAdjModal(false);
   };
 
   const handleTransferSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setTrError('');
+    setTrError(null);
     if (lang === 'bn' && trAmountWarning) {
-      setTrError(BANGLA_ONLY_WARNING);
+      reportTrError({
+        fieldId: 'tr-amount',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'ট্রান্সফারের পরিমাণ বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
       return;
     }
     const amt = Number(trAmount) || 0;
     if (trFrom === trTo) {
-      setTrError(lang === 'bn' ? 'উৎস এবং গন্তব্য অ্যাকাউন্ট ভিন্ন হতে হবে।' : 'Source and destination accounts must differ.');
+      reportTrError({
+        fieldId: 'tr-to',
+        message:
+          lang === 'bn'
+            ? 'উৎস এবং গন্তব্য অ্যাকাউন্ট ভিন্ন হতে হবে।'
+            : 'Source and destination accounts must differ.',
+        suggestion:
+          lang === 'bn'
+            ? 'অর্থ স্থানান্তরের জন্য গন্তব্য অ্যাকাউন্ট হিসেবে অন্য একটি অ্যাকাউন্ট নির্বাচন করুন।'
+            : 'Select a different destination account for the transfer.',
+      });
       return;
     }
     if (amt <= 0) {
-      setTrError(lang === 'bn' ? 'সঠিক পরিমাণ লিখুন।' : 'Enter a valid transfer amount.');
+      reportTrError({
+        fieldId: 'tr-amount',
+        message: lang === 'bn' ? 'সঠিক পরিমাণ লিখুন।' : 'Enter a valid transfer amount.',
+        suggestion:
+          lang === 'bn'
+            ? '০-এর বেশি একটি বৈধ পরিমাণ লিখুন।'
+            : 'Enter a transfer amount greater than 0.',
+      });
+      return;
+    }
+    if (!trDate) {
+      reportTrError({
+        fieldId: 'tr-date',
+        message: lang === 'bn' ? 'ট্রান্সফারের তারিখ দিন।' : 'Please select a transfer date.',
+        suggestion: lang === 'bn' ? 'একটি বৈধ তারিখ নির্বাচন করুন।' : 'Pick a valid date.',
+      });
       return;
     }
     onAddTransfer({
@@ -235,6 +387,7 @@ export const CashBalanceView: React.FC<Props> = ({
     setTrAmount('');
     setTrNote('');
     setTrAmountWarning(false);
+    setTrError(null);
   };
 
   const expTotalNum = Math.max(0, Number(expTotal) || 0);
@@ -263,26 +416,83 @@ export const CashBalanceView: React.FC<Props> = ({
 
   const handleExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setExpError('');
+    setExpError(null);
     const cat = ledger.profile.expenseCategories.find((c) => c.id === expCatId);
-    if (!cat) return;
+    if (!cat) {
+      reportExpError({
+        fieldId: 'exp-cat',
+        message: lang === 'bn' ? 'খরচের খাত নির্বাচন করুন।' : 'Please select an expense category.',
+        suggestion: lang === 'bn' ? 'তালিকা থেকে একটি খরচের খাত বাছাই করুন।' : 'Choose an expense category.',
+      });
+      return;
+    }
     const cleanNote = normalizeBanglaNFC(expNote.trim());
-    if (lang === 'bn' && (hasExpBanglaWarning || (cleanNote && !isStrictBanglaTextValid(cleanNote)))) {
-      setExpError(BANGLA_ONLY_WARNING);
+    if (lang === 'bn' && expWarnings.total) {
+      reportExpError({
+        fieldId: 'exp-total',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'মোট পরিমাণ বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
+      return;
+    }
+    if (lang === 'bn' && expWarnings.payments) {
+      reportExpError({
+        fieldId: 'exp-payments-section',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'পেমেন্টের পরিমাণ শুধুমাত্র বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
+      return;
+    }
+    if (lang === 'bn' && (expWarnings.note || (cleanNote && !isStrictBanglaTextValid(cleanNote)))) {
+      reportExpError({
+        fieldId: 'exp-note',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'নোটের ঘরে বাংলায় লিখুন অথবা খালি রাখুন।',
+      });
       return;
     }
     if (expTotalNum <= 0) {
-      setExpError(lang === 'bn' ? 'খরচের পরিমাণ ০-এর বেশি হতে হবে।' : 'Expense amount must be greater than zero.');
+      reportExpError({
+        fieldId: 'exp-total',
+        message:
+          lang === 'bn' ? 'খরচের পরিমাণ ০-এর বেশি হতে হবে।' : 'Expense amount must be greater than zero.',
+        suggestion:
+          lang === 'bn'
+            ? '০-এর বেশি একটি বৈধ খরচের পরিমাণ লিখুন।'
+            : 'Enter a positive expense amount greater than 0.',
+      });
+      return;
+    }
+    if (!expDate) {
+      reportExpError({
+        fieldId: 'exp-date',
+        message: lang === 'bn' ? 'তারিখ নির্বাচন করুন।' : 'Please select an expense date.',
+        suggestion: lang === 'bn' ? 'তারিখের ঘরে ক্লিক করে একটি বৈধ তারিখ দিন।' : 'Pick a valid date.',
+      });
       return;
     }
     const deficits = findPaymentBalanceDeficits(expPayments, expAvailableBalances, otherMfsIds);
     if (deficits.length > 0) {
-      setExpError(formatDeficitSummary(deficits, mfsAccounts, lang));
+      reportExpError({
+        fieldId: 'exp-payments-section',
+        message: formatDeficitSummary(deficits, mfsAccounts, lang),
+        suggestion:
+          lang === 'bn'
+            ? 'অ্যাকাউন্টে পর্যাপ্ত ব্যালেন্স নেই—বকেয়া বা অন্য অ্যাকাউন্ট ব্যবহার করুন।'
+            : 'Adjust payment split to accounts with sufficient balance or use Pay Later.',
+      });
       return;
     }
     const allocated = sumPaymentAllocation(expPayments, otherMfsIds);
     if (Math.abs(allocated - expTotalNum) > 0.01) {
-      setExpError(t('allocationMismatch', lang));
+      reportExpError({
+        fieldId: 'exp-payments-section',
+        message: t('allocationMismatch', lang),
+        suggestion:
+          lang === 'bn'
+            ? 'নগদ, ব্যাংক, এমএফএস ও বকেয়ার যোগফল যেন মোট খরচের সমান হয়।'
+            : 'Ensure the payment breakdown adds up to the Total Amount (use All Cash or All Pay Later if needed).',
+      });
       return;
     }
 
@@ -312,22 +522,52 @@ export const CashBalanceView: React.FC<Props> = ({
     setExpIsAdvanceRent(false);
     setExpPayments(emptyPaymentAllocation(mfsAccounts));
     setExpNote('');
+    setExpError(null);
     setExpWarnings({ total: false, advMonths: false, payments: false, note: false });
   };
 
   const handleSettleExpenseSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!settleExpense) return;
-    setSettleError('');
+    setSettleError(null);
     if (lang === 'bn' && settleWarning) {
-      setSettleError(BANGLA_ONLY_WARNING);
+      reportSettleError({
+        fieldId: 'settle-amt',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'পরিমাণ শুধুমাত্র বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
       return;
     }
     const amt = Number(settleAmt) || 0;
-    if (amt <= 0) return;
+    if (amt <= 0) {
+      reportSettleError({
+        fieldId: 'settle-amt',
+        message:
+          lang === 'bn'
+            ? 'পরিশোধের পরিমাণ ০-এর বেশি হতে হবে।'
+            : 'Settlement amount must be greater than zero.',
+        suggestion: lang === 'bn' ? '০-এর বেশি একটি বৈধ পরিমাণ লিখুন।' : 'Enter an amount greater than 0.',
+      });
+      return;
+    }
+    if (!settleDate) {
+      reportSettleError({
+        fieldId: 'settle-date',
+        message: lang === 'bn' ? 'তারিখ নির্বাচন করুন।' : 'Please select a date.',
+        suggestion: lang === 'bn' ? 'একটি বৈধ তারিখ বাছাই করুন।' : 'Pick a valid date.',
+      });
+      return;
+    }
     const deficit = findSingleAccountDeficit(settleAccount, amt, settleAvailableBalances);
     if (deficit) {
-      setSettleError(formatDeficitSummary([deficit], mfsAccounts, lang));
+      reportSettleError({
+        fieldId: 'settle-account',
+        message: formatDeficitSummary([deficit], mfsAccounts, lang),
+        suggestion:
+          lang === 'bn'
+            ? 'পর্যাপ্ত ব্যালেন্স আছে এমন অ্যাকাউন্ট নির্বাচন করুন অথবা পরিমাণ কমান।'
+            : 'Choose an account with sufficient balance or reduce the amount.',
+      });
       return;
     }
     onAddSettlement({
@@ -345,15 +585,33 @@ export const CashBalanceView: React.FC<Props> = ({
     });
     setSettleExpense(null);
     setSettleAmt('');
-    setSettleError('');
+    setSettleError(null);
     setSettleWarning(false);
   };
 
   const handleAddCategory = (e: React.FormEvent) => {
     e.preventDefault();
+    setCatError(null);
     const cleanName = normalizeBanglaNFC(newCatName.trim());
-    if (!cleanName) return;
-    if (lang === 'bn' && (catWarning || !isStrictBanglaTextValid(cleanName))) return;
+    if (!cleanName) {
+      reportCatError({
+        fieldId: 'cat-new-name',
+        message: lang === 'bn' ? 'নতুন খাতের নাম লিখুন।' : 'Please enter a category name.',
+        suggestion:
+          lang === 'bn'
+            ? 'যেমন: যাতায়াত বা আপ্যায়ন লিখে যোগ বাটনে ক্লিক করুন।'
+            : 'Type a category name such as Transport or Utilities before clicking Add.',
+      });
+      return;
+    }
+    if (lang === 'bn' && (catWarning || !isStrictBanglaTextValid(cleanName))) {
+      reportCatError({
+        fieldId: 'cat-new-name',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'বাংলা মোডে খাতের নাম বাংলায় লিখুন।',
+      });
+      return;
+    }
     const id = `cat_${Date.now()}`;
     onSaveExpenseCategories([
       ...ledger.profile.expenseCategories,
@@ -361,6 +619,7 @@ export const CashBalanceView: React.FC<Props> = ({
     ]);
     setNewCatName('');
     setCatWarning(false);
+    setCatError(null);
   };
 
   const handleDeleteCategory = (id: string) => {
@@ -592,6 +851,7 @@ export const CashBalanceView: React.FC<Props> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <form
           id="monthly-expenses-section"
+          noValidate
           onSubmit={handleExpenseSubmit}
           className="xl:col-span-6 rounded-2xl border border-amber-300/80 bg-[var(--bg-surface)] overflow-hidden space-y-0"
         >
@@ -625,6 +885,7 @@ export const CashBalanceView: React.FC<Props> = ({
                       setExpCatId(prev.categoryId);
                       setExpTotal(String(prev.totalAmount));
                       setExpNote(prev.note ? localizeLedgerText(prev.note, lang, 'note') : '');
+                      if (expError) setExpError(null);
                     }}
                     className="min-h-[38px] px-3 py-1.5 rounded-lg border-2 border-amber-300 bg-white text-xs font-bold hover:border-[var(--accent)] shadow-xs cursor-pointer transition-colors"
                   >
@@ -635,11 +896,7 @@ export const CashBalanceView: React.FC<Props> = ({
             </div>
           )}
 
-          {expError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-              {expError}
-            </div>
-          )}
+          <FormErrorBanner error={expError} lang={lang} />
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -649,8 +906,11 @@ export const CashBalanceView: React.FC<Props> = ({
               <select
                 id="exp-cat"
                 value={expCatId}
-                onChange={(e) => setExpCatId(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                onChange={(e) => {
+                  setExpCatId(e.target.value);
+                  if (expError) setExpError(null);
+                }}
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('exp-cat', expError?.fieldId)}`}
               >
                 {ledger.profile.expenseCategories.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -666,10 +926,14 @@ export const CashBalanceView: React.FC<Props> = ({
               <DateInput
                 id="exp-date"
                 required
+                openCalendarOnClick
                 lang={lang}
                 value={expDate}
-                onChange={setExpDate}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                onChange={(val) => {
+                  setExpDate(val);
+                  if (expError) setExpError(null);
+                }}
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('exp-date', expError?.fieldId)}`}
               />
             </div>
             <div>
@@ -682,10 +946,13 @@ export const CashBalanceView: React.FC<Props> = ({
                 step="any"
                 required
                 value={expTotal}
-                onChangeValue={setExpTotal}
+                onChangeValue={(val) => {
+                  setExpTotal(val);
+                  if (expError) setExpError(null);
+                }}
                 lang={lang}
                 onWarningChange={(w) => setExpWarnings((p) => ({ ...p, total: w }))}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('exp-total', expError?.fieldId)}`}
               />
             </div>
           </div>
@@ -707,6 +974,7 @@ export const CashBalanceView: React.FC<Props> = ({
                   <span>{t('advanceMonths', lang)}:</span>
                   <div className="w-24">
                     <LocalizedNumberInput
+                      id="exp-advance-months"
                       min="2"
                       max="24"
                       value={expAdvanceMonths}
@@ -722,11 +990,17 @@ export const CashBalanceView: React.FC<Props> = ({
           )}
 
           <PaymentAllocationInputs
+            id="exp-payments-section"
+            className={
+              expError?.fieldId === 'exp-payments-section'
+                ? 'border-red-500 ring-2 ring-red-500/30'
+                : ''
+            }
             totalAmount={expTotalNum}
             value={expPayments}
             onChange={(next) => {
               setExpPayments(next);
-              if (expError) setExpError('');
+              if (expError) setExpError(null);
             }}
             mfsAccounts={mfsAccounts}
             cashLabel={t('cashPaid', lang)}
@@ -742,13 +1016,17 @@ export const CashBalanceView: React.FC<Props> = ({
           />
 
           <BanglaTextInput
+            id="exp-note"
             value={expNote}
-            onChangeValue={setExpNote}
+            onChangeValue={(val) => {
+              setExpNote(val);
+              if (expError) setExpError(null);
+            }}
             lang={lang}
             domainHint="note"
             onWarningChange={(w) => setExpWarnings((p) => ({ ...p, note: w }))}
             placeholder={lang === 'bn' ? 'নোট (ঐচ্ছিক)' : 'Note (optional)'}
-            className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+            className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('exp-note', expError?.fieldId)}`}
           />
 
           <div className="flex gap-2">
@@ -766,7 +1044,7 @@ export const CashBalanceView: React.FC<Props> = ({
                   setEditingExpId(null);
                   setExpTotal('');
                   setExpPayments(emptyPaymentAllocation(mfsAccounts));
-                  setExpError('');
+                  setExpError(null);
                 }}
                 className="min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] text-sm cursor-pointer"
               >
@@ -781,6 +1059,7 @@ export const CashBalanceView: React.FC<Props> = ({
         <div className="xl:col-span-6 space-y-6">
           <form
             id="account-transfers-section"
+            noValidate
             onSubmit={handleTransferSubmit}
             className="rounded-2xl border border-sky-300/80 bg-[var(--bg-surface)] overflow-hidden"
           >
@@ -789,20 +1068,20 @@ export const CashBalanceView: React.FC<Props> = ({
               <h3 className="text-base font-bold text-sky-950">{t('transfers', lang)}</h3>
             </div>
             <div className="p-5 space-y-4">
-            {trError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                {trError}
-              </div>
-            )}
+            <FormErrorBanner error={trError} lang={lang} />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                <label htmlFor="tr-from" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {lang === 'bn' ? 'কোন অ্যাকাউন্ট থেকে' : 'From Account'}
                 </label>
                 <select
+                  id="tr-from"
                   value={trFrom}
-                  onChange={(e) => setTrFrom(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                  onChange={(e) => {
+                    setTrFrom(e.target.value);
+                    if (trError) setTrError(null);
+                  }}
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('tr-from', trError?.fieldId)}`}
                 >
                   {accountOptions.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -812,13 +1091,17 @@ export const CashBalanceView: React.FC<Props> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                <label htmlFor="tr-to" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {lang === 'bn' ? 'কোন অ্যাকাউন্টে' : 'To Account'}
                 </label>
                 <select
+                  id="tr-to"
                   value={trTo}
-                  onChange={(e) => setTrTo(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                  onChange={(e) => {
+                    setTrTo(e.target.value);
+                    if (trError) setTrError(null);
+                  }}
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('tr-to', trError?.fieldId)}`}
                 >
                   {accountOptions.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -828,31 +1111,40 @@ export const CashBalanceView: React.FC<Props> = ({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                <label htmlFor="tr-amount" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {lang === 'bn' ? 'পরিমাণ' : 'Amount'}
                 </label>
                 <LocalizedNumberInput
+                  id="tr-amount"
                   min="0.01"
                   step="any"
                   required
                   value={trAmount}
-                  onChangeValue={setTrAmount}
+                  onChangeValue={(val) => {
+                    setTrAmount(val);
+                    if (trError) setTrError(null);
+                  }}
                   lang={lang}
                   onWarningChange={setTrAmountWarning}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('tr-amount', trError?.fieldId)}`}
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                <label htmlFor="tr-date" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('date', lang)}
                 </label>
                 <DateInput
+                  id="tr-date"
                   required
+                  openCalendarOnClick
                   lang={lang}
                   ariaLabel={t('date', lang)}
                   value={trDate}
-                  onChange={setTrDate}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                  onChange={(val) => {
+                    setTrDate(val);
+                    if (trError) setTrError(null);
+                  }}
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('tr-date', trError?.fieldId)}`}
                 />
               </div>
             </div>
@@ -1022,7 +1314,7 @@ export const CashBalanceView: React.FC<Props> = ({
                             onClick={() => {
                               setSettleExpense(fullExp);
                               setSettleAmt(String(item.unpaidAmount));
-                              setSettleError('');
+                              setSettleError(null);
                               setSettleWarning(false);
                             }}
                             className="mr-2 min-h-[40px] px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer transition-colors"
@@ -1132,81 +1424,94 @@ export const CashBalanceView: React.FC<Props> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveOpeningSubmit} className="space-y-3">
+            <FormErrorBanner error={openError} lang={lang} />
+            <form noValidate onSubmit={handleSaveOpeningSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium mb-1">{t('cash', lang)}</label>
+                <label htmlFor="open-cash" className="block text-xs font-medium mb-1">{t('cash', lang)}</label>
                 <LocalizedNumberInput
+                  id="open-cash"
                   min="0"
                   step="any"
                   value={openDraft.cash || ''}
-                  onChangeValue={(val) =>
-                    setOpenDraft({ ...openDraft, cash: Number(val) || 0 })
-                  }
+                  onChangeValue={(val) => {
+                    setOpenDraft({ ...openDraft, cash: Number(val) || 0 });
+                    if (openError) setOpenError(null);
+                  }}
                   lang={lang}
                   onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, cash: w }))}
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                  className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('open-cash', openError?.fieldId)}`}
                 />
                 <div className="mt-1.5">
                   <BanglaTextInput
+                    id="open-cash-note"
                     value={openDraft.cashNote || ''}
-                    onChangeValue={(val) => setOpenDraft({ ...openDraft, cashNote: val })}
+                    onChangeValue={(val) => {
+                      setOpenDraft({ ...openDraft, cashNote: val });
+                      if (openError) setOpenError(null);
+                    }}
                     lang={lang}
                     domainHint="note"
                     onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, cashNote: w }))}
                     placeholder={lang === 'bn' ? 'উৎস / নোট (ঐচ্ছিক)' : 'Source / note (optional)'}
-                    className="w-full min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs"
+                    className={`w-full min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs ${fieldHighlightClass('open-cash-note', openError?.fieldId)}`}
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">{t('bank', lang)}</label>
+                <label htmlFor="open-bank" className="block text-xs font-medium mb-1">{t('bank', lang)}</label>
                 <LocalizedNumberInput
+                  id="open-bank"
                   min="0"
                   step="any"
                   value={openDraft.bank || ''}
-                  onChangeValue={(val) =>
-                    setOpenDraft({ ...openDraft, bank: Number(val) || 0 })
-                  }
+                  onChangeValue={(val) => {
+                    setOpenDraft({ ...openDraft, bank: Number(val) || 0 });
+                    if (openError) setOpenError(null);
+                  }}
                   lang={lang}
                   onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, bank: w }))}
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                  className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('open-bank', openError?.fieldId)}`}
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">{t('bkash', lang)}</label>
+                <label htmlFor="open-bkash" className="block text-xs font-medium mb-1">{t('bkash', lang)}</label>
                 <LocalizedNumberInput
+                  id="open-bkash"
                   min="0"
                   step="any"
                   value={openDraft.bkash || ''}
-                  onChangeValue={(val) =>
-                    setOpenDraft({ ...openDraft, bkash: Number(val) || 0 })
-                  }
+                  onChangeValue={(val) => {
+                    setOpenDraft({ ...openDraft, bkash: Number(val) || 0 });
+                    if (openError) setOpenError(null);
+                  }}
                   lang={lang}
                   onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, bkash: w }))}
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                  className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('open-bkash', openError?.fieldId)}`}
                 />
               </div>
               {enabledOtherMfs.map((m) => (
                 <div key={m.id}>
-                  <label className="block text-xs font-medium mb-1">
+                  <label htmlFor={`open-mfs-${m.id}`} className="block text-xs font-medium mb-1">
                     {lang === 'bn' && m.nameBn ? m.nameBn : m.name}
                   </label>
                   <LocalizedNumberInput
+                    id={`open-mfs-${m.id}`}
                     min="0"
                     step="any"
                     value={openDraft.otherMfs?.[m.id]?.amount || ''}
-                    onChangeValue={(val) =>
+                    onChangeValue={(val) => {
                       setOpenDraft({
                         ...openDraft,
                         otherMfs: {
                           ...openDraft.otherMfs,
                           [m.id]: { amount: Number(val) || 0 },
                         },
-                      })
-                    }
+                      });
+                      if (openError) setOpenError(null);
+                    }}
                     lang={lang}
                     onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, [m.id]: w }))}
-                    className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                    className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass(`open-mfs-${m.id}`, openError?.fieldId)}`}
                   />
                 </div>
               ))}
@@ -1245,7 +1550,10 @@ export const CashBalanceView: React.FC<Props> = ({
       {/* Documented Balance Adjustment Modal */}
       {showAdjModal && (
         <DismissibleOverlay
-          onClose={() => setShowAdjModal(false)}
+          onClose={() => {
+            setShowAdjModal(false);
+            setAdjError(null);
+          }}
           ariaLabel={t('balanceAdjustments', lang)}
         >
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
@@ -1253,18 +1561,26 @@ export const CashBalanceView: React.FC<Props> = ({
               <h3 className="text-base font-bold">{t('balanceAdjustments', lang)}</h3>
               <button
                 type="button"
-                onClick={() => setShowAdjModal(false)}
+                onClick={() => {
+                  setShowAdjModal(false);
+                  setAdjError(null);
+                }}
                 aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-1 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveAdjustment} className="space-y-3">
+            <FormErrorBanner error={adjError} lang={lang} />
+            <form noValidate onSubmit={handleSaveAdjustment} className="space-y-3">
               <select
+                id="adj-account"
                 value={adjAccount}
-                onChange={(e) => setAdjAccount(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                onChange={(e) => {
+                  setAdjAccount(e.target.value);
+                  if (adjError) setAdjError(null);
+                }}
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('adj-account', adjError?.fieldId)}`}
               >
                 {accountOptions.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -1273,32 +1589,45 @@ export const CashBalanceView: React.FC<Props> = ({
                 ))}
               </select>
               <LocalizedNumberInput
+                id="adj-amount"
                 step="any"
                 required
                 value={adjAmount}
-                onChangeValue={setAdjAmount}
+                onChangeValue={(val) => {
+                  setAdjAmount(val);
+                  if (adjError) setAdjError(null);
+                }}
                 lang={lang}
                 onWarningChange={(w) => setAdjWarnings((p) => ({ ...p, amount: w }))}
                 placeholder={lang === 'bn' ? 'সমন্বয় পরিমাণ (+ বা -)' : 'Amount (+ to add, - to deduct)'}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('adj-amount', adjError?.fieldId)}`}
               />
               <DateInput
+                id="adj-date"
                 required
+                openCalendarOnClick
                 lang={lang}
                 ariaLabel={t('date', lang)}
                 value={adjDate}
-                onChange={setAdjDate}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                onChange={(val) => {
+                  setAdjDate(val);
+                  if (adjError) setAdjError(null);
+                }}
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('adj-date', adjError?.fieldId)}`}
               />
               <BanglaTextInput
+                id="adj-reason"
                 required
                 value={adjReason}
-                onChangeValue={setAdjReason}
+                onChangeValue={(val) => {
+                  setAdjReason(val);
+                  if (adjError) setAdjError(null);
+                }}
                 lang={lang}
                 domainHint="note"
                 onWarningChange={(w) => setAdjWarnings((p) => ({ ...p, reason: w }))}
                 placeholder={lang === 'bn' ? 'সমন্বয়ের কারণ লিখুন *' : 'Reason for adjustment *'}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('adj-reason', adjError?.fieldId)}`}
               />
               <button
                 type="submit"
@@ -1315,7 +1644,10 @@ export const CashBalanceView: React.FC<Props> = ({
       {/* Expense Category Manager Modal */}
       {showCatModal && (
         <DismissibleOverlay
-          onClose={() => setShowCatModal(false)}
+          onClose={() => {
+            setShowCatModal(false);
+            setCatError(null);
+          }}
           ariaLabel={lang === 'bn' ? 'ব্যয়ের খাত পরিচালনা' : 'Manage Expense Categories'}
         >
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
@@ -1325,7 +1657,10 @@ export const CashBalanceView: React.FC<Props> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setShowCatModal(false)}
+                onClick={() => {
+                  setShowCatModal(false);
+                  setCatError(null);
+                }}
                 aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-1 cursor-pointer"
               >
@@ -1350,16 +1685,21 @@ export const CashBalanceView: React.FC<Props> = ({
                 </div>
               ))}
             </div>
-            <form onSubmit={handleAddCategory} className="flex gap-2 items-start">
+            <FormErrorBanner error={catError} lang={lang} />
+            <form noValidate onSubmit={handleAddCategory} className="flex gap-2 items-start">
               <div className="flex-1 min-w-0">
                 <BanglaTextInput
+                  id="cat-new-name"
                   value={newCatName}
-                  onChangeValue={setNewCatName}
+                  onChangeValue={(val) => {
+                    setNewCatName(val);
+                    if (catError) setCatError(null);
+                  }}
                   lang={lang}
                   domainHint="business"
                   onWarningChange={setCatWarning}
                   placeholder={lang === 'bn' ? 'নতুন খাতের নাম' : 'New category name'}
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                  className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('cat-new-name', catError?.fieldId)}`}
                 />
               </div>
               <button
@@ -1380,7 +1720,7 @@ export const CashBalanceView: React.FC<Props> = ({
         <DismissibleOverlay
           onClose={() => {
             setSettleExpense(null);
-            setSettleError('');
+            setSettleError(null);
             setSettleWarning(false);
           }}
           ariaLabel={`${t('makePayment', lang)} · ${getCategoryDisplayName(settleExpense.categoryId, settleExpense.categoryName)}`}
@@ -1394,7 +1734,7 @@ export const CashBalanceView: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setSettleExpense(null);
-                  setSettleError('');
+                  setSettleError(null);
                   setSettleWarning(false);
                 }}
                 aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
@@ -1403,46 +1743,41 @@ export const CashBalanceView: React.FC<Props> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {settleError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-              >
-                {settleError}
-              </div>
-            )}
-            <form onSubmit={handleSettleExpenseSubmit} className="space-y-3">
+            <FormErrorBanner error={settleError} lang={lang} />
+            <form noValidate onSubmit={handleSettleExpenseSubmit} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium mb-1">
+                <label htmlFor="settle-amt" className="block text-xs font-medium mb-1">
                   {lang === 'bn' ? 'পরিমাণ' : 'Amount'} *
                 </label>
                 <LocalizedNumberInput
+                  id="settle-amt"
                   min="0.01"
                   step="any"
                   required
                   value={settleAmt}
                   onChangeValue={(val) => {
                     setSettleAmt(val);
-                    if (settleError) setSettleError('');
+                    if (settleError) setSettleError(null);
                   }}
                   lang={lang}
                   onWarningChange={setSettleWarning}
                   className={`w-full min-h-[44px] px-3 rounded-lg border font-mono-num text-sm ${
                     settleDeficit ? 'border-red-400' : 'border-[var(--border-hairline)]'
-                  }`}
+                  } ${fieldHighlightClass('settle-amt', settleError?.fieldId)}`}
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">
+                <label htmlFor="settle-account" className="block text-xs font-medium mb-1">
                   {lang === 'bn' ? 'অ্যাকাউন্ট' : 'Account'}
                 </label>
                 <select
+                  id="settle-account"
                   value={settleAccount}
                   onChange={(e) => {
                     setSettleAccount(e.target.value);
-                    if (settleError) setSettleError('');
+                    if (settleError) setSettleError(null);
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settle-account', settleError?.fieldId)}`}
                 >
                   {accountOptions.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -1459,17 +1794,19 @@ export const CashBalanceView: React.FC<Props> = ({
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">{t('date', lang)}</label>
+                <label htmlFor="settle-date" className="block text-xs font-medium mb-1">{t('date', lang)}</label>
                 <DateInput
+                  id="settle-date"
                   required
+                  openCalendarOnClick
                   lang={lang}
                   ariaLabel={t('date', lang)}
                   value={settleDate}
                   onChange={(nextIso) => {
                     setSettleDate(nextIso);
-                    if (settleError) setSettleError('');
+                    if (settleError) setSettleError(null);
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('settle-date', settleError?.fieldId)}`}
                 />
               </div>
               {settleDeficit && (

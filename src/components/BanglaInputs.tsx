@@ -81,6 +81,23 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
   }, [isStrict]);
 
   useEffect(() => {
+    if (!isStrict) return;
+    if (draftValue === null && hasWarning) {
+      const str = String(value ?? '');
+      if (!str) {
+        reportWarning(false);
+      } else if (validationMode === 'phone') {
+        if (!containsEnglishLetters(str) && !sanitizeStrictBanglaPhone(str).hadDisallowed) {
+          reportWarning(false);
+        }
+      } else if (!containsEnglishLetters(str) && !sanitizeStrictBanglaText(str).hadDisallowed) {
+        reportWarning(false);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, draftValue, isStrict, validationMode]);
+
+  useEffect(() => {
     if (draftValue !== null && value === draftValue) {
       setDraftValue(null);
     }
@@ -146,10 +163,9 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
       isComposingRef.current || Boolean(nativeEvent && nativeEvent.isComposing);
 
     if (isIme) {
+      // Hold composition buffer untouched without emitting false English/Bangla warnings
+      // mid-keystroke while Avro/Ridmik/Gboard is assembling phonetic Bangla Unicode.
       setDraftValue(raw);
-      if (containsEnglishLetters(raw)) {
-        onWarningChange?.(true);
-      }
       return;
     }
 
@@ -182,7 +198,7 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
         const el = e.currentTarget;
         const caretAtEnd =
           el.selectionStart === null || el.selectionStart === displayedValue.length;
-        if (caretAtEnd && /[A-Za-z]$/.test(displayedValue)) {
+        if (caretAtEnd && /[A-Za-z]\.?$/.test(displayedValue)) {
           e.preventDefault();
           const { nextValue } = convertTrailingEnglishWordOnSpace(displayedValue, domainHint);
           const cleaned = sanitizeStrictBanglaText(nextValue).value;
@@ -221,7 +237,7 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
       isComposingRef.current = false;
       const raw = e.currentTarget.value;
       setDraftValue(null);
-      commitStrictValue(raw, false);
+      commitStrictValue(raw, true);
     } else if (isStrict && value) {
       const normalized = normalizeBanglaNFC(value);
       if (normalized !== value) {
@@ -345,6 +361,17 @@ export const LocalizedNumberInput: React.FC<LocalizedNumberInputProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isBangla]);
 
+  useEffect(() => {
+    if (!isBangla) return;
+    if (draftValue === null && hasWarning) {
+      const str = String(value ?? '');
+      if (!str || !containsEnglishLetters(str)) {
+        reportWarning(false);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, draftValue, isBangla]);
+
   if (!isBangla) {
     return (
       <input
@@ -391,9 +418,6 @@ export const LocalizedNumberInput: React.FC<LocalizedNumberInputProps> = ({
             isComposingRef.current || Boolean(nativeEvent && nativeEvent.isComposing);
           if (isIme) {
             setDraftValue(raw);
-            if (containsEnglishLetters(raw)) {
-              onWarningChange?.(true);
-            }
             return;
           }
           setDraftValue(null);

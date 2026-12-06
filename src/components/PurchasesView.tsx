@@ -24,13 +24,20 @@ import {
   sumPaymentAllocation,
 } from '../utils/accounting';
 import {
+  BANGLA_ONLY_WARNING,
   containsEnglishLetters,
   isStrictBanglaTextValid,
+  isValidFlexibleEmail,
   normalizeBanglaNFC,
   toBanglaDigits,
 } from '../utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
 import { localizeLedgerText } from '../utils/bilingualEngine';
+import {
+  fieldHighlightClass,
+  FormFieldError,
+  scrollAndFocusField,
+} from '../utils/formErrorHelper';
 import { buildProductSearchItems } from '../utils/fuzzySearch';
 import { formatBDT, formatDeficitSummary, formatNumber, t } from '../utils/i18n';
 import {
@@ -40,11 +47,17 @@ import {
   findConsolidatedInvoiceForRow,
 } from '../utils/invoice';
 import { downloadConsolidatedInvoicePdf } from '../utils/invoicePdf';
-import { getUnitDisplayLabel } from '../utils/units';
+import {
+  classifyProductGroup,
+  getGroupDisplayLabel,
+  type ProductGroupDescriptor,
+} from '../utils/productGrouping';
+import { getUnitDisplayLabel, isPresetUnit } from '../utils/units';
 import { extractVocabularyWords } from '../utils/wordAutocomplete';
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
 import { InvoicePreviewModal } from './InvoicePreviewModal';
 import { InvoiceSelectorModal } from './InvoiceSelectorModal';
@@ -86,6 +99,11 @@ interface Props {
   onDeletePurchase: (purchaseId: string) => void;
   onGoToInventory: () => void;
   onDismissOutOfStockReminder?: (productId: string) => void;
+  onQuickEditProduct?: (productId: string, patch: { name: string; unit: UnitType }) => void;
+  openNewProductOnEnter?: boolean;
+  targetProductGroup?: ProductGroupDescriptor | null;
+  onClearTargetProductGroup?: () => void;
+  onNewProductIntentConsumed?: () => void;
   onEnsureInvoiceRevision: (
     kind: 'sale' | 'purchase',
     groupKey: string,
@@ -103,6 +121,11 @@ export const PurchasesView: React.FC<Props> = ({
   onSavePurchases,
   onDeletePurchase,
   onDismissOutOfStockReminder,
+  onQuickEditProduct,
+  openNewProductOnEnter = false,
+  targetProductGroup = null,
+  onClearTargetProductGroup,
+  onNewProductIntentConsumed,
   onEnsureInvoiceRevision,
   onUpdateProfilePatch,
 }) => {
@@ -128,10 +151,16 @@ export const PurchasesView: React.FC<Props> = ({
   const [supplierAddress, setSupplierAddress] = useState('');
   const [supplierAddressType, setSupplierAddressType] = useState<PartyAddressType | undefined>(undefined);
   const [date, setDate] = useState(getDhakaToday());
-  const [lines, setLines] = useState<PurchaseLineDraft[]>(() => [makeLine()]);
+  const [lines, setLines] = useState<PurchaseLineDraft[]>(() => [
+    makeLine(openNewProductOnEnter || ledger.products.length === 0),
+  ]);
   const [expectedPaymentDate, setExpectedPaymentDate] = useState('');
   const [payments, setPayments] = useState<PaymentAllocation>(() => emptyPaymentAllocation(mfsAccounts));
-  const [error, setError] = useState('');
+  const [error, setError] = useState<FormFieldError | null>(null);
+  const reportError = (next: FormFieldError) => {
+    setError(next);
+    scrollAndFocusField(next.fieldId);
+  };
   const [profileSupplierName, setProfileSupplierName] = useState<string | null>(null);
   const [showInvoiceSelector, setShowInvoiceSelector] = useState(false);
   const [previewState, setPreviewState] = useState<{
@@ -149,7 +178,6 @@ export const PurchasesView: React.FC<Props> = ({
       return { ...prev, [key]: next };
     });
   };
-  const hasBanglaWarning = lang === 'bn' && Object.values(banglaWarnings).some(Boolean);
 
   // Saved suppliers combined with historical suppliers (saved directory takes priority)
   const knownSuppliers = useMemo<SavedParty[]>(() => {
@@ -216,7 +244,7 @@ export const PurchasesView: React.FC<Props> = ({
   }, [previewState, consolidatedInvoices]);
 
   const handleOpenInvoicePreview = (invoice: ConsolidatedInvoice) => {
-    setError('');
+    setError(null);
     setInvoiceFeedback('');
     const hash = invoice.contentHash || computeInvoiceContentHash(invoice);
     const revInfo = onEnsureInvoiceRevision('purchase', invoice.groupKey, hash);
@@ -231,7 +259,13 @@ export const PurchasesView: React.FC<Props> = ({
 
   const handleDownloadConsolidatedInvoice = async (
     invoice: ConsolidatedInvoice,
-    overrideMeta?: { invoiceNumber: string; revisionCount: number }
+    overrideMeta?: {
+      invoiceNumber: string;
+      revisionCount: number;
+      signaturePosition?: SignaturePosition;
+      logoScale?: number;
+      signatureScale?: number;
+    }
   ) => {
     setInvoiceFeedback('');
     setGeneratingInvoiceKey(invoice.groupKey);
@@ -248,7 +282,9 @@ export const PurchasesView: React.FC<Props> = ({
         invoiceNumber: revInfo.invoiceNumber,
         revisionCount: revInfo.revisionCount,
         businessProfile: ledger.profile,
-        signaturePosition: ledger.profile.signaturePosition,
+        signaturePosition: overrideMeta?.signaturePosition ?? ledger.profile.signaturePosition,
+        logoScale: overrideMeta?.logoScale ?? ledger.profile.logoScale,
+        signatureScale: overrideMeta?.signatureScale ?? ledger.profile.signatureScale,
         lang,
       });
       setShowInvoiceSelector(false);
@@ -258,18 +294,23 @@ export const PurchasesView: React.FC<Props> = ({
           : `Downloaded invoice ${revInfo.invoiceNumber} (${fileName}).`
       );
     } catch {
-      setError(
-        lang === 'bn'
-          ? 'ইনভয়েস পিডিএফ তৈরি করা যায়নি। আবার চেষ্টা করুন।'
-          : 'Failed to generate PDF invoice. Please try again.'
-      );
+      reportError({
+        message:
+          lang === 'bn'
+            ? 'ইনভয়েস পিডিএফ তৈরি করা যায়নি। আবার চেষ্টা করুন।'
+            : 'Failed to generate PDF invoice. Please try again.',
+        suggestion:
+          lang === 'bn'
+            ? 'পপ-আপ বা ডাউনলোড অনুমতি পরীক্ষা করে আবার ক্লিক করুন।'
+            : 'Check browser download permissions and click Download PDF again.',
+      });
     } finally {
       setGeneratingInvoiceKey(null);
     }
   };
 
   const handleGenerateInvoiceClick = () => {
-    setError('');
+    setError(null);
     setInvoiceFeedback('');
     if (consolidatedInvoices.length === 0) {
       setInvoiceFeedback(
@@ -327,6 +368,36 @@ export const PurchasesView: React.FC<Props> = ({
       })
     );
   }, [ledger.products]);
+
+  // Redirected from Inventory "Add New Product" -> activate New Goods entry and focus input
+  useEffect(() => {
+    if (!openNewProductOnEnter) return;
+    setEditingIds([]);
+    setError(null);
+    let targetIdx = 0;
+    setLines((prev) => {
+      if (
+        prev.length === 1 &&
+        !prev[0].newGoodName.trim() &&
+        !prev[0].quantity.trim() &&
+        !prev[0].totalPrice.trim()
+      ) {
+        targetIdx = 0;
+        return [{ ...prev[0], isNewProduct: true, newGoodName: '' }];
+      }
+      targetIdx = prev.length;
+      return [...prev, makeLine(true)];
+    });
+    onNewProductIntentConsumed?.();
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(`pur-new-good-${targetIdx}`) as HTMLInputElement | null;
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ block: 'center', behavior: 'auto' });
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openNewProductOnEnter]);
 
   const editingOrigRows = useMemo(
     () =>
@@ -397,6 +468,27 @@ export const PurchasesView: React.FC<Props> = ({
     });
   }, [lines, ledger.products, ledgerState.currentStockByProduct, editingOrigRows, lang]);
 
+  const hasBanglaWarning = useMemo(() => {
+    if (lang !== 'bn') return false;
+    if (
+      banglaWarnings.supplierName ||
+      banglaWarnings.supplierEntity ||
+      banglaWarnings.phone ||
+      banglaWarnings.supplierAddress ||
+      banglaWarnings.payments
+    ) {
+      return true;
+    }
+    for (const comp of lineComputations) {
+      const k = comp.line.key;
+      if (banglaWarnings[`qty:${k}`] || banglaWarnings[`total:${k}`]) return true;
+      if (comp.line.isNewProduct && !comp.matchedExisting) {
+        if (banglaWarnings[`newName:${k}`] || banglaWarnings[`newUnit:${k}`]) return true;
+      }
+    }
+    return false;
+  }, [lang, banglaWarnings, lineComputations]);
+
   const grandTotal = useMemo(
     () => round2(lineComputations.reduce((sum, c) => sum + c.totalNum, 0)),
     [lineComputations]
@@ -426,7 +518,8 @@ export const PurchasesView: React.FC<Props> = ({
     setExpectedPaymentDate('');
     setPayments(emptyPaymentAllocation(mfsAccounts));
     setBanglaWarnings({});
-    setError('');
+    setError(null);
+    onClearTargetProductGroup?.();
   };
 
   const handleEdit = (p: PurchaseTransaction) => {
@@ -459,7 +552,7 @@ export const PurchasesView: React.FC<Props> = ({
       ...p.payments,
       otherMfs: { ...p.payments.otherMfs },
     });
-    setError('');
+    setError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -507,12 +600,22 @@ export const PurchasesView: React.FC<Props> = ({
     const dueDate = rows.map((r) => r.expectedPaymentDate).find((d) => Boolean(d)) || '';
     setExpectedPaymentDate(dueDate);
     setPreviewState(null);
-    setError('');
+    setBanglaWarnings({});
+    setError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const updateLine = (key: string, patch: Partial<PurchaseLineDraft>) => {
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+    if (patch.isNewProduct === false) {
+      setBanglaWarnings((prev) => {
+        if (!prev[`newName:${key}`] && !prev[`newUnit:${key}`]) return prev;
+        const next = { ...prev };
+        delete next[`newName:${key}`];
+        delete next[`newUnit:${key}`];
+        return next;
+      });
+    }
   };
 
   const handleAddProductLine = () => {
@@ -521,31 +624,138 @@ export const PurchasesView: React.FC<Props> = ({
 
   const handleRemoveLine = (key: string) => {
     setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
+    setBanglaWarnings((prev) => {
+      const next = { ...prev };
+      delete next[`newName:${key}`];
+      delete next[`newUnit:${key}`];
+      delete next[`qty:${key}`];
+      delete next[`total:${key}`];
+      return next;
+    });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setError(null);
 
     if (lang === 'bn') {
-      const textFields = [
-        supplierName,
-        supplierEntity,
-        supplierAddress,
-        ...lines.flatMap((l) => (l.isNewProduct ? [l.newGoodName, l.newGoodUnit] : [])),
-      ];
-      if (
-        hasBanglaWarning ||
-        textFields.some((v) => v && !isStrictBanglaTextValid(v)) ||
-        containsEnglishLetters(phone)
-      ) {
-        setError('অনুগ্রহ করে বাংলায় লিখুন — ইংরেজি গ্রহণযোগ্য নয়।');
+      if (banglaWarnings.supplierName || (supplierName && !isStrictBanglaTextValid(supplierName))) {
+        reportError({
+          fieldId: 'pur-supplier',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'সরবরাহকারীর নাম বাংলায় লিখুন (যেমন: আব্দুল করিম)।',
+        });
+        return;
+      }
+      if (banglaWarnings.supplierEntity || (supplierEntity && !isStrictBanglaTextValid(supplierEntity))) {
+        reportError({
+          fieldId: 'pur-entity',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'সরবরাহকারীর প্রতিষ্ঠানের নাম বাংলায় লিখুন।',
+        });
+        return;
+      }
+      if (banglaWarnings.phone || containsEnglishLetters(phone)) {
+        reportError({
+          fieldId: 'pur-phone',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'ফোন নম্বরে শুধুমাত্র বাংলা সংখ্যা (০-৯) ব্যবহার করুন।',
+        });
+        return;
+      }
+      if (banglaWarnings.supplierAddress || (supplierAddress && !isStrictBanglaTextValid(supplierAddress))) {
+        reportError({
+          fieldId: 'pur-address',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'সরবরাহকারীর ঠিকানা বাংলায় লিখুন।',
+        });
+        return;
+      }
+      for (let i = 0; i < lineComputations.length; i++) {
+        const comp = lineComputations[i];
+        const l = comp.line;
+        if (l.isNewProduct && !comp.matchedExisting) {
+          if (banglaWarnings[`newName:${l.key}`] || (l.newGoodName && !isStrictBanglaTextValid(l.newGoodName))) {
+            reportError({
+              fieldId: `pur-new-good-${i}`,
+              message: BANGLA_ONLY_WARNING,
+              suggestion: 'নতুন পণ্যের নাম বাংলায় লিখুন।',
+            });
+            return;
+          }
+          if (
+            banglaWarnings[`newUnit:${l.key}`] ||
+            (l.newGoodUnit && !isPresetUnit(l.newGoodUnit) && !isStrictBanglaTextValid(l.newGoodUnit))
+          ) {
+            reportError({
+              fieldId: `pur-new-unit-${i}`,
+              message: BANGLA_ONLY_WARNING,
+              suggestion: 'তালিকা থেকে একক নির্বাচন করুন অথবা বাংলায় লিখুন।',
+            });
+            return;
+          }
+        }
+        if (banglaWarnings[`qty:${l.key}`]) {
+          reportError({
+            fieldId: `pur-qty-${i}`,
+            message: BANGLA_ONLY_WARNING,
+            suggestion: 'পরিমাণে শুধুমাত্র বাংলা সংখ্যা (০-৯) লিখুন।',
+          });
+          return;
+        }
+        if (banglaWarnings[`total:${l.key}`]) {
+          reportError({
+            fieldId: `pur-total-${i}`,
+            message: BANGLA_ONLY_WARNING,
+            suggestion: 'মোট ক্রয় মূল্যে শুধুমাত্র বাংলা সংখ্যা (০-৯) লিখুন।',
+          });
+          return;
+        }
+      }
+      if (banglaWarnings.payments) {
+        reportError({
+          fieldId: 'pur-payments-section',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'পেমেন্ট বিভাজনের ঘরে বাংলা সংখ্যা (০-৯) লিখুন।',
+        });
         return;
       }
     }
 
     if (!supplierName.trim()) {
-      setError(lang === 'bn' ? 'সরবরাহকারীর নাম আবশ্যক।' : 'Supplier Name is required.');
+      reportError({
+        fieldId: 'pur-supplier',
+        message: lang === 'bn' ? 'সরবরাহকারীর নাম আবশ্যক।' : 'Supplier Name is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'সরবরাহকারীর নাম লিখুন বা তালিকা থেকে বেছে নিন।'
+            : 'Enter the supplier name or choose a saved supplier.',
+      });
+      return;
+    }
+
+    if (!date) {
+      reportError({
+        fieldId: 'pur-date',
+        message: lang === 'bn' ? 'তারিখ আবশ্যক।' : 'Purchase Date is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'ক্যালেন্ডার থেকে ক্রয়ের তারিখ নির্বাচন করুন।'
+            : 'Pick the purchase date using the calendar icon or dd/mm/yyyy format.',
+      });
+      return;
+    }
+
+    if (supplierEmail.trim() && !isValidFlexibleEmail(supplierEmail)) {
+      reportError({
+        fieldId: 'pur-email',
+        message:
+          lang === 'bn' ? 'সরবরাহকারীর ইমেইল ঠিকানা সঠিক নয়।' : 'Supplier email format is invalid.',
+        suggestion:
+          lang === 'bn'
+            ? 'সঠিক ইমেইল লিখুন (যেমন: name@example.com) অথবা ঘরটি খালি রাখুন।'
+            : 'Enter a valid email like supplier@example.com or leave it blank.',
+      });
       return;
     }
 
@@ -561,19 +771,31 @@ export const PurchasesView: React.FC<Props> = ({
         const trimmedName = normalizeBanglaNFC(line.newGoodName).trim();
         const trimmedUnit = normalizeBanglaNFC(line.newGoodUnit).trim();
         if (!trimmedName) {
-          setError(
-            lang === 'bn'
-              ? `পণ্য #${formatNumber(i + 1, lang)}: নতুন পণ্যের নাম লিখুন।`
-              : `Item #${i + 1}: Please enter the new goods name.`
-          );
+          reportError({
+            fieldId: `pur-new-good-${i}`,
+            message:
+              lang === 'bn'
+                ? `পণ্য #${formatNumber(i + 1, lang)}: নতুন পণ্যের নাম লিখুন।`
+                : `Item #${i + 1}: Please enter the new goods name.`,
+            suggestion:
+              lang === 'bn'
+                ? 'নতুন পণ্যের নাম লিখুন অথবা "বিদ্যমান পণ্য" ট্যাব থেকে বাছুন।'
+                : 'Type the new product name or switch to "Existing Goods".',
+          });
           return;
         }
         if (!trimmedUnit) {
-          setError(
-            lang === 'bn'
-              ? `পণ্য #${formatNumber(i + 1, lang)}: একক লিখুন।`
-              : `Item #${i + 1}: Please select or enter a unit.`
-          );
+          reportError({
+            fieldId: `pur-new-unit-${i}`,
+            message:
+              lang === 'bn'
+                ? `পণ্য #${formatNumber(i + 1, lang)}: একক লিখুন।`
+                : `Item #${i + 1}: Please select or enter a unit.`,
+            suggestion:
+              lang === 'bn'
+                ? 'একক তালিকা থেকে পিস, কেজি বা কাস্টম একক লিখুন।'
+                : 'Choose a preset unit (e.g. Piece, KG) or enter a custom unit.',
+          });
           return;
         }
         const alreadyCreatedInBatch = newlyCreatedProducts.find(
@@ -584,30 +806,64 @@ export const PurchasesView: React.FC<Props> = ({
         } else if (alreadyCreatedInBatch) {
           resolvedId = alreadyCreatedInBatch.id;
         } else {
+          const naturalGroup = classifyProductGroup({ name: trimmedName });
+          const assignedGroupKey =
+            targetProductGroup &&
+            i === 0 &&
+            (!naturalGroup || naturalGroup.key !== targetProductGroup.key)
+              ? targetProductGroup.key
+              : undefined;
           const newProd: Product = {
             id: `prod_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
             name: trimmedName,
             unit: trimmedUnit,
+            ...(assignedGroupKey ? { groupKey: assignedGroupKey } : {}),
             createdAt: new Date().toISOString(),
           };
           newlyCreatedProducts.push(newProd);
           resolvedId = newProd.id;
         }
       } else if (!resolvedId || !ledger.products.some((p) => p.id === resolvedId)) {
-        setError(
-          lang === 'bn'
-            ? `পণ্য #${formatNumber(i + 1, lang)}: একটি পণ্য নির্বাচন করুন অথবা নতুন পণ্য লিখুন।`
-            : `Item #${i + 1}: Please select a product or add a new one.`
-        );
+        reportError({
+          fieldId: `pur-product-${i}`,
+          message:
+            lang === 'bn'
+              ? `পণ্য #${formatNumber(i + 1, lang)}: একটি পণ্য নির্বাচন করুন অথবা নতুন পণ্য লিখুন।`
+              : `Item #${i + 1}: Please select a product or add a new one.`,
+          suggestion:
+            lang === 'bn'
+              ? 'সার্চ বক্স থেকে পণ্য নির্বাচন করুন বা "+ নতুন পণ্য যোগ করুন" বাটনে ক্লিক করুন।'
+              : 'Pick a product from the search dropdown or click "+ Add New Goods...".',
+        });
         return;
       }
 
-      if (qtyNum <= 0 || totalNum <= 0) {
-        setError(
-          lang === 'bn'
-            ? `পণ্য #${formatNumber(i + 1, lang)}: পরিমাণ এবং মোট ক্রয় মূল্য ০-এর বেশি হতে হবে।`
-            : `Item #${i + 1}: Quantity and Total Purchase Price must be greater than zero.`
-        );
+      if (qtyNum <= 0) {
+        reportError({
+          fieldId: `pur-qty-${i}`,
+          message:
+            lang === 'bn'
+              ? `পণ্য #${formatNumber(i + 1, lang)}: পরিমাণ ০-এর বেশি হতে হবে।`
+              : `Item #${i + 1}: Quantity must be greater than zero.`,
+          suggestion:
+            lang === 'bn'
+              ? 'ক্রয়ের পরিমাণ ১ বা তার বেশি লিখুন।'
+              : 'Enter a quantity greater than 0.',
+        });
+        return;
+      }
+      if (totalNum <= 0) {
+        reportError({
+          fieldId: `pur-total-${i}`,
+          message:
+            lang === 'bn'
+              ? `পণ্য #${formatNumber(i + 1, lang)}: মোট ক্রয় মূল্য ০-এর বেশি হতে হবে।`
+              : `Item #${i + 1}: Total Purchase Price must be greater than zero.`,
+          suggestion:
+            lang === 'bn'
+              ? 'এই পণ্যের মোট ক্রয় মূল্য লিখুন।'
+              : 'Enter the total purchase price for this item.',
+        });
         return;
       }
       resolvedProductIds.push(resolvedId);
@@ -615,13 +871,27 @@ export const PurchasesView: React.FC<Props> = ({
 
     const deficits = findPaymentBalanceDeficits(payments, availableBalances, otherMfsIds);
     if (deficits.length > 0) {
-      setError(formatDeficitSummary(deficits, mfsAccounts, lang));
+      reportError({
+        fieldId: 'pur-payments-section',
+        message: formatDeficitSummary(deficits, mfsAccounts, lang),
+        suggestion:
+          lang === 'bn'
+            ? 'উপলব্ধ ব্যালেন্সের মধ্যে পেমেন্ট সমন্বয় করুন অথবা বাকি অংশ "বকেয়া"-তে দিন।'
+            : 'Lower cash/bank/MFS payment to match available balance or click "Put Balance in Payable".',
+      });
       return;
     }
 
     const allocated = sumPaymentAllocation(payments, otherMfsIds);
     if (Math.abs(allocated - grandTotal) > 0.01) {
-      setError(t('allocationMismatch', lang));
+      reportError({
+        fieldId: 'pur-payments-section',
+        message: t('allocationMismatch', lang),
+        suggestion:
+          lang === 'bn'
+            ? '"সম্পূর্ণ নগদ" অথবা "সম্পূর্ণ বাকি" বাটনে ক্লিক করে মোট মূল্য বিভাজন করুন।'
+            : 'Click "All Cash" or "All Payable" (or adjust amounts) so Allocated Total matches the total bill.',
+      });
       return;
     }
 
@@ -793,6 +1063,7 @@ export const PurchasesView: React.FC<Props> = ({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="aez-card-decorated xl:col-span-8 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5"
         >
           <CardBrushAccents corners="tr" tone="subtle" />
@@ -816,14 +1087,7 @@ export const PurchasesView: React.FC<Props> = ({
             )}
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
-            >
-              {error}
-            </div>
-          )}
+          <FormErrorBanner error={error} lang={lang} />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -841,7 +1105,7 @@ export const PurchasesView: React.FC<Props> = ({
                 onChangeValue={handleSupplierNameChange}
                 onWarningChange={(w) => setFieldWarning('supplierName', w)}
                 placeholder={lang === 'bn' ? 'নাম লিখুন বা সেভ করা সরবরাহকারী বাছুন' : 'Type name or pick saved supplier'}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('pur-supplier', error?.fieldId)}`}
               />
               <datalist id="saved-suppliers-list">
                 {knownSuppliers.map((s) => (
@@ -868,7 +1132,7 @@ export const PurchasesView: React.FC<Props> = ({
                 value={supplierEntity}
                 onChangeValue={setSupplierEntity}
                 onWarningChange={(w) => setFieldWarning('supplierEntity', w)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('pur-entity', error?.fieldId)}`}
               />
             </div>
             <div>
@@ -883,7 +1147,7 @@ export const PurchasesView: React.FC<Props> = ({
                 value={phone}
                 onChangeValue={setPhone}
                 onWarningChange={(w) => setFieldWarning('phone', w)}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('pur-phone', error?.fieldId)}`}
               />
             </div>
             <div>
@@ -896,6 +1160,7 @@ export const PurchasesView: React.FC<Props> = ({
                 required
                 value={date}
                 onChange={setDate}
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num ${fieldHighlightClass('pur-date', error?.fieldId)}`}
               />
             </div>
             <div>
@@ -904,11 +1169,13 @@ export const PurchasesView: React.FC<Props> = ({
               </label>
               <input
                 id="pur-email"
-                type="email"
+                type="text"
+                inputMode="email"
+                autoComplete="email"
                 value={supplierEmail}
                 onChange={(e) => setSupplierEmail(e.target.value)}
-                placeholder={lang === 'bn' ? 'সরবরাহকারীর ইমেইল (ঐচ্ছিক)' : 'supplier@example.com'}
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                placeholder={lang === 'bn' ? 'সরবরাহকারীর ইমেইল (ইংরেজি বা বাংলা)' : 'supplier@example.com'}
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('pur-email', error?.fieldId)}`}
               />
             </div>
             <div>
@@ -956,25 +1223,37 @@ export const PurchasesView: React.FC<Props> = ({
                     ? lang === 'bn' ? 'প্রতিষ্ঠানের ঠিকানা লিখুন' : 'Enter entity / warehouse address'
                     : lang === 'bn' ? 'ঠিকানা লিখুন (ঐচ্ছিক)' : 'Enter address (optional)'
                 }
-                className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('pur-address', error?.fieldId)}`}
               />
             </div>
           </div>
 
           {/* Multi-Product Lines */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
                 {lang === 'bn' ? 'পণ্য সমূহ' : 'Products'} ({formatNumber(lines.length, lang)})
               </span>
-              <button
-                type="button"
-                onClick={handleAddProductLine}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t('addProductLine', lang)}</span>
-              </button>
+              {targetProductGroup && (
+                <div
+                  data-testid="purchase-target-group-banner"
+                  className="inline-flex items-center gap-2 px-3 py-1 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)]/70 text-xs font-semibold text-[var(--accent-ink)]"
+                >
+                  <span>
+                    {lang === 'bn'
+                      ? `গ্রুপে যোগ হচ্ছে: ${getGroupDisplayLabel(targetProductGroup, 'bn')}`
+                      : `Adding into group: ${getGroupDisplayLabel(targetProductGroup, 'en')}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onClearTargetProductGroup?.()}
+                    aria-label={lang === 'bn' ? 'গ্রুপ নির্বাচন বাতিল' : 'Clear target group'}
+                    className="p-0.5 rounded hover:bg-[var(--bg-surface)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
 
             {lineComputations.map((comp, idx) => {
@@ -1002,7 +1281,7 @@ export const PurchasesView: React.FC<Props> = ({
                                 productId: line.productId || ledger.products[0]?.id || '',
                               })
                             }
-                            className={`px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
+                            className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
                               !line.isNewProduct
                                 ? 'bg-[var(--accent)] text-white'
                                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1013,7 +1292,7 @@ export const PurchasesView: React.FC<Props> = ({
                           <button
                             type="button"
                             onClick={() => updateLine(line.key, { isNewProduct: true })}
-                            className={`px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                            className={`px-2.5 py-1 rounded-md font-medium inline-flex items-center gap-1 cursor-pointer ${
                               line.isNewProduct
                                 ? 'bg-[var(--accent)] text-white'
                                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -1057,9 +1336,9 @@ export const PurchasesView: React.FC<Props> = ({
                           required
                           value={line.newGoodName}
                           onChangeValue={(val) => updateLine(line.key, { newGoodName: val })}
-                          onWarningChange={(w) => setFieldWarning(`newName-${idx}`, w)}
+                          onWarningChange={(w) => setFieldWarning(`newName:${line.key}`, w)}
                           placeholder={lang === 'bn' ? 'যেমন: অলিভ অয়েল (৫০০ মিলি)' : 'e.g. Drill Machine / Olive Oil'}
-                          className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm"
+                          className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass(`pur-new-good-${idx}`, error?.fieldId)}`}
                         />
                         <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                           {matchedExisting
@@ -1087,7 +1366,7 @@ export const PurchasesView: React.FC<Props> = ({
                             id={`pur-new-unit-${idx}`}
                             value={line.newGoodUnit}
                             onChange={(val) => updateLine(line.key, { newGoodUnit: val })}
-                            onWarningChange={(w) => setFieldWarning(`newUnit-${idx}`, w)}
+                            onWarningChange={(w) => setFieldWarning(`newUnit:${line.key}`, w)}
                             lang={lang}
                           />
                         )}
@@ -1111,6 +1390,9 @@ export const PurchasesView: React.FC<Props> = ({
                           onSelect={(item) =>
                             updateLine(line.key, { productId: item.id, isNewProduct: false })
                           }
+                          onEditItem={(item, patch) => {
+                            onQuickEditProduct?.(item.id, patch);
+                          }}
                           lang={lang}
                           required
                           ariaLabel={`${t('goodsName', lang)} ${formatNumber(idx + 1, lang)}`}
@@ -1124,6 +1406,7 @@ export const PurchasesView: React.FC<Props> = ({
                               lang === 'bn' ? '+ নতুন পণ্য যোগ করুন...' : '+ Add New Goods...',
                             onClick: () => updateLine(line.key, { isNewProduct: true }),
                           }}
+                          inputClassName={fieldHighlightClass(`pur-product-${idx}`, error?.fieldId)}
                         />
                       </div>
                       <div className="sm:col-span-4">
@@ -1153,8 +1436,8 @@ export const PurchasesView: React.FC<Props> = ({
                         required
                         value={line.quantity}
                         onChangeValue={(val) => updateLine(line.key, { quantity: val })}
-                        onWarningChange={(w) => setFieldWarning(`qty-${idx}`, w)}
-                        className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                        onWarningChange={(w) => setFieldWarning(`qty:${line.key}`, w)}
+                        className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num ${fieldHighlightClass(`pur-qty-${idx}`, error?.fieldId)}`}
                       />
                     </div>
                     <div>
@@ -1172,22 +1455,34 @@ export const PurchasesView: React.FC<Props> = ({
                         required
                         value={line.totalPrice}
                         onChangeValue={(val) => updateLine(line.key, { totalPrice: val })}
-                        onWarningChange={(w) => setFieldWarning(`total-${idx}`, w)}
-                        className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num"
+                        onWarningChange={(w) => setFieldWarning(`total:${line.key}`, w)}
+                        className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num ${fieldHighlightClass(`pur-total-${idx}`, error?.fieldId)}`}
                       />
                     </div>
                   </div>
                 </div>
               );
             })}
+
+            <button
+              type="button"
+              data-testid="purchase-add-product-btn"
+              onClick={handleAddProductLine}
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl border-2 border-dashed border-[var(--accent-border)] bg-[var(--accent-soft)]/70 hover:bg-[var(--accent-soft)] text-[var(--accent-ink)] text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>{t('addProductLine', lang)}</span>
+            </button>
           </div>
 
           <PaymentAllocationInputs
+            id="pur-payments-section"
+            className={fieldHighlightClass('pur-payments-section', error?.fieldId)}
             totalAmount={grandTotal}
             value={payments}
             onChange={(next) => {
               setPayments(next);
-              if (error) setError('');
+              if (error) setError(null);
             }}
             mfsAccounts={mfsAccounts}
             cashLabel={t('cashPaid', lang)}
@@ -1210,6 +1505,7 @@ export const PurchasesView: React.FC<Props> = ({
               <DateInput
                 id="pur-due-date"
                 lang={lang}
+                openCalendarOnClick
                 value={expectedPaymentDate}
                 onChange={setExpectedPaymentDate}
               />
@@ -1362,7 +1658,7 @@ export const PurchasesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => setProfileSupplierName(p.supplierName)}
-                          className="text-left font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+                          className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
                         >
                           {localizeLedgerText(p.supplierName, lang, 'person')}
                         </button>
@@ -1485,15 +1781,32 @@ export const PurchasesView: React.FC<Props> = ({
           lang={lang}
           downloading={generatingInvoiceKey === livePreviewInvoice.groupKey}
           onEditOrder={handleEditOrder}
-          onDownloadPdf={() => {
+          onDownloadPdf={(opts) => {
             void handleDownloadConsolidatedInvoice(livePreviewInvoice, {
               invoiceNumber: previewState.invoiceNumber,
               revisionCount: previewState.revisionCount,
+              signaturePosition: opts?.signaturePosition,
+              logoScale: opts?.logoScale,
+              signatureScale: opts?.signatureScale,
             });
           }}
           onChangeSignaturePosition={(pos: SignaturePosition) => {
             onUpdateProfilePatch?.({ signaturePosition: pos });
           }}
+          onChangeLogoScale={
+            onUpdateProfilePatch
+              ? (scale: number) => {
+                  onUpdateProfilePatch({ logoScale: scale });
+                }
+              : undefined
+          }
+          onChangeSignatureScale={
+            onUpdateProfilePatch
+              ? (scale: number) => {
+                  onUpdateProfilePatch({ signatureScale: scale });
+                }
+              : undefined
+          }
           onUploadSignaturePng={
             onUpdateProfilePatch
               ? (dataUrl: string) => {

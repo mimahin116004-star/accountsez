@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Edit2, History, Plus, Trash2, X } from 'lucide-react';
+import { ChevronDown, Edit2, History, Layers, Plus, Trash2, Users, X } from 'lucide-react';
 import type { Language, LedgerData, OpeningInventoryItem, Product, UnitType } from '../types/ledger';
 import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { round2 } from '../utils/accounting';
@@ -18,12 +18,24 @@ import {
   getPartyDisplayLabel,
   t,
 } from '../utils/i18n';
+import {
+  buildInventoryClusters,
+  getGroupDisplayLabel,
+  type ProductGroupDescriptor,
+} from '../utils/productGrouping';
 import { getUnitDisplayLabel, isPresetUnit } from '../utils/units';
 import { extractVocabularyWords } from '../utils/wordAutocomplete';
+import {
+  fieldHighlightClass,
+  FormFieldError,
+  scrollAndFocusField,
+} from '../utils/formErrorHelper';
 import { LocalizedNumberInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { DismissibleOverlay } from './DismissibleOverlay';
+import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
+import { PartyProfileModal } from './PartyProfileModal';
 import { UnitSelector } from './UnitSelector';
 import { WordAutocompleteInput } from './WordAutocompleteInput';
 
@@ -33,9 +45,11 @@ interface Props {
   monthSnapshot: MonthSnapshot;
   selectedMonth: string;
   lang: Language;
-  onAddProduct: (product: Product) => void;
+  onAddProduct?: (product: Product) => void;
+  onGoToPurchaseNewProduct?: (targetGroup?: ProductGroupDescriptor) => void;
   onAddOpeningInventory: (product: Product, opening: OpeningInventoryItem) => void;
   onEditProduct: (updatedProduct: Product, updatedOpening?: OpeningInventoryItem | null) => void;
+  onQuickEditProduct?: (productId: string, patch: { name: string; unit: UnitType }) => void;
   onDeleteProduct: (productId: string) => void;
 }
 
@@ -45,15 +59,20 @@ export const InventoryView: React.FC<Props> = ({
   monthSnapshot,
   selectedMonth,
   lang,
-  onAddProduct,
+  onGoToPurchaseNewProduct,
   onAddOpeningInventory,
   onEditProduct,
+  onQuickEditProduct,
   onDeleteProduct,
 }) => {
   const [showOpeningModal, setShowOpeningModal] = useState(false);
-  const [showNewProductModal, setShowNewProductModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [deletingProduct, setDeletingProduct] = useState<Product | null>(null);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [profileParty, setProfileParty] = useState<{
+    role: 'customer' | 'supplier';
+    name: string;
+  } | null>(null);
 
   const [selectedProductId, setSelectedProductId] = useState<string | null>(
     ledger.products[0]?.id || null
@@ -64,21 +83,12 @@ export const InventoryView: React.FC<Props> = ({
   const [openUnit, setOpenUnit] = useState<UnitType>('Piece');
   const [openQty, setOpenQty] = useState('');
   const [openTotalCost, setOpenTotalCost] = useState('');
-  const [openError, setOpenError] = useState('');
+  const [openError, setOpenError] = useState<FormFieldError | null>(null);
   const [openWarnings, setOpenWarnings] = useState({
     name: false,
     unit: false,
     qty: false,
     cost: false,
-  });
-
-  // New fixed product modal state
-  const [newProdName, setNewProdName] = useState('');
-  const [newProdUnit, setNewProdUnit] = useState<UnitType>('Piece');
-  const [newProdError, setNewProdError] = useState('');
-  const [newProdWarnings, setNewProdWarnings] = useState({
-    name: false,
-    unit: false,
   });
 
   // Edit product modal state
@@ -87,7 +97,7 @@ export const InventoryView: React.FC<Props> = ({
   const [editOpeningId, setEditOpeningId] = useState<string | null>(null);
   const [editOpeningQty, setEditOpeningQty] = useState('');
   const [editOpeningCost, setEditOpeningCost] = useState('');
-  const [editError, setEditError] = useState('');
+  const [editError, setEditError] = useState<FormFieldError | null>(null);
   const [editWarnings, setEditWarnings] = useState({
     name: false,
     unit: false,
@@ -95,10 +105,18 @@ export const InventoryView: React.FC<Props> = ({
     cost: false,
   });
 
+  const reportOpenError = (next: FormFieldError) => {
+    setOpenError(next);
+    scrollAndFocusField(next.fieldId);
+  };
+
+  const reportEditError = (next: FormFieldError) => {
+    setEditError(next);
+    scrollAndFocusField(next.fieldId);
+  };
+
   const hasOpenBanglaWarning =
     lang === 'bn' && Object.values(openWarnings).some(Boolean);
-  const hasNewProdBanglaWarning =
-    lang === 'bn' && Object.values(newProdWarnings).some(Boolean);
   const hasEditBanglaWarning =
     lang === 'bn' && Object.values(editWarnings).some(Boolean);
 
@@ -109,32 +127,92 @@ export const InventoryView: React.FC<Props> = ({
 
   const handleSaveOpening = (e: React.FormEvent) => {
     e.preventDefault();
-    setOpenError('');
+    setOpenError(null);
     const normalizedGoodName = normalizeBanglaNFC(openGoodName.trim());
     const normalizedUnit = normalizeBanglaNFC(openUnit.trim());
-    if (!normalizedGoodName) {
-      setOpenError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Name of Good is required.');
-      return;
-    }
-    if (!normalizedUnit) {
-      setOpenError(lang === 'bn' ? 'একক নির্বাচন বা লিখুন।' : 'Unit is required.');
+    if (
+      lang === 'bn' &&
+      (openWarnings.name || (normalizedGoodName && !isStrictBanglaTextValid(normalizedGoodName)))
+    ) {
+      reportOpenError({
+        fieldId: 'open-good-name',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'পণ্যের নাম শুধুমাত্র বাংলায় লিখুন।',
+      });
       return;
     }
     if (
       lang === 'bn' &&
-      (hasOpenBanglaWarning ||
-        !isStrictBanglaTextValid(normalizedGoodName) ||
-        !isStrictBanglaTextValid(normalizedUnit))
+      (openWarnings.unit ||
+        (normalizedUnit && !isPresetUnit(normalizedUnit) && !isStrictBanglaTextValid(normalizedUnit)))
     ) {
-      setOpenError(BANGLA_ONLY_WARNING);
+      reportOpenError({
+        fieldId: 'open-unit-select',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'তালিকা থেকে একক বাছাই করুন অথবা বাংলায় লিখুন।',
+      });
       return;
     }
-    if (openQtyNum <= 0 || openCostNum <= 0) {
-      setOpenError(
-        lang === 'bn'
-          ? 'পরিমাণ এবং মোট ক্রয় মূল্য ০-এর বেশি হতে হবে।'
-          : 'Total Quantity and Total Purchase Cost must be greater than zero.'
-      );
+    if (lang === 'bn' && openWarnings.qty) {
+      reportOpenError({
+        fieldId: 'open-qty',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'পরিমাণে শুধুমাত্র বাংলা সংখ্যা (০-৯) ব্যবহার করুন।',
+      });
+      return;
+    }
+    if (lang === 'bn' && openWarnings.cost) {
+      reportOpenError({
+        fieldId: 'open-cost',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'মূল্যে শুধুমাত্র বাংলা সংখ্যা (০-৯) ব্যবহার করুন।',
+      });
+      return;
+    }
+    if (!normalizedGoodName) {
+      reportOpenError({
+        fieldId: 'open-good-name',
+        message: lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Name of Good is required.',
+        suggestion:
+          lang === 'bn' ? 'মজুদে যোগ করার জন্য পণ্যের নাম লিখুন।' : 'Enter the product name to record opening inventory.',
+      });
+      return;
+    }
+    if (!normalizedUnit) {
+      reportOpenError({
+        fieldId: 'open-unit-select',
+        message: lang === 'bn' ? 'একক নির্বাচন বা লিখুন।' : 'Unit is required.',
+        suggestion:
+          lang === 'bn' ? 'পিস, কেজি বা পছন্দের একক নির্বাচন করুন।' : 'Pick a preset unit or type a custom unit.',
+      });
+      return;
+    }
+    if (openQtyNum <= 0) {
+      reportOpenError({
+        fieldId: 'open-qty',
+        message:
+          lang === 'bn'
+            ? 'পরিমাণ ০-এর বেশি হতে হবে।'
+            : 'Total Quantity must be greater than zero.',
+        suggestion:
+          lang === 'bn'
+            ? 'সর্বনিম্ন ১ বা তার বেশি পরিমাণ লিখুন।'
+            : 'Enter a positive opening quantity.',
+      });
+      return;
+    }
+    if (openCostNum <= 0) {
+      reportOpenError({
+        fieldId: 'open-cost',
+        message:
+          lang === 'bn'
+            ? 'মোট ক্রয় মূল্য ০-এর বেশি হতে হবে।'
+            : 'Total Purchase Cost must be greater than zero.',
+        suggestion:
+          lang === 'bn'
+            ? 'প্রারম্ভিক মজুদের মোট ক্রয় মূল্য লিখুন।'
+            : 'Enter the total cost of the opening stock.',
+      });
       return;
     }
 
@@ -172,55 +250,6 @@ export const InventoryView: React.FC<Props> = ({
     setShowOpeningModal(false);
   };
 
-  const handleSaveNewProduct = (e: React.FormEvent) => {
-    e.preventDefault();
-    setNewProdError('');
-    const normalizedName = normalizeBanglaNFC(newProdName.trim());
-    const normalizedUnit = normalizeBanglaNFC(newProdUnit.trim());
-    if (!normalizedName) {
-      setNewProdError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Product name is required.');
-      return;
-    }
-    if (!normalizedUnit) {
-      setNewProdError(lang === 'bn' ? 'একক আবশ্যক।' : 'Unit is required.');
-      return;
-    }
-    if (
-      lang === 'bn' &&
-      (hasNewProdBanglaWarning ||
-        !isStrictBanglaTextValid(normalizedName) ||
-        !isStrictBanglaTextValid(normalizedUnit))
-    ) {
-      setNewProdError(BANGLA_ONLY_WARNING);
-      return;
-    }
-    if (
-      ledger.products.some((p) => {
-        const target = normalizedName.toLowerCase();
-        return [
-          p.name,
-          localizeLedgerText(p.name, 'en', 'product'),
-          localizeLedgerText(p.name, 'bn', 'product'),
-        ].some((cand) => normalizeBanglaNFC(cand.trim()).toLowerCase() === target);
-      })
-    ) {
-      setNewProdError(lang === 'bn' ? 'এই নামের পণ্য ইতিমধ্যেই আছে।' : 'A product with this name already exists.');
-      return;
-    }
-    const product: Product = {
-      id: `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: normalizedName,
-      unit: normalizedUnit,
-      createdAt: new Date().toISOString(),
-    };
-    onAddProduct(product);
-    setSelectedProductId(product.id);
-    setNewProdName('');
-    setNewProdUnit('Piece');
-    setNewProdWarnings({ name: false, unit: false });
-    setShowNewProductModal(false);
-  };
-
   const openEditModal = (product: Product) => {
     const existingOpen = ledger.openingInventory.find((o) => o.productId === product.id);
     setEditingProduct(product);
@@ -233,32 +262,70 @@ export const InventoryView: React.FC<Props> = ({
     setEditOpeningId(existingOpen?.id || null);
     setEditOpeningQty(existingOpen ? String(existingOpen.quantity) : '');
     setEditOpeningCost(existingOpen ? String(existingOpen.totalCost) : '');
-    setEditError('');
+    setEditError(null);
     setEditWarnings({ name: false, unit: false, qty: false, cost: false });
   };
 
   const handleSaveEditProduct = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProduct) return;
-    setEditError('');
+    setEditError(null);
 
     const trimmedName = normalizeBanglaNFC(editName.trim());
     const trimmedUnit = normalizeBanglaNFC(editUnit.trim());
-    if (!trimmedName) {
-      setEditError(lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Product name is required.');
-      return;
-    }
-    if (!trimmedUnit) {
-      setEditError(lang === 'bn' ? 'পণ্যের একক আবশ্যক।' : 'Unit is required.');
+    if (
+      lang === 'bn' &&
+      (editWarnings.name || (trimmedName && !isStrictBanglaTextValid(trimmedName)))
+    ) {
+      reportEditError({
+        fieldId: 'edit-prod-name',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'পণ্যের নাম শুধুমাত্র বাংলায় লিখুন।',
+      });
       return;
     }
     if (
       lang === 'bn' &&
-      (hasEditBanglaWarning ||
-        !isStrictBanglaTextValid(trimmedName) ||
-        !isStrictBanglaTextValid(trimmedUnit))
+      (editWarnings.unit ||
+        (trimmedUnit && !isPresetUnit(trimmedUnit) && !isStrictBanglaTextValid(trimmedUnit)))
     ) {
-      setEditError(BANGLA_ONLY_WARNING);
+      reportEditError({
+        fieldId: 'edit-prod-unit-select',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'তালিকা থেকে একক নির্বাচন করুন অথবা বাংলায় লিখুন।',
+      });
+      return;
+    }
+    if (lang === 'bn' && editWarnings.qty) {
+      reportEditError({
+        fieldId: 'edit-open-qty',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'প্রারম্ভিক পরিমাণে বাংলা সংখ্যা লিখুন।',
+      });
+      return;
+    }
+    if (lang === 'bn' && editWarnings.cost) {
+      reportEditError({
+        fieldId: 'edit-open-cost',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'প্রারম্ভিক খরচে বাংলা সংখ্যা লিখুন।',
+      });
+      return;
+    }
+    if (!trimmedName) {
+      reportEditError({
+        fieldId: 'edit-prod-name',
+        message: lang === 'bn' ? 'পণ্যের নাম আবশ্যক।' : 'Product name is required.',
+        suggestion: lang === 'bn' ? 'পণ্যের নাম লিখুন।' : 'Enter a product name.',
+      });
+      return;
+    }
+    if (!trimmedUnit) {
+      reportEditError({
+        fieldId: 'edit-prod-unit-select',
+        message: lang === 'bn' ? 'পণ্যের একক আবশ্যক।' : 'Unit is required.',
+        suggestion: lang === 'bn' ? 'একটি একক নির্বাচন বা লিখুন।' : 'Select or enter a unit.',
+      });
       return;
     }
     if (
@@ -272,7 +339,14 @@ export const InventoryView: React.FC<Props> = ({
           ].some((cand) => normalizeBanglaNFC(cand.trim()).toLowerCase() === trimmedName.toLowerCase())
       )
     ) {
-      setEditError(lang === 'bn' ? 'এই নামের আরেকটি পণ্য ইতিমধ্যেই আছে।' : 'Another product with this name already exists.');
+      reportEditError({
+        fieldId: 'edit-prod-name',
+        message: lang === 'bn' ? 'এই নামের আরেকটি পণ্য ইতিমধ্যেই আছে।' : 'Another product with this name already exists.',
+        suggestion:
+          lang === 'bn'
+            ? 'পণ্য আলাদা করতে নামের সাথে ধরন বা সাইজ যোগ করুন।'
+            : 'Choose a distinct product name or include size/grade.',
+      });
       return;
     }
 
@@ -285,7 +359,11 @@ export const InventoryView: React.FC<Props> = ({
       const q = Math.max(0, Number(editOpeningQty) || 0);
       const c = Math.max(0, Number(editOpeningCost) || 0);
       if (q < 0 || c < 0) {
-        setEditError(lang === 'bn' ? 'পরিমাণ ও মূল্য ঋণাত্মক হতে পারবে না।' : 'Opening quantity and cost cannot be negative.');
+        reportEditError({
+          fieldId: q < 0 ? 'edit-open-qty' : 'edit-open-cost',
+          message: lang === 'bn' ? 'পরিমাণ ও মূল্য ঋণাত্মক হতে পারবে না।' : 'Opening quantity and cost cannot be negative.',
+          suggestion: lang === 'bn' ? '০ বা ধনাত্মক সংখ্যা লিখুন।' : 'Enter 0 or a positive number.',
+        });
         return;
       }
       const origOpen = editOpeningId ? ledger.openingInventory.find((o) => o.id === editOpeningId) : undefined;
@@ -339,6 +417,71 @@ export const InventoryView: React.FC<Props> = ({
     [ledger.products, lang]
   );
 
+  const inventoryClusters = useMemo(
+    () =>
+      buildInventoryClusters(
+        ledger.products,
+        (id) => monthSnapshot.closingInventoryByProduct[id]
+      ),
+    [ledger.products, monthSnapshot.closingInventoryByProduct]
+  );
+
+  const groupClusters = useMemo(
+    () => inventoryClusters.filter((c) => c.isGroup),
+    [inventoryClusters]
+  );
+
+  const defaultExpanded = groupClusters.length <= 6;
+  const isClusterExpanded = (key: string) =>
+    key in expandedGroups ? Boolean(expandedGroups[key]) : defaultExpanded;
+
+  const toggleGroup = (key: string) => {
+    setExpandedGroups((prev) => ({
+      ...prev,
+      [key]: !(key in prev ? Boolean(prev[key]) : defaultExpanded),
+    }));
+  };
+
+  const allGroupsExpanded =
+    groupClusters.length > 0 && groupClusters.every((c) => isClusterExpanded(c.key));
+
+  const setAllGroupsExpanded = (expand: boolean) => {
+    const next: Record<string, boolean> = {};
+    for (const c of groupClusters) {
+      next[c.key] = expand;
+    }
+    setExpandedGroups(next);
+  };
+
+  const partyDirectory = useMemo(() => {
+    const supMap = new Map<string, { name: string; entityName?: string; phone?: string }>();
+    for (const s of ledger.savedSuppliers || []) {
+      const k = s.name.trim().toLowerCase();
+      if (k) {
+        supMap.set(k, { name: s.name, entityName: s.entityName, phone: s.phone });
+      }
+    }
+    for (const p of ledger.purchases) {
+      const k = p.supplierName.trim().toLowerCase();
+      if (k && !supMap.has(k)) {
+        supMap.set(k, { name: p.supplierName, entityName: p.supplierEntity, phone: p.phone });
+      }
+    }
+
+    const custMap = new Map<string, { name: string; entityName?: string; phone?: string }>();
+    for (const c of ledger.savedCustomers || []) {
+      const k = c.name.trim().toLowerCase();
+      if (k) {
+        custMap.set(k, { name: c.name, entityName: c.entityName, phone: c.phone });
+      }
+    }
+
+    return {
+      suppliers: Array.from(supMap.values()),
+      savedCustomers: Array.from(custMap.values()),
+    };
+  }, [ledger.savedSuppliers, ledger.purchases, ledger.savedCustomers]);
+
   const deletingStats = deletingProduct
     ? {
         purchasesCount: ledger.purchases.filter((p) => p.productId === deletingProduct.id).length,
@@ -364,7 +507,7 @@ export const InventoryView: React.FC<Props> = ({
               type="button"
               onClick={() => {
                 setOpenWarnings({ name: false, unit: false, qty: false, cost: false });
-                setOpenError('');
+                setOpenError(null);
                 setShowOpeningModal(true);
               }}
               className="aez-btn-brush min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
@@ -375,11 +518,8 @@ export const InventoryView: React.FC<Props> = ({
           )}
           <button
             type="button"
-            onClick={() => {
-              setNewProdWarnings({ name: false, unit: false });
-              setNewProdError('');
-              setShowNewProductModal(true);
-            }}
+            data-testid="inventory-add-product-btn"
+            onClick={() => onGoToPurchaseNewProduct?.()}
             className="min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -415,14 +555,31 @@ export const InventoryView: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Spreadsheet-style Inventory Valuation Sheet */}
+      {/* Spreadsheet-style Grouped Inventory Valuation Sheet */}
       <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
         <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] rounded-t-2xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
-            {lang === 'bn'
-              ? 'পণ্য তালিকা (বিস্তারিত দেখতে যেকোনো পণ্যের সারিতে ক্লিক করুন)'
-              : 'Inventory Valuation Sheet (Click any product row to view movement history)'}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {lang === 'bn'
+                ? 'পণ্য তালিকা (বিস্তারিত দেখতে গ্রুপ বা পণ্যে ক্লিক করুন)'
+                : 'Inventory Valuation Sheet (Click any group or product row)'}
+            </h3>
+            {groupClusters.length >= 2 && (
+              <button
+                type="button"
+                onClick={() => setAllGroupsExpanded(!allGroupsExpanded)}
+                className="text-xs font-semibold px-2.5 py-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] cursor-pointer"
+              >
+                {allGroupsExpanded
+                  ? lang === 'bn'
+                    ? 'সব সংকুচিত করুন'
+                    : 'Collapse All'
+                  : lang === 'bn'
+                  ? 'সব প্রসারিত করুন'
+                  : 'Expand All'}
+              </button>
+            )}
+          </div>
           {ledger.products.length > 0 && (
             <FuzzySearchDropdown
               id="inventory-product-search"
@@ -432,11 +589,20 @@ export const InventoryView: React.FC<Props> = ({
               selectedId={selectedProductId}
               syncInputWithSelected={false}
               onSelect={(item) => {
+                const parentCluster = inventoryClusters.find((c) =>
+                  c.items.some((r) => r.product.id === item.id)
+                );
+                if (parentCluster?.isGroup) {
+                  setExpandedGroups((prev) => ({ ...prev, [parentCluster.key]: true }));
+                }
                 setSelectedProductId(item.id);
                 window.setTimeout(() => {
                   const rowEl = document.querySelector(`[data-testid="inventory-row-${item.id}"]`);
                   rowEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-                }, 20);
+                }, 40);
+              }}
+              onEditItem={(item, patch) => {
+                onQuickEditProduct?.(item.id, patch);
               }}
               lang={lang}
               ariaLabel={lang === 'bn' ? 'ইনভেন্টরি পণ্য খুঁজুন' : 'Search inventory items'}
@@ -446,7 +612,7 @@ export const InventoryView: React.FC<Props> = ({
                   : 'Search inventory by name or SKU...'
               }
               inputClassName="!min-h-[40px]"
-              dropdownClassName="sm:left-auto sm:right-0 sm:min-w-[360px]"
+              dropdownClassName="sm:left-auto sm:right-0 sm:min-w-[380px]"
               className="w-full sm:w-80 shrink-0"
             />
           )}
@@ -471,75 +637,165 @@ export const InventoryView: React.FC<Props> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {ledger.products.map((p) => {
-                  const st = monthSnapshot.closingInventoryByProduct[p.id] || {
-                    quantity: 0,
-                    avgCost: 0,
-                    totalValue: 0,
-                  };
-                  const isSelected = selectedProductId === p.id;
-                  return (
-                    <tr
-                      key={p.id}
-                      onClick={() => setSelectedProductId(p.id)}
-                      data-testid={`inventory-row-${p.id}`}
-                      aria-selected={isSelected}
-                      className={`cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-[var(--accent-soft)]/70'
-                          : 'hover:bg-[var(--bg-subtle)]/75'
-                      }`}
-                    >
-                      <td className="py-2.5 px-4 font-medium">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedProductId(p.id);
-                          }}
-                          className="text-left font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] underline-offset-2 hover:underline cursor-pointer"
-                        >
-                          {localizeLedgerText(p.name, lang, 'product')}
-                        </button>
-                      </td>
-                      <td className="py-2.5 px-4 text-[var(--text-secondary)]">{getUnitDisplayLabel(p.unit, lang)}</td>
-                      <td className="py-2.5 px-4 text-right font-mono-num">
-                        {formatNumber(st.quantity, lang)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono-num">
-                        {formatBDT(st.avgCost, lang)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono-num font-semibold">
-                        {formatBDT(st.totalValue, lang)}
-                      </td>
-                      <td
-                        className="py-2.5 px-4 text-right whitespace-nowrap"
-                        onClick={(e) => e.stopPropagation()}
+                {inventoryClusters.map((cluster) => {
+                  const renderProductRow = (
+                    p: Product,
+                    st: { quantity: number; avgCost: number; totalValue: number },
+                    indented: boolean
+                  ) => {
+                    const isSelected = selectedProductId === p.id;
+                    return (
+                      <tr
+                        key={p.id}
+                        onClick={() => setSelectedProductId(p.id)}
+                        data-testid={`inventory-row-${p.id}`}
+                        aria-selected={isSelected}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[var(--accent-soft)]/70'
+                            : 'hover:bg-[var(--bg-subtle)]/75'
+                        }`}
                       >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openEditModal(p);
-                          }}
-                          aria-label={`${lang === 'bn' ? 'সম্পাদনা' : 'Edit'} ${localizeLedgerText(p.name, lang, 'product')}`}
-                          className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                        <td className={`py-2.5 pr-4 font-medium ${indented ? 'pl-9 sm:pl-11' : 'px-4'}`}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedProductId(p.id);
+                            }}
+                            className="text-left font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] underline-offset-2 hover:underline cursor-pointer"
+                          >
+                            {localizeLedgerText(p.name, lang, 'product')}
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-4 text-[var(--text-secondary)]">
+                          {getUnitDisplayLabel(p.unit, lang)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono-num">
+                          {formatNumber(st.quantity, lang)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono-num">
+                          {formatBDT(st.avgCost, lang)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono-num font-semibold">
+                          {formatBDT(st.totalValue, lang)}
+                        </td>
+                        <td
+                          className="py-2.5 px-4 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setDeletingProduct(p);
-                          }}
-                          aria-label={`${lang === 'bn' ? 'মুছুন' : 'Delete'} ${localizeLedgerText(p.name, lang, 'product')}`}
-                          className="p-2 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditModal(p);
+                            }}
+                            aria-label={`${lang === 'bn' ? 'সম্পাদনা' : 'Edit'} ${localizeLedgerText(p.name, lang, 'product')}`}
+                            className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeletingProduct(p);
+                            }}
+                            aria-label={`${lang === 'bn' ? 'মুছুন' : 'Delete'} ${localizeLedgerText(p.name, lang, 'product')}`}
+                            className="p-2 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  };
+
+                  if (!cluster.isGroup) {
+                    const only = cluster.items[0];
+                    return renderProductRow(only.product, only.stock, false);
+                  }
+
+                  const expanded = isClusterExpanded(cluster.key);
+                  const groupTitle = getGroupDisplayLabel(cluster, lang);
+
+                  return (
+                    <React.Fragment key={cluster.key}>
+                      <tr className="bg-[var(--bg-subtle)]/75 hover:bg-[var(--bg-subtle)]">
+                        <td colSpan={6} className="p-0">
+                          <button
+                            type="button"
+                            data-testid={`inventory-group-bar-${cluster.key}`}
+                            aria-expanded={expanded}
+                            onClick={() => toggleGroup(cluster.key)}
+                            className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-left cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <ChevronDown
+                                className={`w-4 h-4 shrink-0 text-[var(--accent-ink)] transition-transform duration-150 ${
+                                  expanded ? 'rotate-0' : '-rotate-90'
+                                }`}
+                              />
+                              <Layers className="w-4 h-4 shrink-0 text-[var(--accent-ink)]" />
+                              <span className="font-bold text-sm text-[var(--text-primary)]">
+                                {groupTitle}
+                              </span>
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
+                                {formatNumber(cluster.items.length, lang)}{' '}
+                                {lang === 'bn' ? 'টি পণ্য' : cluster.items.length === 1 ? 'item' : 'items'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num">
+                              {cluster.unitSummaries.map((us) => (
+                                <span
+                                  key={us.unit}
+                                  data-testid={`group-unit-summary-${cluster.key}-${us.unit.toLowerCase()}`}
+                                  className="px-2.5 py-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold whitespace-nowrap"
+                                >
+                                  {getUnitDisplayLabel(us.unit, lang)} —{' '}
+                                  {formatNumber(us.totalQty, lang)} —{' '}
+                                  <span className="text-[var(--accent-ink)] font-bold">
+                                    {formatBDT(us.totalValue, lang)}
+                                  </span>
+                                </span>
+                              ))}
+                            </div>
+                          </button>
+                        </td>
+                      </tr>
+
+                      {expanded &&
+                        cluster.items.map((item) =>
+                          renderProductRow(item.product, item.stock, true)
+                        )}
+
+                      {expanded && (
+                        <tr className="bg-[var(--bg-subtle)]/25">
+                          <td colSpan={6} className="py-2 pl-9 sm:pl-11 pr-4">
+                            <button
+                              type="button"
+                              data-testid={`group-add-product-${cluster.key}`}
+                              onClick={() =>
+                                onGoToPurchaseNewProduct?.({
+                                  key: cluster.key,
+                                  labelEn: cluster.labelEn,
+                                  labelBn: cluster.labelBn,
+                                })
+                              }
+                              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-dashed border-[var(--accent-border)] bg-[var(--accent-soft)]/50 hover:bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>
+                                {lang === 'bn'
+                                  ? `${groupTitle} গ্রুপে পণ্য যোগ করুন`
+                                  : `Add Product to ${groupTitle}`}
+                              </span>
+                            </button>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -584,7 +840,25 @@ export const InventoryView: React.FC<Props> = ({
                     <tr key={m.id} className="hover:bg-[var(--bg-subtle)]/40">
                       <td className="py-2 px-3 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(m.date, lang)}</td>
                       <td className="py-2 px-3 font-medium capitalize">{getMovementTypeLabel(m.type, lang)}</td>
-                      <td className="py-2 px-3">{getPartyDisplayLabel(m.partyName, lang)}</td>
+                      <td className="py-2 px-3">
+                        {m.type === 'purchase' || m.type === 'sale' ? (
+                          <button
+                            type="button"
+                            data-testid={`movement-party-link-${m.id}`}
+                            onClick={() =>
+                              setProfileParty({
+                                role: m.type === 'purchase' ? 'supplier' : 'customer',
+                                name: m.partyName,
+                              })
+                            }
+                            className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
+                          >
+                            {getPartyDisplayLabel(m.partyName, lang)}
+                          </button>
+                        ) : (
+                          getPartyDisplayLabel(m.partyName, lang)
+                        )}
+                      </td>
                       <td className="py-2 px-3 text-right font-mono-num text-emerald-700">
                         {m.qtyAdded > 0 ? `+${formatNumber(m.qtyAdded, lang)}` : '—'}
                       </td>
@@ -609,6 +883,81 @@ export const InventoryView: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Suppliers & Saved Customers Quick Directory */}
+      {(partyDirectory.suppliers.length > 0 || partyDirectory.savedCustomers.length > 0) && (
+        <div
+          data-testid="inventory-parties-directory"
+          className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4"
+        >
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-[var(--accent-ink)]" />
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {lang === 'bn'
+                ? 'সরবরাহকারী ও সংরক্ষিত ক্রেতা তালিকা (ক্রয়-বিক্রয় ইতিহাস দেখতে ক্লিক করুন)'
+                : 'Suppliers & Saved Customers (Click any name for Buy & Sell history)'}
+            </h3>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/35 p-3.5 space-y-2">
+              <div className="text-xs font-bold text-[var(--text-secondary)]">
+                {lang === 'bn' ? 'সরবরাহকারী' : 'Suppliers'} (
+                {formatNumber(partyDirectory.suppliers.length, lang)})
+              </div>
+              {partyDirectory.suppliers.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)]">
+                  {lang === 'bn' ? 'কোনো সরবরাহকারী নেই।' : 'No suppliers recorded yet.'}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  {partyDirectory.suppliers.map((sup) => (
+                    <button
+                      key={`sup-${sup.name}`}
+                      type="button"
+                      onClick={() => setProfileParty({ role: 'supplier', name: sup.name })}
+                      className="text-left text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
+                    >
+                      {localizeLedgerText(sup.name, lang, 'person')}
+                      {sup.entityName
+                        ? ` (${localizeLedgerText(sup.entityName, lang, 'business')})`
+                        : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/35 p-3.5 space-y-2">
+              <div className="text-xs font-bold text-[var(--text-secondary)]">
+                {lang === 'bn' ? 'সংরক্ষিত ক্রেতা' : 'Saved Customers'} (
+                {formatNumber(partyDirectory.savedCustomers.length, lang)})
+              </div>
+              {partyDirectory.savedCustomers.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)]">
+                  {lang === 'bn' ? 'কোনো সংরক্ষিত ক্রেতা নেই।' : 'No saved customers yet.'}
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  {partyDirectory.savedCustomers.map((cust) => (
+                    <button
+                      key={`cust-${cust.name}`}
+                      type="button"
+                      onClick={() => setProfileParty({ role: 'customer', name: cust.name })}
+                      className="text-left text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
+                    >
+                      {localizeLedgerText(cust.name, lang, 'person')}
+                      {cust.entityName
+                        ? ` (${localizeLedgerText(cust.entityName, lang, 'business')})`
+                        : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Opening Month's Inventory Balance Modal */}
       {showOpeningModal && (
         <DismissibleOverlay
@@ -630,13 +979,9 @@ export const InventoryView: React.FC<Props> = ({
               </button>
             </div>
 
-            {openError && (
-              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                {openError}
-              </div>
-            )}
+            <FormErrorBanner error={openError} lang={lang} className="mb-3" />
 
-            <form onSubmit={handleSaveOpening} className="space-y-4">
+            <form onSubmit={handleSaveOpening} noValidate className="space-y-4">
               <div>
                 <label htmlFor="open-good-name" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('goodsName', lang)} *
@@ -650,7 +995,7 @@ export const InventoryView: React.FC<Props> = ({
                   lang={lang}
                   onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, name: w }))}
                   placeholder={lang === 'bn' ? 'যেমন: মিনিকেট চাল' : 'e.g. Drill Machine / Miniket Rice'}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('open-good-name', openError?.fieldId)}`}
                 />
               </div>
 
@@ -681,7 +1026,7 @@ export const InventoryView: React.FC<Props> = ({
                     onChangeValue={setOpenQty}
                     lang={lang}
                     onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, qty: w }))}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                    className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('open-qty', openError?.fieldId)}`}
                   />
                 </div>
                 <div>
@@ -697,7 +1042,7 @@ export const InventoryView: React.FC<Props> = ({
                     onChangeValue={setOpenTotalCost}
                     lang={lang}
                     onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, cost: w }))}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                    className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('open-cost', openError?.fieldId)}`}
                   />
                 </div>
               </div>
@@ -712,70 +1057,6 @@ export const InventoryView: React.FC<Props> = ({
               <button
                 type="submit"
                 disabled={hasOpenBanglaWarning}
-                className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {t('save', lang)}
-              </button>
-            </form>
-          </div>
-        </DismissibleOverlay>
-      )}
-
-      {/* Add New Fixed Product Modal */}
-      {showNewProductModal && (
-        <DismissibleOverlay
-          onClose={() => setShowNewProductModal(false)}
-          ariaLabel={t('addGood', lang)}
-        >
-          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-[var(--text-primary)]">{t('addGood', lang)}</h3>
-              <button
-                type="button"
-                onClick={() => setShowNewProductModal(false)}
-                aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
-                className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {newProdError && (
-              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                {newProdError}
-              </div>
-            )}
-            <form onSubmit={handleSaveNewProduct} className="space-y-4">
-              <div>
-                <label htmlFor="new-prod-name" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {t('goodsName', lang)} *
-                </label>
-                <WordAutocompleteInput
-                  id="new-prod-name"
-                  required
-                  corpusWords={productCorpusWords}
-                  value={newProdName}
-                  onChangeValue={setNewProdName}
-                  lang={lang}
-                  onWarningChange={(w) => setNewProdWarnings((p) => ({ ...p, name: w }))}
-                  placeholder={lang === 'bn' ? 'যেমন: ড্রিল মেশিন' : 'e.g. Drill Machine'}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
-                />
-              </div>
-              <div>
-                <label htmlFor="new-prod-unit-select" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {t('unit', lang)} *
-                </label>
-                <UnitSelector
-                  id="new-prod-unit-select"
-                  value={newProdUnit}
-                  onChange={setNewProdUnit}
-                  lang={lang}
-                  onWarningChange={(w) => setNewProdWarnings((p) => ({ ...p, unit: w }))}
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={hasNewProdBanglaWarning}
                 className="w-full min-h-[46px] rounded-lg bg-[var(--accent)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {t('save', lang)}
@@ -805,12 +1086,8 @@ export const InventoryView: React.FC<Props> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            {editError && (
-              <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                {editError}
-              </div>
-            )}
-            <form onSubmit={handleSaveEditProduct} className="space-y-4">
+            <FormErrorBanner error={editError} lang={lang} className="mb-3" />
+            <form onSubmit={handleSaveEditProduct} noValidate className="space-y-4">
               <div>
                 <label htmlFor="edit-prod-name" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {t('goodsName', lang)} *
@@ -823,7 +1100,7 @@ export const InventoryView: React.FC<Props> = ({
                   onChangeValue={setEditName}
                   lang={lang}
                   onWarningChange={(w) => setEditWarnings((p) => ({ ...p, name: w }))}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('edit-prod-name', editError?.fieldId)}`}
                 />
               </div>
               <div>
@@ -857,7 +1134,7 @@ export const InventoryView: React.FC<Props> = ({
                         onChangeValue={setEditOpeningQty}
                         lang={lang}
                         onWarningChange={(w) => setEditWarnings((p) => ({ ...p, qty: w }))}
-                        className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                        className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('edit-open-qty', editError?.fieldId)}`}
                       />
                     </div>
                     <div>
@@ -872,7 +1149,7 @@ export const InventoryView: React.FC<Props> = ({
                         onChangeValue={setEditOpeningCost}
                         lang={lang}
                         onWarningChange={(w) => setEditWarnings((p) => ({ ...p, cost: w }))}
-                        className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num"
+                        className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('edit-open-cost', editError?.fieldId)}`}
                       />
                     </div>
                   </div>
@@ -950,6 +1227,17 @@ export const InventoryView: React.FC<Props> = ({
             </div>
           </div>
         </DismissibleOverlay>
+      )}
+
+      {profileParty && (
+        <PartyProfileModal
+          ledger={ledger}
+          ledgerState={ledgerState}
+          role={profileParty.role}
+          partyName={profileParty.name}
+          lang={lang}
+          onClose={() => setProfileParty(null)}
+        />
       )}
     </div>
   );

@@ -86,12 +86,18 @@ export const WordAutocompleteInput: React.FC<WordAutocompleteInputProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isBangla]);
 
-  // Clear stale draft if external value changes cleanly (e.g. form reset/edit load)
+  // Clear stale draft and warning when external value changes cleanly (e.g. form reset/edit load)
   useEffect(() => {
     if (smartDraft !== null && value === smartDraft) {
       setSmartDraft(null);
     }
-  }, [value, smartDraft]);
+    if (isBangla && smartDraft === null && hasWarning) {
+      if (!value || (!containsEnglishLetters(value) && !sanitizeStrictBanglaText(value).hadDisallowed)) {
+        reportWarning(false);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, smartDraft, isBangla]);
 
   const trailingTokenInfo = useMemo(
     () => parseTrailingWordToken(displayedValue),
@@ -182,9 +188,6 @@ export const WordAutocompleteInput: React.FC<WordAutocompleteInputProps> = ({
     if (isIme) {
       setSmartDraft(raw);
       setIsOpen(true);
-      if (containsEnglishLetters(raw)) {
-        reportWarning(true);
-      }
       return;
     }
 
@@ -211,9 +214,9 @@ export const WordAutocompleteInput: React.FC<WordAutocompleteInputProps> = ({
     setIsOpen(true);
   };
 
-  const handleCompositionStart = () => {
+  const handleCompositionStart = (e: React.CompositionEvent<HTMLInputElement>) => {
     isComposingRef.current = true;
-    setSmartDraft(displayedValue);
+    setSmartDraft(e.currentTarget.value);
   };
 
   const handleCompositionUpdate = (e: React.CompositionEvent<HTMLInputElement>) => {
@@ -294,7 +297,7 @@ export const WordAutocompleteInput: React.FC<WordAutocompleteInputProps> = ({
       const el = e.currentTarget;
       const caretAtEnd =
         el.selectionStart === null || el.selectionStart === displayedValue.length;
-      if (caretAtEnd && /[A-Za-z]$/.test(displayedValue)) {
+      if (caretAtEnd && /[A-Za-z]\.?$/.test(displayedValue)) {
         e.preventDefault();
         const { nextValue } = convertTrailingEnglishWordOnSpace(displayedValue, 'product');
         const cleaned = sanitizeStrictBanglaText(nextValue).value;

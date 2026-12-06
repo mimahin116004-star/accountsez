@@ -12,6 +12,8 @@ import { formatBDT, getAccountDisplayName } from '../utils/i18n';
 import { LocalizedNumberInput } from './BanglaInputs';
 
 interface Props {
+  id?: string;
+  className?: string;
   totalAmount: number;
   value: PaymentAllocation;
   onChange: (next: PaymentAllocation) => void;
@@ -29,6 +31,8 @@ interface Props {
 }
 
 export const PaymentAllocationInputs: React.FC<Props> = ({
+  id,
+  className = '',
   totalAmount,
   value,
   onChange,
@@ -159,7 +163,10 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
   };
 
   return (
-    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-4 space-y-3">
+    <div
+      id={id}
+      className={`rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-4 space-y-3 ${className}`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-semibold text-[var(--text-primary)]">
           {lang === 'bn' ? 'পেমেন্ট বিভাজন' : 'Payment Allocation'}

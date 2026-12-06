@@ -13,6 +13,7 @@ import type { BusinessWorkspaceSummary, Language, LedgerData, UserAccount } from
 import {
   BANGLA_ONLY_WARNING,
   isStrictBanglaTextValid,
+  isValidFlexibleEmail,
   normalizeBanglaNFC,
 } from '../utils/banglaInput';
 import {
@@ -20,11 +21,17 @@ import {
   formatFirebaseAuthError,
   registerPendingDisplayName,
 } from '../utils/cloudLedger';
+import {
+  fieldHighlightClass,
+  FormFieldError,
+  scrollAndFocusField,
+} from '../utils/formErrorHelper';
 import { localDemoAuth } from '../utils/localAuthFallback';
 import { AccountsEZBannerLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BanglaTextInput } from './BanglaInputs';
 import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { FormErrorBanner } from './FormErrorBanner';
 
 export interface AuthCompletedPayload {
   token: string;
@@ -54,7 +61,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<FormFieldError | null>(null);
   const [needsEmailEnableHelp, setNeedsEmailEnableHelp] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [loadingAction, setLoadingAction] = useState<'submit' | 'google' | 'demo' | null>(null);
@@ -62,17 +69,22 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
   const hasFullNameBanglaBlock =
     mode === 'register' && lang === 'bn' && fullNameWarning;
 
+  const reportError = (next: FormFieldError) => {
+    setError(next);
+    scrollAndFocusField(next.fieldId);
+  };
+
   const firebaseProvidersUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
-    setError('');
+    setError(null);
     setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
   };
 
   const handleGoogleSignIn = async () => {
-    setError('');
+    setError(null);
     setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
     setLoadingAction('google');
@@ -93,7 +105,13 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
       });
     } catch (err) {
       const formatted = formatFirebaseAuthError(err, lang);
-      setError(formatted.message);
+      reportError({
+        message: formatted.message,
+        suggestion:
+          lang === 'bn'
+            ? 'পপ-আপ ব্লকার বন্ধ রেখে আবার গুগল দিয়ে চেষ্টা করুন অথবা ইমেইল-পাসওয়ার্ড ব্যবহার করুন।'
+            : 'Ensure pop-ups are allowed and try again, or sign in with Email & Password.',
+      });
       setNeedsEmailEnableHelp(!!formatted.needsEmailProviderEnable);
     } finally {
       setLoadingAction(null);
@@ -102,34 +120,74 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setError(null);
     setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
 
     const cleanEmail = email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError(lang === 'bn' ? 'সঠিক ইমেইল দিন।' : 'Please enter a valid email address.');
+    if (!cleanEmail || !isValidFlexibleEmail(cleanEmail)) {
+      reportError({
+        fieldId: 'auth-email',
+        message: lang === 'bn' ? 'সঠিক ইমেইল দিন।' : 'Please enter a valid email address.',
+        suggestion:
+          lang === 'bn'
+            ? 'name@example.com ফরম্যাটে সঠিক ইমেইল ঠিকানা লিখুন।'
+            : 'Enter a valid email such as name@gmail.com.',
+      });
       return;
     }
 
     if (mode === 'register') {
       const normalizedName = normalizeBanglaNFC(fullName.trim());
       if (lang === 'bn' && (fullNameWarning || !isStrictBanglaTextValid(normalizedName))) {
-        setError(BANGLA_ONLY_WARNING);
+        reportError({
+          fieldId: 'auth-fullname',
+          message: BANGLA_ONLY_WARNING,
+          suggestion: 'পূর্ণ নাম শুধুমাত্র বাংলায় লিখুন।',
+        });
         return;
       }
       if (!normalizedName) {
-        setError(lang === 'bn' ? 'পূর্ণ নাম আবশ্যক।' : 'Full Name is required.');
+        reportError({
+          fieldId: 'auth-fullname',
+          message: lang === 'bn' ? 'পূর্ণ নাম আবশ্যক।' : 'Full Name is required.',
+          suggestion:
+            lang === 'bn' ? 'আপনার নাম লিখুন।' : 'Enter your full name to register.',
+        });
         return;
       }
       if (password.length < 8) {
-        setError(lang === 'bn' ? 'পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।' : 'Password must be at least 8 characters.');
+        reportError({
+          fieldId: 'auth-password',
+          message: lang === 'bn' ? 'পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।' : 'Password must be at least 8 characters.',
+          suggestion:
+            lang === 'bn'
+              ? 'অন্তত ৮ অক্ষরের একটি শক্তিশালী পাসওয়ার্ড দিন।'
+              : 'Use at least 8 characters for your password.',
+        });
         return;
       }
       if (password !== confirmPassword) {
-        setError(lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
+        reportError({
+          fieldId: 'auth-confirm',
+          message: lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.',
+          suggestion:
+            lang === 'bn'
+              ? 'উভয় ঘরে একই পাসওয়ার্ড লিখুন।'
+              : 'Re-type the exact same password in Confirm Password.',
+        });
         return;
       }
+    } else if (mode === 'login' && !password) {
+      reportError({
+        fieldId: 'auth-password',
+        message: lang === 'bn' ? 'পাসওয়ার্ড লিখুন।' : 'Password is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'আপনার একাউন্টের পাসওয়ার্ড লিখুন।'
+            : 'Enter your account password to log in.',
+      });
+      return;
     }
 
     setLoadingAction('submit');
@@ -184,7 +242,14 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
         lang,
         mode === 'forgot' ? 'reset' : 'auth'
       );
-      setError(formatted.message);
+      reportError({
+        fieldId: 'auth-email',
+        message: formatted.message,
+        suggestion:
+          lang === 'bn'
+            ? 'ইমেইল ও পাসওয়ার্ড যাচাই করে আবার চেষ্টা করুন।'
+            : 'Double-check your email and password and try again.',
+      });
       setNeedsEmailEnableHelp(!!formatted.needsEmailProviderEnable);
     } finally {
       setLoadingAction(null);
@@ -192,7 +257,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
   };
 
   const handleDemoStart = async () => {
-    setError('');
+    setError(null);
     setNeedsEmailEnableHelp(false);
     setSuccessMsg('');
     setLoadingAction('demo');
@@ -336,11 +401,8 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
             </div>
 
             {error && (
-              <div
-                role="alert"
-                className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 space-y-2"
-              >
-                <div>{error}</div>
+              <div className="mb-4 space-y-2">
+                <FormErrorBanner error={error} lang={lang} />
                 {needsEmailEnableHelp && (
                   <a
                     href={firebaseProvidersUrl}
@@ -367,7 +429,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
               {mode === 'register' && (
                 <div>
                   <label htmlFor="auth-fullname" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
@@ -382,7 +444,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                     onChangeValue={setFullName}
                     onWarningChange={setFullNameWarning}
                     placeholder={lang === 'bn' ? 'আপনার নাম লিখুন' : 'e.g. Tariqul Islam'}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${fieldHighlightClass('auth-fullname', error?.fieldId)}`}
                   />
                 </div>
               )}
@@ -393,12 +455,14 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                 </label>
                 <input
                   id="auth-email"
-                  type="email"
+                  type="text"
+                  inputMode="email"
+                  autoComplete="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@gmail.com"
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${fieldHighlightClass('auth-email', error?.fieldId)}`}
                 />
               </div>
 
@@ -424,7 +488,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full min-h-[44px] pl-3 pr-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      className={`w-full min-h-[44px] pl-3 pr-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${fieldHighlightClass('auth-password', error?.fieldId)}`}
                     />
                     <button
                       type="button"
@@ -459,7 +523,7 @@ export const AuthScreen: React.FC<Props> = ({ lang, onToggleLang, onAuthenticate
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                    className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${fieldHighlightClass('auth-confirm', error?.fieldId)}`}
                   />
                 </div>
               )}

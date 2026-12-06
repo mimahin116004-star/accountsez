@@ -36,6 +36,7 @@ export interface Product {
   id: string;
   name: string;
   unit: UnitType;
+  groupKey?: string;
   createdAt: string;
 }
 
@@ -197,8 +198,10 @@ export interface BusinessProfile {
   email?: string;
   address?: string;
   logoPngDataUrl?: string;
+  logoScale?: number;
   signaturePngDataUrl?: string;
   signaturePosition?: SignaturePosition;
+  signatureScale?: number;
   customBilingualPairs?: CustomBilingualPair[];
   mfsAccounts: MfsAccount[];
   language: Language;

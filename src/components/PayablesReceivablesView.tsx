@@ -34,7 +34,13 @@ import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { DismissibleOverlay } from './DismissibleOverlay';
+import { FormErrorBanner } from './FormErrorBanner';
 import { PartyProfileModal } from './PartyProfileModal';
+import {
+  FormFieldError,
+  fieldHighlightClass,
+  scrollAndFocusField,
+} from '../utils/formErrorHelper';
 
 export interface CreditRecordPatch {
   dueDate?: string;
@@ -73,7 +79,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const [payAccount, setPayAccount] = useState('cash');
   const [payDate, setPayDate] = useState(getDhakaToday());
   const [payNote, setPayNote] = useState('');
-  const [payError, setPayError] = useState('');
+  const [payError, setPayError] = useState<FormFieldError | null>(null);
   const [payWarnings, setPayWarnings] = useState({ amount: false, note: false });
 
   // Edit modal state (for due date extension / bill or credit readjustment)
@@ -82,7 +88,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const [editTotalAmount, setEditTotalAmount] = useState('');
   const [editCreditAmount, setEditCreditAmount] = useState('');
   const [editNote, setEditNote] = useState('');
-  const [editError, setEditError] = useState('');
+  const [editError, setEditError] = useState<FormFieldError | null>(null);
   const [editWarnings, setEditWarnings] = useState({ total: false, credit: false, note: false });
 
   const hasPayBanglaWarning = lang === 'bn' && (payWarnings.amount || payWarnings.note);
@@ -197,43 +203,94 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     setEditTotalAmount(String(r.totalAmount));
     setEditCreditAmount(String(r.creditInitial));
     setEditNote(r.note ? localizeLedgerText(r.note, lang, 'note') : '');
-    setEditError('');
+    setEditError(null);
     setEditWarnings({ total: false, credit: false, note: false });
+  };
+
+  const reportEditError = (err: FormFieldError) => {
+    setEditError(err);
+    scrollAndFocusField(err.fieldId);
+  };
+
+  const reportPayError = (err: FormFieldError) => {
+    setPayError(err);
+    scrollAndFocusField(err.fieldId);
   };
 
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRecord) return;
-    setEditError('');
+    setEditError(null);
     const cleanEditNote = normalizeBanglaNFC(editNote.trim());
     if (
       lang === 'bn' &&
-      (hasEditBanglaWarning || (cleanEditNote && !isStrictBanglaTextValid(cleanEditNote)))
+      (editWarnings.note || (cleanEditNote && !isStrictBanglaTextValid(cleanEditNote)))
     ) {
-      setEditError(BANGLA_ONLY_WARNING);
+      reportEditError({
+        fieldId: 'edit-ap-note',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'নোটের ঘরে বাংলায় লিখুন অথবা ঘরটি খালি রাখুন।',
+      });
       return;
     }
+    if (lang === 'bn' && editWarnings.total) {
+      reportEditError({
+        fieldId: 'edit-ap-total',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'মোট বিল শুধুমাত্র বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
+      return;
+    }
+    if (lang === 'bn' && editWarnings.credit) {
+      reportEditError({
+        fieldId: 'edit-ap-credit',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'বকেয়া পরিমাণ শুধুমাত্র বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
+      return;
+    }
+
     const newTotal = round2(Number(editTotalAmount) || 0);
     const newCredit = round2(Number(editCreditAmount) || 0);
 
     if (newTotal <= 0) {
-      setEditError(lang === 'bn' ? 'মোট পরিমাণ ০-এর বেশি হতে হবে।' : 'Total amount must be greater than zero.');
+      reportEditError({
+        fieldId: 'edit-ap-total',
+        message:
+          lang === 'bn' ? 'মোট পরিমাণ ০-এর বেশি হতে হবে।' : 'Total amount must be greater than zero.',
+        suggestion:
+          lang === 'bn'
+            ? '০-এর বেশি একটি বৈধ মোট বিলের পরিমাণ লিখুন।'
+            : 'Enter a positive total bill amount greater than 0.',
+      });
       return;
     }
     if (newCredit < 0 || newCredit > newTotal + 0.01) {
-      setEditError(
-        lang === 'bn'
-          ? 'বকেয়া পরিমাণ ০ থেকে মোট বিলের মধ্যে হতে হবে।'
-          : 'Credit amount must be between 0 and Total Amount.'
-      );
+      reportEditError({
+        fieldId: 'edit-ap-credit',
+        message:
+          lang === 'bn'
+            ? 'বকেয়া পরিমাণ ০ থেকে মোট বিলের মধ্যে হতে হবে।'
+            : 'Credit amount must be between 0 and Total Amount.',
+        suggestion:
+          lang === 'bn'
+            ? 'বকেয়া পরিমাণ মোট বিলের সমান বা তার কম রাখুন।'
+            : 'Adjust the credit amount so it does not exceed the Total Bill Amount.',
+      });
       return;
     }
     if (newCredit < editingRecord.settledLater - 0.01) {
-      setEditError(
-        lang === 'bn'
-          ? `বকেয়া পরিমাণ ইতিমধ্যে পরিশোধিত (${formatBDT(editingRecord.settledLater, lang)})-এর কম হতে পারবে না।`
-          : `Credit amount cannot be less than already-settled payments (${formatBDT(editingRecord.settledLater, lang)}).`
-      );
+      reportEditError({
+        fieldId: 'edit-ap-credit',
+        message:
+          lang === 'bn'
+            ? `বকেয়া পরিমাণ ইতিমধ্যে পরিশোধিত (${formatBDT(editingRecord.settledLater, lang)})-এর কম হতে পারবে না।`
+            : `Credit amount cannot be less than already-settled payments (${formatBDT(editingRecord.settledLater, lang)}).`,
+        suggestion:
+          lang === 'bn'
+            ? `ন্যূনতম ${formatBDT(editingRecord.settledLater, lang)} বা তার বেশি লিখুন।`
+            : `Enter at least ${formatBDT(editingRecord.settledLater, lang)}.`,
+      });
       return;
     }
 
@@ -248,7 +305,14 @@ export const PayablesReceivablesView: React.FC<Props> = ({
           getClosingBalancesAsOfDate(ledgerState, editingRecord.date)
         );
         if (cashDeficit) {
-          setEditError(formatDeficitSummary([cashDeficit], mfsAccounts, lang));
+          reportEditError({
+            fieldId: 'edit-ap-credit',
+            message: formatDeficitSummary([cashDeficit], mfsAccounts, lang),
+            suggestion:
+              lang === 'bn'
+                ? 'ক্যাশে পর্যাপ্ত ব্যালেন্স না থাকায় বকেয়া পরিমাণ বাড়িয়ে বা মোট বিল সমন্বয় করে সংরক্ষণ করুন।'
+                : 'Increase the credit amount or adjust Total Bill to match available Cash.',
+          });
           return;
         }
       }
@@ -266,22 +330,79 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const handleSettlementSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeRecord) return;
-    setPayError('');
+    setPayError(null);
     const cleanPayNote = normalizeBanglaNFC(payNote.trim());
+    if (lang === 'bn' && payWarnings.amount) {
+      reportPayError({
+        fieldId: 'ap-ar-pay-amount',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'পরিমাণ শুধুমাত্র বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
+      return;
+    }
     if (
       lang === 'bn' &&
-      (hasPayBanglaWarning || (cleanPayNote && !isStrictBanglaTextValid(cleanPayNote)))
+      (payWarnings.note || (cleanPayNote && !isStrictBanglaTextValid(cleanPayNote)))
     ) {
-      setPayError(BANGLA_ONLY_WARNING);
+      reportPayError({
+        fieldId: 'ap-ar-pay-note',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'নোটের ঘরে বাংলায় লিখুন অথবা ঘরটি খালি রাখুন।',
+      });
       return;
     }
     const amt = Number(payAmount) || 0;
-    if (amt <= 0 || amt > activeRecord.outstanding + 0.01) return;
+    if (amt <= 0) {
+      reportPayError({
+        fieldId: 'ap-ar-pay-amount',
+        message:
+          lang === 'bn'
+            ? 'অনুগ্রহ করে ০-এর বেশি পরিমাণ লিখুন।'
+            : 'Please enter a payment amount greater than zero.',
+        suggestion:
+          lang === 'bn'
+            ? `সর্বোচ্চ বকেয়া ${formatBDT(activeRecord.outstanding, lang)} পর্যন্ত পরিমাণ লিখুন।`
+            : `Enter an amount up to ${formatBDT(activeRecord.outstanding, lang)}.`,
+      });
+      return;
+    }
+    if (amt > activeRecord.outstanding + 0.01) {
+      reportPayError({
+        fieldId: 'ap-ar-pay-amount',
+        message:
+          lang === 'bn'
+            ? `পরিমাণ বকেয়া (${formatBDT(activeRecord.outstanding, lang)})-এর বেশি হতে পারবে না।`
+            : `Amount cannot exceed outstanding balance (${formatBDT(activeRecord.outstanding, lang)}).`,
+        suggestion:
+          lang === 'bn'
+            ? `${formatBDT(activeRecord.outstanding, lang)} বা তার কম পরিমাণ লিখুন।`
+            : `Enter ${formatBDT(activeRecord.outstanding, lang)} or less.`,
+      });
+      return;
+    }
+    if (!payDate) {
+      reportPayError({
+        fieldId: 'ap-ar-pay-date',
+        message: lang === 'bn' ? 'তারিখ নির্বাচন করুন।' : 'Please select a date.',
+        suggestion:
+          lang === 'bn'
+            ? 'তারিখের ঘরে ক্লিক করে একটি বৈধ তারিখ দিন।'
+            : 'Click the date field to pick a valid date.',
+      });
+      return;
+    }
 
     if (isAP && apAvailableBalances) {
       const deficit = findSingleAccountDeficit(payAccount, amt, apAvailableBalances);
       if (deficit) {
-        setPayError(formatDeficitSummary([deficit], mfsAccounts, lang));
+        reportPayError({
+          fieldId: 'ap-ar-pay-account',
+          message: formatDeficitSummary([deficit], mfsAccounts, lang),
+          suggestion:
+            lang === 'bn'
+              ? 'পর্যাপ্ত ব্যালেন্স আছে এমন অ্যাকাউন্ট নির্বাচন করুন অথবা পরিমাণ কমান।'
+              : 'Choose an account with sufficient balance or reduce the payment amount.',
+        });
         return;
       }
     }
@@ -299,7 +420,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     setSelectedId(null);
     setPayAmount('');
     setPayNote('');
-    setPayError('');
+    setPayError(null);
     setPayWarnings({ amount: false, note: false });
   };
 
@@ -327,10 +448,15 @@ export const PayablesReceivablesView: React.FC<Props> = ({
           {due3Rows.map((r) => (
             <div
               key={`due-${r.id}`}
-              className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900"
+              data-testid={isAP ? 'ap-due-reminder' : 'ar-due-reminder'}
+              className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                isAP
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+              }`}
             >
               <span className="inline-flex items-center gap-2 font-medium">
-                <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                <Clock className={`w-4 h-4 shrink-0 ${isAP ? 'text-amber-700' : 'text-emerald-700'}`} />
                 <span>
                   {isAP
                     ? lang === 'bn'
@@ -346,9 +472,12 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 onClick={() => {
                   setSelectedId(r.id);
                   setPayAmount(String(r.outstanding));
-                  setPayError('');
+                  setPayError(null);
+                  setPayWarnings({ amount: false, note: false });
                 }}
-                className="min-h-[44px] px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer shrink-0 transition-colors"
+                className={`min-h-[44px] px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer shrink-0 transition-colors ${
+                  isAP ? 'bg-amber-700 hover:bg-amber-800' : 'bg-emerald-700 hover:bg-emerald-800'
+                }`}
               >
                 {isAP ? t('makePayment', lang) : t('collectPayment', lang)}
               </button>
@@ -358,10 +487,15 @@ export const PayablesReceivablesView: React.FC<Props> = ({
           {overdueRows.map((r) => (
             <div
               key={`over-${r.id}`}
-              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-red-900"
+              data-testid={isAP ? 'ap-overdue-reminder' : 'ar-overdue-reminder'}
+              className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                isAP
+                  ? 'border-red-200 bg-red-50 text-red-900'
+                  : 'border-emerald-400 bg-emerald-50 text-emerald-950'
+              }`}
             >
               <span className="inline-flex items-center gap-2 font-medium">
-                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
+                <AlertTriangle className={`w-4 h-4 shrink-0 ${isAP ? 'text-red-700' : 'text-emerald-700'}`} />
                 <span>
                   {lang === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'Overdue'}: {localizeLedgerText(r.partyName, lang, 'person')} ·{' '}
                   {formatBDT(r.outstanding, lang)} ({formatDateDDMMYYYY(r.dueDate, lang)})
@@ -372,10 +506,12 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 onClick={() => {
                   setSelectedId(r.id);
                   setPayAmount(String(r.outstanding));
-                  setPayError('');
+                  setPayError(null);
                   setPayWarnings({ amount: false, note: false });
                 }}
-                className="min-h-[44px] px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer shrink-0 transition-colors"
+                className={`min-h-[44px] px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer shrink-0 transition-colors ${
+                  isAP ? 'bg-red-700 hover:bg-red-800' : 'bg-emerald-700 hover:bg-emerald-800'
+                }`}
               >
                 {isAP ? t('makePayment', lang) : t('collectPayment', lang)}
               </button>
@@ -440,7 +576,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                       <button
                         type="button"
                         onClick={() => setProfilePartyName(r.partyName)}
-                        className="text-left font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+                        className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
                       >
                         {localizeLedgerText(r.partyName, lang, 'person')}
                       </button>
@@ -508,10 +644,14 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                           onClick={() => {
                             setSelectedId(r.id);
                             setPayAmount(r.outstanding > 0 ? String(r.outstanding) : '');
-                            setPayError('');
+                            setPayError(null);
                             setPayWarnings({ amount: false, note: false });
                           }}
-                          className="min-h-[42px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer transition-colors"
+                          className={`min-h-[42px] px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer transition-colors ${
+                            !isAP && r.outstanding > 0
+                              ? 'bg-emerald-700 hover:bg-emerald-800'
+                              : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
+                          }`}
                         >
                           {r.outstanding > 0
                             ? isAP ? t('makePayment', lang) : t('collectPayment', lang)
@@ -572,13 +712,9 @@ export const PayablesReceivablesView: React.FC<Props> = ({
               </button>
             </div>
 
-            {editError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
-                {editError}
-              </div>
-            )}
+            <FormErrorBanner error={editError} lang={lang} />
 
-            <form onSubmit={handleEditSubmit} className="space-y-3">
+            <form noValidate onSubmit={handleEditSubmit} className="space-y-3">
               <div>
                 <label htmlFor="edit-ap-due" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {lang === 'bn' ? 'নির্ধারিত তারিখ (মেয়াদ বাড়ান বা পরিবর্তন করুন)' : 'Due Date (Extend or adjust)'}
@@ -586,9 +722,13 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 <DateInput
                   id="edit-ap-due"
                   lang={lang}
+                  openCalendarOnClick
                   value={editDueDate}
-                  onChange={setEditDueDate}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                  onChange={(val) => {
+                    setEditDueDate(val);
+                    if (editError) setEditError(null);
+                  }}
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('edit-ap-due', editError?.fieldId)}`}
                 />
               </div>
 
@@ -609,10 +749,11 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                     setEditCreditAmount((prev) =>
                       String(Math.max(editingRecord.settledLater, round2((Number(prev) || 0) + delta)))
                     );
+                    if (editError) setEditError(null);
                   }}
                   lang={lang}
                   onWarningChange={(w) => setEditWarnings((p) => ({ ...p, total: w }))}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('edit-ap-total', editError?.fieldId)}`}
                 />
               </div>
 
@@ -628,10 +769,13 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                   step="any"
                   required
                   value={editCreditAmount}
-                  onChangeValue={setEditCreditAmount}
+                  onChangeValue={(val) => {
+                    setEditCreditAmount(val);
+                    if (editError) setEditError(null);
+                  }}
                   lang={lang}
                   onWarningChange={(w) => setEditWarnings((p) => ({ ...p, credit: w }))}
-                  className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('edit-ap-credit', editError?.fieldId)}`}
                 />
                 <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                   {lang === 'bn' ? 'পরবর্তী বকেয়া থাকবে' : 'Resulting Outstanding'}:{' '}
@@ -658,11 +802,14 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 <BanglaTextInput
                   id="edit-ap-note"
                   value={editNote}
-                  onChangeValue={setEditNote}
+                  onChangeValue={(val) => {
+                    setEditNote(val);
+                    if (editError) setEditError(null);
+                  }}
                   lang={lang}
                   domainHint="note"
                   onWarningChange={(w) => setEditWarnings((p) => ({ ...p, note: w }))}
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                  className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('edit-ap-note', editError?.fieldId)}`}
                 />
               </div>
 
@@ -692,7 +839,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
         <DismissibleOverlay
           onClose={() => {
             setSelectedId(null);
-            setPayError('');
+            setPayError(null);
             setPayWarnings({ amount: false, note: false });
           }}
           ariaLabel={`${isAP ? t('makePayment', lang) : t('collectPayment', lang)} · ${localizeLedgerText(activeRecord.partyName, lang, 'person')}`}
@@ -706,7 +853,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setSelectedId(null);
-                  setPayError('');
+                  setPayError(null);
                   setPayWarnings({ amount: false, note: false });
                 }}
                 aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
@@ -728,15 +875,8 @@ export const PayablesReceivablesView: React.FC<Props> = ({
             </div>
 
             {activeRecord.outstanding > 0.005 && (
-              <form onSubmit={handleSettlementSubmit} className="space-y-3">
-                {payError && (
-                  <div
-                    role="alert"
-                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
-                  >
-                    {payError}
-                  </div>
-                )}
+              <form noValidate onSubmit={handleSettlementSubmit} className="space-y-3">
+                <FormErrorBanner error={payError} lang={lang} />
                 <div>
                   <label htmlFor="ap-ar-pay-amount" className="block text-xs font-medium mb-1">
                     {lang === 'bn' ? 'পরিমাণ' : 'Amount'} *
@@ -750,13 +890,13 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                     value={payAmount}
                     onChangeValue={(val) => {
                       setPayAmount(val);
-                      if (payError) setPayError('');
+                      if (payError) setPayError(null);
                     }}
                     lang={lang}
                     onWarningChange={(w) => setPayWarnings((p) => ({ ...p, amount: w }))}
                     className={`w-full min-h-[44px] px-3 rounded-lg border font-mono-num text-sm ${
                       apDeficit ? 'border-red-400' : 'border-[var(--border-hairline)]'
-                    }`}
+                    } ${fieldHighlightClass('ap-ar-pay-amount', payError?.fieldId)}`}
                   />
                 </div>
                 <div>
@@ -768,9 +908,9 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                     value={payAccount}
                     onChange={(e) => {
                       setPayAccount(e.target.value);
-                      if (payError) setPayError('');
+                      if (payError) setPayError(null);
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                    className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('ap-ar-pay-account', payError?.fieldId)}`}
                   >
                     {accountOptions.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -797,23 +937,28 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                   <DateInput
                     id="ap-ar-pay-date"
                     required
+                    openCalendarOnClick
                     lang={lang}
                     value={payDate}
                     onChange={(nextIso) => {
                       setPayDate(nextIso);
-                      if (payError) setPayError('');
+                      if (payError) setPayError(null);
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm"
+                    className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('ap-ar-pay-date', payError?.fieldId)}`}
                   />
                 </div>
                 <BanglaTextInput
+                  id="ap-ar-pay-note"
                   value={payNote}
-                  onChangeValue={setPayNote}
+                  onChangeValue={(val) => {
+                    setPayNote(val);
+                    if (payError) setPayError(null);
+                  }}
                   lang={lang}
                   domainHint="note"
                   onWarningChange={(w) => setPayWarnings((p) => ({ ...p, note: w }))}
                   placeholder={lang === 'bn' ? 'নোট (ঐচ্ছিক)' : 'Note (optional)'}
-                  className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm"
+                  className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('ap-ar-pay-note', payError?.fieldId)}`}
                 />
                 {apDeficit && (
                   <div
