@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createDemoLedger } from './demoSeed.ts';
+import { applyGlobalPartyUpdate, buildPartyDirectory } from './partyDirectory.ts';
+
+test('buildPartyDirectory assigns 3/2/1-star ranks for monthly and annual views and preserves prospects', () => {
+  const ledger = createDemoLedger(new Date('2026-12-10T10:00:00Z'));
+  ledger.savedCustomers = [
+    ...(ledger.savedCustomers || []),
+    {
+      id: 'cust-prospect',
+      role: 'customer',
+      name: 'Faruk Timber Prospect',
+      entityName: 'Faruk & Sons',
+      phone: '+880 1700-000111',
+      status: 'prospect',
+      category: 'Timber',
+      notes: 'Requested door quotation',
+      updatedAt: '2026-12-09T10:00:00Z',
+    },
+  ];
+
+  // Monthly customers ranking (Dec 2026: Nadia 35000, Rafiq 24400; Hasan & Mizan in prevMonth 2026-11)
+  const monthlyCust = buildPartyDirectory(ledger, {
+    period: 'monthly',
+    monthKey: '2026-12',
+    roleFilter: 'customer',
+  });
+
+  assert.equal(monthlyCust[0]?.name, 'Nadia Traders');
+  assert.equal(monthlyCust[0]?.starRank, 3);
+  assert.equal(monthlyCust[1]?.name, 'Rafiq Construction');
+  assert.equal(monthlyCust[1]?.starRank, 2);
+
+  const prospect = monthlyCust.find((p) => p.name === 'Faruk Timber Prospect');
+  assert.ok(prospect);
+  assert.equal(prospect.status, 'prospect');
+  assert.equal(prospect.starRank, 0);
+
+  // Annual customers ranking (2026 includes both Nov & Dec: Nadia 35000, Hasan 28700, Rafiq 24400, Mizan 13800)
+  const annualCust = buildPartyDirectory(ledger, {
+    period: 'annual',
+    monthKey: '2026-12',
+    roleFilter: 'customer',
+  });
+  assert.equal(annualCust[0]?.name, 'Nadia Traders');
+  assert.equal(annualCust[0]?.starRank, 3);
+  assert.equal(annualCust[1]?.name, 'Hasan Store');
+  assert.equal(annualCust[1]?.starRank, 2);
+  assert.equal(annualCust[2]?.name, 'Rafiq Construction');
+  assert.equal(annualCust[2]?.starRank, 1);
+  assert.equal(annualCust[3]?.name, 'Mizan Grocery');
+  assert.equal(annualCust[3]?.starRank, 0);
+
+  // Monthly suppliers ranking (attributed sales & purchases)
+  const monthlySup = buildPartyDirectory(ledger, {
+    period: 'monthly',
+    monthKey: '2026-12',
+    roleFilter: 'supplier',
+  });
+  assert.ok(monthlySup.some((s) => s.starRank === 3));
+});
+
+test('applyGlobalPartyUpdate syncs renames and details across saved parties, transactions, and invoice registry', () => {
+  const ledger = createDemoLedger(new Date('2026-12-10T10:00:00Z'));
+  const oldDate = ledger.sales[1].date;
+  const oldKey = `sale::biz_default::nadia traders::${oldDate}`;
+  ledger.invoiceRegistry = {
+    salesSeq: 1,
+    purchasesSeq: 0,
+    entries: {
+      [oldKey]: {
+        invoiceNumber: 'INV-S-0001',
+        createdAt: '2026-12-08T10:00:00Z',
+        revisionCount: 1,
+      },
+    },
+  };
+
+  const updated = applyGlobalPartyUpdate(
+    ledger,
+    {
+      role: 'customer',
+      originalName: 'Nadia Traders',
+      name: 'Nadia Rahman',
+      entityName: 'Nadia Timber & Mart',
+      phone: '+880 1799-887766',
+      address: 'Keraniganj, Dhaka',
+      addressType: 'entity',
+      category: 'VIP Wholesale',
+      notes: 'Prefers morning delivery',
+      status: 'active',
+    },
+    'biz_default'
+  );
+
+  // Saved customer updated
+  const saved = updated.savedCustomers?.find((c) => c.name === 'Nadia Rahman');
+  assert.ok(saved);
+  assert.equal(saved.entityName, 'Nadia Timber & Mart');
+  assert.equal(saved.phone, '+880 1799-887766');
+  assert.equal(saved.category, 'VIP Wholesale');
+  assert.equal(saved.notes, 'Prefers morning delivery');
+  assert.equal(updated.savedCustomers?.some((c) => c.name === 'Nadia Traders'), false);
+
+  // Sale record updated
+  const updatedSale = updated.sales.find((s) => s.id === 'sal-2');
+  assert.ok(updatedSale);
+  assert.equal(updatedSale.customerName, 'Nadia Rahman');
+  assert.equal(updatedSale.customerEntity, 'Nadia Timber & Mart');
+  assert.equal(updatedSale.phone, '+880 1799-887766');
+  assert.equal(updatedSale.customerAddress, 'Keraniganj, Dhaka');
+
+  // Invoice registry key migrated cleanly
+  const newKey = `sale::biz_default::nadia rahman::${oldDate}`;
+  assert.equal(updated.invoiceRegistry?.entries[oldKey], undefined);
+  assert.equal(updated.invoiceRegistry?.entries[newKey]?.invoiceNumber, 'INV-S-0001');
+});
+
+test('buildPartyDirectory tracks factories, ranks factories alongside suppliers, and syncs sourceType globally', () => {
+  const ledger = createDemoLedger(new Date('2026-12-10T10:00:00Z'));
+
+  // Factories filter returns Karim Agro Mills and Padma Sugar Refinery
+  const factories = buildPartyDirectory(ledger, {
+    period: 'annual',
+    monthKey: '2026-12',
+    roleFilter: 'factory',
+  });
+  assert.equal(factories.length, 2);
+  assert.ok(factories.every((f) => f.sourceType === 'factory'));
+  assert.ok(factories.some((f) => f.name === 'Karim Agro Mills' && f.starRank > 0));
+  assert.ok(factories.some((f) => f.name === 'Padma Sugar Refinery' && f.starRank > 0));
+
+  // Combined all directory retains separate customer & supplier/factory top star tiers
+  const allDir = buildPartyDirectory(ledger, {
+    period: 'annual',
+    monthKey: '2026-12',
+    roleFilter: 'all',
+  });
+  const topFactoryOrSup = allDir.find((r) => r.name === 'Meghna Edible Oil Co.');
+  assert.equal(topFactoryOrSup?.starRank, 3);
+
+  // Convert Meghna Edible Oil Co. to a factory and rename globally
+  const synced = applyGlobalPartyUpdate(
+    ledger,
+    {
+      role: 'supplier',
+      sourceType: 'factory',
+      originalName: 'Meghna Edible Oil Co.',
+      name: 'Meghna Refining Factory',
+      entityName: 'Meghna Edible Oil Industries',
+      phone: '+880 1911-000999',
+      address: 'Narayanganj, Dhaka',
+      addressType: 'entity',
+      status: 'active',
+    },
+    'biz_default'
+  );
+
+  const savedFactory = synced.savedSuppliers?.find((s) => s.name === 'Meghna Refining Factory');
+  assert.ok(savedFactory);
+  assert.equal(savedFactory.sourceType, 'factory');
+  const updatedPur = synced.purchases.find((p) => p.id === 'pur-2');
+  assert.ok(updatedPur);
+  assert.equal(updatedPur.supplierName, 'Meghna Refining Factory');
+  assert.equal(updatedPur.supplySourceType, 'factory');
+});
+

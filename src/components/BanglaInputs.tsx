@@ -16,6 +16,12 @@ import {
   registerBilingualPair,
   suggestBanglaConversion,
 } from '../utils/bilingualEngine';
+import {
+  type ProfileFieldDomain,
+  autoCapitalizeCompletedWordsLive,
+  normalizeAndAutoCorrectProfileText,
+  suggestProfileSpelling,
+} from '../utils/textNormalization';
 
 export interface BanglaTextInputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
@@ -24,20 +30,18 @@ export interface BanglaTextInputProps
   lang: Language;
   validationMode?: 'text' | 'phone' | 'exempt';
   domainHint?: BilingualDomainHint;
+  profileDomain?: ProfileFieldDomain;
+  autoFormatProfile?: boolean;
+  spellingCorpus?: string[];
   onWarningChange?: (hasWarning: boolean) => void;
   warningClassName?: string;
   showWarningInline?: boolean;
 }
 
 /**
- * IME-safe text input supporting phonetic & mobile Bangla keyboards (Avro, Ridmik, Gboard)
- * plus built-in Gboard-style Space/Enter/chip conversion in Bangla Mode:
- * - While composing (compositionStart -> compositionEnd), raw keystrokes stay untouched.
- * - When typing English letters in Bangla text mode (e.g. "Abdul karim" or "mahagony door"),
- *   pressing Space/Enter or clicking the live conversion chip converts to natural Bangla
- *   and registers the pair for instant EN <-> BN toggling.
- * - Raw unconverted English still keeps `hasWarning = true` so forms cannot be submitted
- *   with raw English text.
+ * IME-safe text input supporting phonetic & mobile Bangla keyboards (Avro, Ridmik, Gboard),
+ * Gboard-style Space/Enter/chip conversion in Bangla Mode, and automatic English Title Case +
+ * typo-tolerant spelling suggestions for customer/supplier/address/company profile fields.
  */
 export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
   value,
@@ -45,6 +49,9 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
   lang,
   validationMode = 'text',
   domainHint = 'generic',
+  profileDomain,
+  autoFormatProfile = true,
+  spellingCorpus = [],
   onWarningChange,
   warningClassName,
   showWarningInline = true,
@@ -59,6 +66,10 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
 }) => {
   const isStrict = lang === 'bn' && validationMode !== 'exempt';
   const isSmartText = isStrict && validationMode === 'text';
+  const isEnglishAutoFormat =
+    lang === 'en' && validationMode === 'text' && autoFormatProfile;
+  const resolvedProfileDomain: ProfileFieldDomain = profileDomain || domainHint;
+
   const isComposingRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [draftValue, setDraftValue] = useState<string | null>(null);
@@ -115,12 +126,28 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
     return suggestBanglaConversion(displayedValue, domainHint);
   }, [isSmartText, displayedValue, domainHint]);
 
+  const englishSpellingSuggestion = useMemo(() => {
+    if (!isEnglishAutoFormat) return null;
+    const trimmed = displayedValue.trim();
+    if (trimmed.length < 3) return null;
+    const list = suggestProfileSpelling(displayedValue, resolvedProfileDomain, spellingCorpus);
+    const first = list[0];
+    if (!first || first.fullSuggestion === displayedValue) return null;
+    return first;
+  }, [isEnglishAutoFormat, displayedValue, resolvedProfileDomain, spellingCorpus]);
+
   const applyGboardSuggestion = (bnText: string) => {
     registerBilingualPair(displayedValue, bnText);
     const sanitized = sanitizeStrictBanglaText(bnText);
     setDraftValue(null);
     onChangeValue(sanitized.value);
     reportWarning(containsEnglishLetters(sanitized.value) || sanitized.hadDisallowed);
+    inputRef.current?.focus();
+  };
+
+  const applyEnglishSpellingSuggestion = (correctedText: string) => {
+    setDraftValue(null);
+    onChangeValue(correctedText);
     inputRef.current?.focus();
   };
 
@@ -153,14 +180,29 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
-    if (!isStrict) {
-      onChangeValue(raw);
-      return;
-    }
-
     const nativeEvent = e.nativeEvent as InputEvent | undefined;
     const isIme =
       isComposingRef.current || Boolean(nativeEvent && nativeEvent.isComposing);
+
+    if (!isStrict) {
+      if (isIme) {
+        setDraftValue(raw);
+        return;
+      }
+      setDraftValue(null);
+      if (isEnglishAutoFormat) {
+        const el = e.target;
+        const caretAtEnd =
+          el.selectionStart === null || el.selectionStart === raw.length;
+        const formatted = caretAtEnd
+          ? autoCapitalizeCompletedWordsLive(raw, resolvedProfileDomain)
+          : raw;
+        onChangeValue(formatted);
+      } else {
+        onChangeValue(raw);
+      }
+      return;
+    }
 
     if (isIme) {
       // Hold composition buffer untouched without emitting false English/Bangla warnings
@@ -188,7 +230,15 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
     isComposingRef.current = false;
     const raw = e.currentTarget.value;
     setDraftValue(null);
-    commitStrictValue(raw, true);
+    if (!isStrict) {
+      onChangeValue(
+        isEnglishAutoFormat
+          ? autoCapitalizeCompletedWordsLive(raw, resolvedProfileDomain)
+          : raw
+      );
+    } else {
+      commitStrictValue(raw, true);
+    }
     onCompositionEnd?.(e);
   };
 
@@ -237,7 +287,15 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
       isComposingRef.current = false;
       const raw = e.currentTarget.value;
       setDraftValue(null);
-      commitStrictValue(raw, true);
+      if (!isStrict) {
+        onChangeValue(
+          isEnglishAutoFormat
+            ? normalizeAndAutoCorrectProfileText(raw, resolvedProfileDomain).trim()
+            : raw
+        );
+      } else {
+        commitStrictValue(raw, true);
+      }
     } else if (isStrict && value) {
       const normalized = normalizeBanglaNFC(value);
       if (normalized !== value) {
@@ -245,6 +303,11 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
       }
       if (!containsEnglishLetters(normalized) && hasWarning && normalized.length > 0) {
         reportWarning(false);
+      }
+    } else if (isEnglishAutoFormat && value.trim()) {
+      const normalized = normalizeAndAutoCorrectProfileText(value, resolvedProfileDomain).trim();
+      if (normalized && normalized !== value) {
+        onChangeValue(normalized);
       }
     }
     onBlur?.(e);
@@ -278,6 +341,24 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span>বাংলায় রূপান্তর: {gboardSuggestion}</span>
+          </button>
+        </div>
+      )}
+      {isEnglishAutoFormat && englishSpellingSuggestion && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="spelling-suggestion-chip"
+            onMouseDown={(ev) => ev.preventDefault()}
+            onClick={() =>
+              applyEnglishSpellingSuggestion(englishSpellingSuggestion.fullSuggestion)
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] text-xs font-semibold text-[var(--accent-ink)] hover:brightness-95 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              Suggestion: <strong>{englishSpellingSuggestion.fullSuggestion}</strong>
+            </span>
           </button>
         </div>
       )}

@@ -78,8 +78,8 @@
         },
         "theme": {
           "type": "string",
-          "enum": ["emerald", "indigo", "amber", "slate"],
-          "description": "Selected UI color palette."
+          "enum": ["emerald", "indigo", "amber", "slate", "teal", "rose", "violet", "cobalt", "terracotta", "forest", "custom"],
+          "description": "Selected UI color palette or custom image-generated theme."
         },
         "language": {
           "type": "string",

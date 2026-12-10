@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Edit2, FileDown, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Edit2, Factory, FileDown, Plus, Store, Trash2, X } from 'lucide-react';
 import type {
   BusinessProfile,
   Language,
@@ -10,6 +10,7 @@ import type {
   PurchaseTransaction,
   SavedParty,
   SignaturePosition,
+  SupplySourceType,
   UnitType,
 } from '../types/ledger';
 import {
@@ -54,6 +55,8 @@ import {
 } from '../utils/productGrouping';
 import { getUnitDisplayLabel, isPresetUnit } from '../utils/units';
 import { extractVocabularyWords } from '../utils/wordAutocomplete';
+import { normalizeAndAutoCorrectProfileText } from '../utils/textNormalization';
+import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
@@ -88,6 +91,7 @@ interface Props {
     newProducts: Product[],
     supplierInfo?: {
       name: string;
+      sourceType?: SupplySourceType;
       entityName?: string;
       phone?: string;
       email?: string;
@@ -110,6 +114,7 @@ interface Props {
     contentHash: string
   ) => { invoiceNumber: string; revisionCount: number };
   onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
+  onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
 
 export const PurchasesView: React.FC<Props> = ({
@@ -120,6 +125,7 @@ export const PurchasesView: React.FC<Props> = ({
   lang,
   onSavePurchases,
   onDeletePurchase,
+  onGoToInventory,
   onDismissOutOfStockReminder,
   onQuickEditProduct,
   openNewProductOnEnter = false,
@@ -128,6 +134,7 @@ export const PurchasesView: React.FC<Props> = ({
   onNewProductIntentConsumed,
   onEnsureInvoiceRevision,
   onUpdateProfilePatch,
+  onUpdatePartyProfile,
 }) => {
   const mfsAccounts = ledger.profile.mfsAccounts;
   const otherMfsIds = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash').map((m) => m.id);
@@ -144,6 +151,7 @@ export const PurchasesView: React.FC<Props> = ({
 
   const [editingIds, setEditingIds] = useState<string[]>([]);
   const isEditing = editingIds.length > 0;
+  const [supplySourceType, setSupplySourceType] = useState<SupplySourceType>('vendor');
   const [supplierName, setSupplierName] = useState('');
   const [supplierEntity, setSupplierEntity] = useState('');
   const [phone, setPhone] = useState('');
@@ -179,7 +187,7 @@ export const PurchasesView: React.FC<Props> = ({
     });
   };
 
-  // Saved suppliers combined with historical suppliers (saved directory takes priority)
+  // Saved suppliers & factories combined with historical sources (saved directory takes priority)
   const knownSuppliers = useMemo<SavedParty[]>(() => {
     const map = new Map<string, SavedParty>();
     for (const p of ledger.purchases) {
@@ -190,6 +198,7 @@ export const PurchasesView: React.FC<Props> = ({
         map.set(k, {
           id: existing?.id || `sup_${k}`,
           role: 'supplier',
+          sourceType: p.supplySourceType || existing?.sourceType,
           name: p.supplierName,
           entityName: p.supplierEntity || existing?.entityName,
           phone: p.phone || existing?.phone,
@@ -207,6 +216,27 @@ export const PurchasesView: React.FC<Props> = ({
     return Array.from(map.values());
   }, [ledger.purchases, ledger.savedSuppliers]);
 
+  const supplierSpellingCorpus = useMemo(() => {
+    const words = new Set<string>();
+    for (const s of knownSuppliers) {
+      if (s.name) words.add(s.name);
+      if (s.entityName) words.add(s.entityName);
+      if (s.address) words.add(s.address);
+    }
+    return Array.from(words);
+  }, [knownSuppliers]);
+
+  const knownSourceTypeMap = useMemo(() => {
+    const m = new Map<string, SupplySourceType>();
+    for (const s of knownSuppliers) {
+      const k = s.name.trim().toLowerCase();
+      if (k && (s.sourceType === 'factory' || s.sourceType === 'vendor')) {
+        m.set(k, s.sourceType);
+      }
+    }
+    return m;
+  }, [knownSuppliers]);
+
   const handleSupplierNameChange = (val: string) => {
     setSupplierName(val);
     const normVal = val.trim().toLowerCase();
@@ -218,6 +248,9 @@ export const PurchasesView: React.FC<Props> = ({
       ].some((candidate) => candidate.trim().toLowerCase() === normVal)
     );
     if (match) {
+      if (match.sourceType === 'factory' || match.sourceType === 'vendor') {
+        setSupplySourceType(match.sourceType);
+      }
       setSupplierEntity(
         match.entityName ? localizeLedgerText(match.entityName, lang, 'business') : ''
       );
@@ -507,6 +540,7 @@ export const PurchasesView: React.FC<Props> = ({
 
   const resetForm = () => {
     setEditingIds([]);
+    setSupplySourceType('vendor');
     setSupplierName('');
     setSupplierEntity('');
     setPhone('');
@@ -523,7 +557,12 @@ export const PurchasesView: React.FC<Props> = ({
   };
 
   const handleEdit = (p: PurchaseTransaction) => {
+    const resolvedSource =
+      p.supplySourceType ||
+      knownSourceTypeMap.get(p.supplierName.trim().toLowerCase()) ||
+      'vendor';
     setEditingIds([p.id]);
+    setSupplySourceType(resolvedSource);
     setSupplierName(localizeLedgerText(p.supplierName, lang, 'person'));
     setSupplierEntity(
       p.supplierEntity ? localizeLedgerText(p.supplierEntity, lang, 'business') : ''
@@ -562,7 +601,13 @@ export const PurchasesView: React.FC<Props> = ({
       .filter((p): p is PurchaseTransaction => Boolean(p));
     if (rows.length === 0) return;
 
+    const resolvedSource =
+      invoice.supplySourceType ||
+      rows[0].supplySourceType ||
+      knownSourceTypeMap.get(invoice.partyName.trim().toLowerCase()) ||
+      'vendor';
     setEditingIds(rows.map((r) => r.id));
+    setSupplySourceType(resolvedSource);
     setSupplierName(localizeLedgerText(invoice.partyName, lang, 'person'));
     setSupplierEntity(
       invoice.partyEntity ? localizeLedgerText(invoice.partyEntity, lang, 'business') : ''
@@ -905,6 +950,22 @@ export const PurchasesView: React.FC<Props> = ({
     const groupId =
       existingGroupId || (lineComputations.length > 1 ? `inv_p_${Date.now()}` : undefined);
 
+    const cleanSupplierName =
+      lang === 'en'
+        ? normalizeAndAutoCorrectProfileText(
+            supplierName,
+            supplySourceType === 'factory' ? 'business' : 'person'
+          ).trim()
+        : normalizeBanglaNFC(supplierName).trim();
+    const cleanSupplierEntity =
+      lang === 'en'
+        ? normalizeAndAutoCorrectProfileText(supplierEntity, 'business').trim()
+        : normalizeBanglaNFC(supplierEntity).trim();
+    const cleanSupplierAddress =
+      lang === 'en'
+        ? normalizeAndAutoCorrectProfileText(supplierAddress, 'address').trim()
+        : normalizeBanglaNFC(supplierAddress).trim();
+
     const records: PurchaseTransaction[] = lineComputations.map((c, idx) => {
       const lp = perLinePayments[idx];
       const reusedId =
@@ -915,12 +976,13 @@ export const PurchasesView: React.FC<Props> = ({
       return {
         id: reusedId,
         invoiceGroupId: groupId,
-        supplierName: normalizeBanglaNFC(supplierName).trim(),
-        supplierEntity: normalizeBanglaNFC(supplierEntity).trim() || undefined,
+        supplierName: cleanSupplierName,
+        supplierEntity: cleanSupplierEntity || undefined,
+        supplySourceType,
         phone: phone.trim() || undefined,
         supplierEmail: supplierEmail.trim() || undefined,
-        supplierAddress: normalizeBanglaNFC(supplierAddress).trim() || undefined,
-        supplierAddressType: supplierAddress.trim() ? supplierAddressType : undefined,
+        supplierAddress: cleanSupplierAddress || undefined,
+        supplierAddressType: cleanSupplierAddress ? supplierAddressType : undefined,
         date,
         productId: resolvedProductIds[idx],
         quantity: c.qtyNum,
@@ -937,12 +999,13 @@ export const PurchasesView: React.FC<Props> = ({
       isEditing,
       newlyCreatedProducts,
       {
-        name: normalizeBanglaNFC(supplierName).trim(),
-        entityName: normalizeBanglaNFC(supplierEntity).trim() || undefined,
+        name: cleanSupplierName,
+        sourceType: supplySourceType,
+        entityName: cleanSupplierEntity || undefined,
         phone: phone.trim() || undefined,
         email: supplierEmail.trim() || undefined,
-        address: normalizeBanglaNFC(supplierAddress).trim() || undefined,
-        addressType: supplierAddress.trim() ? supplierAddressType : undefined,
+        address: cleanSupplierAddress || undefined,
+        addressType: cleanSupplierAddress ? supplierAddressType : undefined,
       },
       isEditing ? editingIds : undefined
     );
@@ -1089,28 +1152,88 @@ export const PurchasesView: React.FC<Props> = ({
 
           <FormErrorBanner error={error} lang={lang} />
 
+          {/* Supply Source Selector: Customer/Vendor Purchase vs Supplied from Factory */}
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3 space-y-2">
+            <span className="block text-xs font-semibold text-[var(--text-secondary)]">
+              {lang === 'bn' ? 'সরবরাহের উৎস নির্বাচন করুন' : 'Supply Source Type'}
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="purchase-source-vendor"
+                onClick={() => setSupplySourceType('vendor')}
+                className={`min-h-[40px] px-3 rounded-lg border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                  supplySourceType === 'vendor'
+                    ? 'bg-[var(--accent)] text-white border-[var(--accent)] aez-gradient-active shadow-xs'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <Store className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'bn' ? 'ক্রেতা / ভেন্ডর থেকে ক্রয়' : 'Customer / Vendor Purchase'}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="purchase-source-factory"
+                onClick={() => setSupplySourceType('factory')}
+                className={`min-h-[40px] px-3 rounded-lg border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                  supplySourceType === 'factory'
+                    ? 'bg-purple-700 text-white border-purple-700 shadow-xs'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)]'
+                }`}
+              >
+                <Factory className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'bn' ? 'কারখানা থেকে সরবরাহ' : 'Supplied from Factory'}
+                </span>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="pur-supplier" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                {t('supplierName', lang)} *
+                {supplySourceType === 'factory'
+                  ? lang === 'bn'
+                    ? 'কারখানার নাম *'
+                    : 'Factory Name *'
+                  : `${t('supplierName', lang)} *`}
               </label>
               <BanglaTextInput
                 id="pur-supplier"
                 type="text"
                 lang={lang}
-                domainHint="person"
+                domainHint={supplySourceType === 'factory' ? 'business' : 'person'}
+                profileDomain={supplySourceType === 'factory' ? 'business' : 'person'}
+                spellingCorpus={supplierSpellingCorpus}
                 list="saved-suppliers-list"
                 required
                 value={supplierName}
                 onChangeValue={handleSupplierNameChange}
                 onWarningChange={(w) => setFieldWarning('supplierName', w)}
-                placeholder={lang === 'bn' ? 'নাম লিখুন বা সেভ করা সরবরাহকারী বাছুন' : 'Type name or pick saved supplier'}
+                placeholder={
+                  supplySourceType === 'factory'
+                    ? lang === 'bn'
+                      ? 'কারখানার নাম লিখুন বা তালিকা থেকে বাছুন'
+                      : 'Type factory name or pick saved factory'
+                    : lang === 'bn'
+                    ? 'নাম লিখুন বা সেভ করা সরবরাহকারী বাছুন'
+                    : 'Type name or pick saved supplier'
+                }
                 className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('pur-supplier', error?.fieldId)}`}
               />
               <datalist id="saved-suppliers-list">
                 {knownSuppliers.map((s) => (
                   <option key={s.id} value={localizeLedgerText(s.name, lang, 'person')}>
                     {[
+                      s.sourceType === 'factory'
+                        ? lang === 'bn'
+                          ? 'কারখানা'
+                          : 'Factory'
+                        : lang === 'bn'
+                        ? 'ভেন্ডর'
+                        : 'Vendor',
                       s.entityName ? localizeLedgerText(s.entityName, lang, 'business') : '',
                       s.phone || '',
                     ]
@@ -1122,13 +1245,19 @@ export const PurchasesView: React.FC<Props> = ({
             </div>
             <div>
               <label htmlFor="pur-entity" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                {t('supplierEntity', lang)}
+                {supplySourceType === 'factory'
+                  ? lang === 'bn'
+                    ? 'কারখানা / মিলের প্রতিষ্ঠান'
+                    : 'Factory / Company Group'
+                  : t('supplierEntity', lang)}
               </label>
               <BanglaTextInput
                 id="pur-entity"
                 type="text"
                 lang={lang}
                 domainHint="business"
+                profileDomain="business"
+                spellingCorpus={supplierSpellingCorpus}
                 value={supplierEntity}
                 onChangeValue={setSupplierEntity}
                 onWarningChange={(w) => setFieldWarning('supplierEntity', w)}
@@ -1213,6 +1342,8 @@ export const PurchasesView: React.FC<Props> = ({
                 type="text"
                 lang={lang}
                 domainHint="address"
+                profileDomain="address"
+                spellingCorpus={supplierSpellingCorpus}
                 value={supplierAddress}
                 onChangeValue={setSupplierAddress}
                 onWarningChange={(w) => setFieldWarning('supplierAddress', w)}
@@ -1220,7 +1351,7 @@ export const PurchasesView: React.FC<Props> = ({
                   supplierAddressType === 'home'
                     ? lang === 'bn' ? 'বাসার ঠিকানা লিখুন' : 'Enter home address'
                     : supplierAddressType === 'entity'
-                    ? lang === 'bn' ? 'প্রতিষ্ঠানের ঠিকানা লিখুন' : 'Enter entity / warehouse address'
+                    ? lang === 'bn' ? 'প্রতিষ্ঠান / কারখানার ঠিকানা লিখুন' : 'Enter entity / factory address'
                     : lang === 'bn' ? 'ঠিকানা লিখুন (ঐচ্ছিক)' : 'Enter address (optional)'
                 }
                 className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('pur-address', error?.fieldId)}`}
@@ -1655,13 +1786,30 @@ export const PurchasesView: React.FC<Props> = ({
                     <tr key={p.id} className="hover:bg-[var(--bg-subtle)]/40">
                       <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date, lang)}</td>
                       <td className="py-2.5 px-4">
-                        <button
-                          type="button"
-                          onClick={() => setProfileSupplierName(p.supplierName)}
-                          className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
-                        >
-                          {localizeLedgerText(p.supplierName, lang, 'person')}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setProfileSupplierName(p.supplierName)}
+                            className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
+                          >
+                            {localizeLedgerText(p.supplierName, lang, 'person')}
+                          </button>
+                          {(p.supplySourceType ||
+                            knownSourceTypeMap.get(p.supplierName.trim().toLowerCase())) ===
+                          'factory' ? (
+                            <span
+                              data-testid={`purchase-row-source-factory-${p.id}`}
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold whitespace-nowrap"
+                            >
+                              <Factory className="w-2.5 h-2.5" />
+                              <span>{lang === 'bn' ? 'কারখানা' : 'Factory'}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold whitespace-nowrap">
+                              {lang === 'bn' ? 'ভেন্ডর' : 'Vendor'}
+                            </span>
+                          )}
+                        </div>
                         {p.supplierEntity && (
                           <div className="text-xs text-[var(--text-muted)]">
                             {localizeLedgerText(p.supplierEntity, lang, 'business')}
@@ -1755,6 +1903,8 @@ export const PurchasesView: React.FC<Props> = ({
           role="supplier"
           partyName={profileSupplierName}
           lang={lang}
+          onUpdatePartyProfile={onUpdatePartyProfile}
+          onRename={(nextName) => setProfileSupplierName(nextName)}
           onClose={() => setProfileSupplierName(null)}
         />
       )}

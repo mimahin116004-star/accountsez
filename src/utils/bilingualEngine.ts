@@ -1,4 +1,4 @@
-import type { Language } from '../types/ledger.ts';
+import type { BusinessProfile, Language } from '../types/ledger.ts';
 import {
   containsEnglishLetters,
   normalizeBanglaNFC,
@@ -278,6 +278,18 @@ const BILINGUAL_ENTRIES: BilingualEntry[] = [
   { en: 'Limited', bn: 'লিমিটেড', aliasesEn: ['ltd'], domains: ['business', 'generic'] },
   { en: 'Distributors', bn: 'ডিস্ট্রিবিউটরস', domains: ['business', 'generic'] },
   { en: 'Refinery', bn: 'রিফাইনারি', domains: ['business', 'generic'] },
+  { en: 'Factory', bn: 'ফ্যাক্টরি', aliasesBn: ['কারখানা'], domains: ['business', 'generic'] },
+  { en: 'Foundry', bn: 'ফাউন্ড্রি', domains: ['business', 'generic'] },
+  { en: 'Industries', bn: 'ইন্ডাস্ট্রিজ', domains: ['business', 'generic'] },
+  { en: 'Industry', bn: 'ইন্ডাস্ট্রি', domains: ['business', 'generic'] },
+  { en: 'Garments', bn: 'গার্মেন্টস', domains: ['business', 'generic'] },
+  { en: 'Textiles', bn: 'টেক্সটাইলস', domains: ['business', 'generic'] },
+  { en: 'Textile', bn: 'টেক্সটাইল', domains: ['business', 'generic'] },
+  { en: 'Packaging', bn: 'প্যাকেজিং', domains: ['business', 'generic'] },
+  { en: 'Spinning', bn: 'স্পিনিং', domains: ['business', 'generic'] },
+  { en: 'Engineering', bn: 'ইঞ্জিনিয়ারিং', domains: ['business', 'generic'] },
+  { en: 'Bengal', bn: 'বেঙ্গল', domains: ['business', 'address', 'generic'] },
+  { en: 'Mild', bn: 'মাইল্ড', domains: ['product', 'generic'] },
   { en: 'Construction', bn: 'কনস্ট্রাকশন', domains: ['business', 'generic'] },
   { en: 'Builders', bn: 'বিল্ডার্স', domains: ['business', 'generic'] },
   { en: 'Grocery', bn: 'গ্রোসারি', domains: ['business', 'generic'] },
@@ -1635,3 +1647,83 @@ export function suggestBanglaConversion(
   if (!converted || containsEnglishLetters(converted)) return null;
   return converted;
 }
+
+/**
+ * Resolves a stored entity/party/product field cleanly across EN and BN:
+ * - In Bangla mode (`bn`), returns the explicitly recorded/saved `explicitBnValue` if present,
+ *   preserving user-edited Bangla spelling permanently across invoices, PDFs, and future views;
+ *   only falls back to `localizeLedgerText` when no explicit Bangla string was recorded.
+ * - In English mode (`en`), preserves genuine English text, or translates Bangla-only text.
+ */
+export function resolveLocalizedRecordField(
+  primaryValue: string | undefined | null,
+  explicitBnValue: string | undefined | null,
+  targetLang: Language,
+  domainHint: BilingualDomainHint = 'generic'
+): string {
+  const raw = String(primaryValue ?? '').trim();
+  const explicitBn = normalizeBanglaNFC(String(explicitBnValue ?? '').trim());
+
+  if (targetLang === 'bn') {
+    if (explicitBn) {
+      return toBanglaDigits(explicitBn);
+    }
+    if (!raw) return '';
+    return localizeLedgerText(raw, 'bn', domainHint);
+  }
+
+  // targetLang === 'en'
+  if (raw && !containsBanglaChars(raw)) {
+    return toAsciiDigits(raw);
+  }
+  if (explicitBn) {
+    return localizeLedgerText(explicitBn, 'en', domainHint);
+  }
+  if (raw) {
+    return localizeLedgerText(raw, 'en', domainHint);
+  }
+  return '';
+}
+
+/**
+ * Resolves business entity branding & contact info from User & Settings for Invoices, PDFs,
+ * Reports, Dashboard, and Sidebar using explicit saved Bangla fields when in Bangla mode.
+ */
+export function resolveBusinessEntityInfo(
+  profile: Pick<
+    BusinessProfile,
+    'businessName' | 'businessNameBn' | 'address' | 'addressBn' | 'phone' | 'email' | 'logoPngDataUrl'
+  >,
+  targetLang: Language
+): {
+  businessName: string;
+  address: string;
+  phone: string;
+  email: string;
+  logoPngDataUrl?: string;
+} {
+  const isBn = targetLang === 'bn';
+  const fallbackBiz = isBn ? 'ব্যবসায়িক হিসাব খাতা' : 'Business Ledger';
+  const resolvedName =
+    resolveLocalizedRecordField(
+      profile.businessName,
+      profile.businessNameBn,
+      targetLang,
+      'business'
+    ) || fallbackBiz;
+  const resolvedAddress = resolveLocalizedRecordField(
+    profile.address,
+    profile.addressBn,
+    targetLang,
+    'address'
+  );
+  const rawPhone = (profile.phone || '').trim();
+  return {
+    businessName: resolvedName,
+    address: resolvedAddress,
+    phone: isBn ? toBanglaDigits(rawPhone) : toAsciiDigits(rawPhone),
+    email: (profile.email || '').trim(),
+    logoPngDataUrl: profile.logoPngDataUrl,
+  };
+}
+

@@ -5,6 +5,7 @@ import type {
   PurchaseTransaction,
   SaleTransaction,
   SavedParty,
+  SupplySourceType,
 } from '../types/ledger';
 import { round2 } from './accounting';
 
@@ -15,6 +16,7 @@ export interface ConsolidatedInvoiceItem {
   transactionId: string;
   productId: string;
   productName: string;
+  productNameBn?: string;
   unit: string;
   quantity: number;
   unitPrice: number;
@@ -37,11 +39,15 @@ export interface ConsolidatedInvoice {
   businessId: string;
   date: string; // YYYY-MM-DD
   partyName: string;
+  partyNameBn?: string;
   partyEntity?: string;
+  partyEntityBn?: string;
   partyPhone?: string;
   partyEmail?: string;
   partyAddress?: string;
+  partyAddressBn?: string;
   partyAddressType?: PartyAddressType;
+  supplySourceType?: SupplySourceType;
   items: ConsolidatedInvoiceItem[];
   subtotal: number;
   grandTotal: number;
@@ -173,15 +179,20 @@ export function buildConsolidatedInvoices(
       );
       const saved = findSavedParty(ledger.savedCustomers, sortedRows[0].customerName);
       let displayName = sortedRows[0].customerName.trim();
+      let partyNameBn: string | undefined;
       let partyEntity: string | undefined;
+      let partyEntityBn: string | undefined;
       let partyPhone: string | undefined;
       let partyEmail: string | undefined;
       let partyAddress: string | undefined;
+      let partyAddressBn: string | undefined;
       let partyAddressType: PartyAddressType | undefined;
 
       for (const r of sortedRows) {
         if (r.customerName.trim()) displayName = r.customerName.trim();
+        if (cleanOptional(r.customerNameBn)) partyNameBn = cleanOptional(r.customerNameBn);
         if (cleanOptional(r.customerEntity)) partyEntity = cleanOptional(r.customerEntity);
+        if (cleanOptional(r.customerEntityBn)) partyEntityBn = cleanOptional(r.customerEntityBn);
         if (cleanOptional(r.phone)) partyPhone = cleanOptional(r.phone);
         if (cleanOptional(r.customerEmail)) partyEmail = cleanOptional(r.customerEmail);
         if (cleanOptional(r.customerAddress)) {
@@ -190,15 +201,19 @@ export function buildConsolidatedInvoices(
         } else if (!partyAddressType && r.customerAddressType) {
           partyAddressType = r.customerAddressType;
         }
+        if (cleanOptional(r.customerAddressBn)) partyAddressBn = cleanOptional(r.customerAddressBn);
       }
 
+      if (!partyNameBn) partyNameBn = cleanOptional(saved?.nameBn);
       if (!partyEntity) partyEntity = cleanOptional(saved?.entityName);
+      if (!partyEntityBn) partyEntityBn = cleanOptional(saved?.entityNameBn);
       if (!partyPhone) partyPhone = cleanOptional(saved?.phone);
       if (!partyEmail) partyEmail = cleanOptional(saved?.email);
       if (!partyAddress && cleanOptional(saved?.address)) {
         partyAddress = cleanOptional(saved?.address);
         partyAddressType = partyAddressType || saved?.addressType;
       }
+      if (!partyAddressBn) partyAddressBn = cleanOptional(saved?.addressBn);
 
       const items: ConsolidatedInvoiceItem[] = sortedRows.map((r, idx) => {
         const prod = productMap.get(r.productId);
@@ -210,6 +225,7 @@ export function buildConsolidatedInvoices(
           transactionId: r.id,
           productId: r.productId,
           productName: prod?.name || 'Item',
+          ...(cleanOptional(prod?.nameBn) ? { productNameBn: cleanOptional(prod?.nameBn) } : {}),
           unit: prod?.unit || '',
           quantity: qty,
           unitPrice,
@@ -225,10 +241,13 @@ export function buildConsolidatedInvoices(
         businessId: cleanBiz,
         date: sortedRows[0].date,
         partyName: displayName,
+        ...(partyNameBn ? { partyNameBn } : {}),
         partyEntity,
+        ...(partyEntityBn ? { partyEntityBn } : {}),
         partyPhone,
         partyEmail,
         partyAddress,
+        ...(partyAddressBn ? { partyAddressBn } : {}),
         partyAddressType: partyAddress ? partyAddressType : undefined,
         items,
         subtotal,
@@ -270,32 +289,48 @@ export function buildConsolidatedInvoices(
     );
     const saved = findSavedParty(ledger.savedSuppliers, sortedRows[0].supplierName);
     let displayName = sortedRows[0].supplierName.trim();
+    let partyNameBn: string | undefined;
     let partyEntity: string | undefined;
+    let partyEntityBn: string | undefined;
     let partyPhone: string | undefined;
     let partyEmail: string | undefined;
     let partyAddress: string | undefined;
+    let partyAddressBn: string | undefined;
     let partyAddressType: PartyAddressType | undefined;
 
+    let supplySourceType: SupplySourceType | undefined;
     for (const r of sortedRows) {
       if (r.supplierName.trim()) displayName = r.supplierName.trim();
+      if (cleanOptional(r.supplierNameBn)) partyNameBn = cleanOptional(r.supplierNameBn);
       if (cleanOptional(r.supplierEntity)) partyEntity = cleanOptional(r.supplierEntity);
+      if (cleanOptional(r.supplierEntityBn)) partyEntityBn = cleanOptional(r.supplierEntityBn);
       if (cleanOptional(r.phone)) partyPhone = cleanOptional(r.phone);
       if (cleanOptional(r.supplierEmail)) partyEmail = cleanOptional(r.supplierEmail);
+      if (r.supplySourceType === 'factory' || r.supplySourceType === 'vendor') {
+        supplySourceType = r.supplySourceType;
+      }
       if (cleanOptional(r.supplierAddress)) {
         partyAddress = cleanOptional(r.supplierAddress);
         partyAddressType = r.supplierAddressType || partyAddressType;
       } else if (!partyAddressType && r.supplierAddressType) {
         partyAddressType = r.supplierAddressType;
       }
+      if (cleanOptional(r.supplierAddressBn)) partyAddressBn = cleanOptional(r.supplierAddressBn);
     }
 
+    if (!supplySourceType && (saved?.sourceType === 'factory' || saved?.sourceType === 'vendor')) {
+      supplySourceType = saved.sourceType;
+    }
+    if (!partyNameBn) partyNameBn = cleanOptional(saved?.nameBn);
     if (!partyEntity) partyEntity = cleanOptional(saved?.entityName);
+    if (!partyEntityBn) partyEntityBn = cleanOptional(saved?.entityNameBn);
     if (!partyPhone) partyPhone = cleanOptional(saved?.phone);
     if (!partyEmail) partyEmail = cleanOptional(saved?.email);
     if (!partyAddress && cleanOptional(saved?.address)) {
       partyAddress = cleanOptional(saved?.address);
       partyAddressType = partyAddressType || saved?.addressType;
     }
+    if (!partyAddressBn) partyAddressBn = cleanOptional(saved?.addressBn);
 
     const items: ConsolidatedInvoiceItem[] = sortedRows.map((r, idx) => {
       const prod = productMap.get(r.productId);
@@ -307,6 +342,7 @@ export function buildConsolidatedInvoices(
         transactionId: r.id,
         productId: r.productId,
         productName: prod?.name || 'Item',
+        ...(cleanOptional(prod?.nameBn) ? { productNameBn: cleanOptional(prod?.nameBn) } : {}),
         unit: prod?.unit || '',
         quantity: qty,
         unitPrice,
@@ -322,11 +358,15 @@ export function buildConsolidatedInvoices(
       businessId: cleanBiz,
       date: sortedRows[0].date,
       partyName: displayName,
+      ...(partyNameBn ? { partyNameBn } : {}),
       partyEntity,
+      ...(partyEntityBn ? { partyEntityBn } : {}),
       partyPhone,
       partyEmail,
       partyAddress,
+      ...(partyAddressBn ? { partyAddressBn } : {}),
       partyAddressType: partyAddress ? partyAddressType : undefined,
+      ...(supplySourceType ? { supplySourceType } : {}),
       items,
       subtotal,
       grandTotal: subtotal,

@@ -8,6 +8,7 @@ import { CashBalanceView } from './components/CashBalanceView';
 import { DailyTargetView } from './components/DailyTargetView';
 import { DashboardView } from './components/DashboardView';
 import { InventoryView } from './components/InventoryView';
+import { PartiesDirectoryView } from './components/PartiesDirectoryView';
 import { CreditRecordPatch, PayablesReceivablesView } from './components/PayablesReceivablesView';
 import { PurchasesView } from './components/PurchasesView';
 import { ReportsView } from './components/ReportsView';
@@ -19,6 +20,7 @@ import type {
   BalanceAdjustment,
   BusinessProfile,
   BusinessWorkspaceSummary,
+  CustomThemePalette,
   ExpenseCategory,
   ExpenseRecord,
   FontSizeId,
@@ -35,6 +37,8 @@ import type {
   SaleTransaction,
   SavedParty,
   SettlementRecord,
+  SupplySourceType,
+  ThemeGradientId,
   ThemeId,
   TransferRecord,
   UnitType,
@@ -67,7 +71,9 @@ import {
 import { containsEnglishLetters, normalizeBanglaNFC } from './utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
 import { recordInvoicePreviewOrExport } from './utils/invoice';
+import { applyGlobalPartyUpdate, type GlobalPartyEditPayload } from './utils/partyDirectory';
 import type { ProductGroupDescriptor } from './utils/productGrouping';
+import { applyThemeToDocument } from './utils/themeStudio';
 import { DEFAULT_MFS_ACCOUNTS } from './utils/demoSeed';
 import {
   LOCAL_OFFLINE_TOKEN,
@@ -106,6 +112,7 @@ function upsertSavedParty(
   role: 'customer' | 'supplier',
   info: {
     name: string;
+    sourceType?: SupplySourceType;
     entityName?: string;
     phone?: string;
     email?: string;
@@ -121,9 +128,12 @@ function upsertSavedParty(
   const idx = list.findIndex((p) => p.name.trim().toLowerCase() === norm);
   const prev = idx >= 0 ? list[idx] : undefined;
   const cleanAddr = info.address?.trim() || prev?.address;
+  const nextSourceType =
+    role === 'supplier' ? info.sourceType || prev?.sourceType : undefined;
   const nextEntry: SavedParty = {
     id: prev ? prev.id : `${role === 'customer' ? 'cust' : 'sup'}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     role,
+    ...(nextSourceType ? { sourceType: nextSourceType } : {}),
     name: trimmedName,
     entityName: info.entityName?.trim() || prev?.entityName || undefined,
     phone: info.phone?.trim() || prev?.phone || undefined,
@@ -209,6 +219,11 @@ export default function App() {
 
   const [authLang, setAuthLang] = useState<Language>('en');
   const [previewTheme, setPreviewTheme] = useState<ThemeId>('emerald');
+  const [previewThemeConfig, setPreviewThemeConfig] = useState<{
+    theme: ThemeId;
+    themeGradient?: ThemeGradientId;
+    customTheme?: CustomThemePalette;
+  } | null>(null);
   const [previewFontSize, setPreviewFontSize] = useState<FontSizeId | null>(null);
   const [previewFontStyle, setPreviewFontStyle] = useState<FontStyleId | null>(null);
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
@@ -217,7 +232,18 @@ export default function App() {
   const [dhakaToday, setDhakaToday] = useState<string>(() => getDhakaToday());
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getDhakaMonthKey());
 
-  const activeTheme: ThemeId = ledger?.profile?.theme || previewTheme;
+  const activeTheme: ThemeId =
+    activeModule === 'settings' && previewThemeConfig
+      ? previewThemeConfig.theme
+      : ledger?.profile?.theme || previewTheme;
+  const activeThemeGradient: ThemeGradientId | undefined =
+    activeModule === 'settings' && previewThemeConfig
+      ? previewThemeConfig.themeGradient
+      : ledger?.profile?.themeGradient;
+  const activeCustomTheme: CustomThemePalette | undefined =
+    activeModule === 'settings' && previewThemeConfig
+      ? previewThemeConfig.customTheme
+      : ledger?.profile?.customTheme;
   const activeLang: Language = ledger?.profile?.language || authLang;
   const activeFontSize: FontSizeId = normalizeFontSize(
     activeModule === 'settings' && previewFontSize ? previewFontSize : ledger?.profile?.fontSize
@@ -226,10 +252,10 @@ export default function App() {
     activeModule === 'settings' && previewFontStyle ? previewFontStyle : ledger?.profile?.fontStyle
   );
 
-  // Apply theme attribute on <html>
+  // Apply theme attribute, custom image-extracted palette variables & gradient tokens on <html>
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', activeTheme);
-  }, [activeTheme]);
+    applyThemeToDocument(activeTheme, activeCustomTheme, activeThemeGradient);
+  }, [activeTheme, activeCustomTheme, activeThemeGradient]);
 
   // Keep <html lang="..."> synced with active UI language
   useEffect(() => {
@@ -250,6 +276,19 @@ export default function App() {
     (fontSize: FontSizeId | null, fontStyle: FontStyleId | null) => {
       setPreviewFontSize(fontSize);
       setPreviewFontStyle(fontStyle);
+    },
+    []
+  );
+
+  const handlePreviewThemeConfig = useCallback(
+    (
+      config: {
+        theme: ThemeId;
+        themeGradient?: ThemeGradientId;
+        customTheme?: CustomThemePalette;
+      } | null
+    ) => {
+      setPreviewThemeConfig(config);
     },
     []
   );
@@ -777,6 +816,32 @@ export default function App() {
     [ledger, activeLang, mutateLedger]
   );
 
+  const handleUpdatePartyProfile = useCallback(
+    (payload: GlobalPartyEditPayload) => {
+      mutateLedger((prev) => {
+        const updated = applyGlobalPartyUpdate(prev, payload);
+        return {
+          ...updated,
+          auditLog: [
+            ...updated.auditLog,
+            {
+              id: `aud_${Date.now()}`,
+              timestamp: new Date().toISOString(),
+              action: 'edit',
+              entityType: payload.role === 'customer' ? 'CustomerProfile' : 'SupplierProfile',
+              summary: `Synced ${payload.role} profile ${payload.name}${
+                payload.originalName && payload.originalName !== payload.name
+                  ? ` (renamed from ${payload.originalName})`
+                  : ''
+              }`,
+            },
+          ],
+        };
+      });
+    },
+    [mutateLedger]
+  );
+
   // Keep selectedMonth valid
   useEffect(() => {
     if (ledgerState && !ledgerState.months[selectedMonth]) {
@@ -1213,12 +1278,14 @@ export default function App() {
       {activeModule === 'dashboard' && (
         <DashboardView
           businessName={ledger.profile.businessName}
+          ledger={ledger}
           monthSnapshot={monthSnapshot}
           ledgerState={ledgerState}
           mfsAccounts={ledger.profile.mfsAccounts}
           lang={activeLang}
           isRefreshing={isSyncing || switchingBusiness}
           onNavigate={setActiveModule}
+          onUpdatePartyProfile={handleUpdatePartyProfile}
         />
       )}
 
@@ -1233,6 +1300,7 @@ export default function App() {
           onQuickEditProduct={handleQuickEditProduct}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateProfilePatch={handleUpdateProfilePatch}
+          onUpdatePartyProfile={handleUpdatePartyProfile}
           onSaveSales={(
             salesList: SaleTransaction[],
             isEdit: boolean,
@@ -1351,6 +1419,7 @@ export default function App() {
           onNewProductIntentConsumed={() => setOpenNewProductInPurchase(false)}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateProfilePatch={handleUpdateProfilePatch}
+          onUpdatePartyProfile={handleUpdatePartyProfile}
           onDismissOutOfStockReminder={(productId: string) => {
             mutateLedger((prev) => {
               const cur = prev.profile.dismissedOutOfStockIds || [];
@@ -1370,6 +1439,7 @@ export default function App() {
             newProducts: Product[],
             supplierInfo?: {
               name: string;
+              sourceType?: SupplySourceType;
               entityName?: string;
               phone?: string;
               email?: string;
@@ -1506,6 +1576,7 @@ export default function App() {
             setActiveModule('purchases');
           }}
           onQuickEditProduct={handleQuickEditProduct}
+          onUpdatePartyProfile={handleUpdatePartyProfile}
           onAddProduct={(product: Product) => {
             mutateLedger((prev) => ({
               ...prev,
@@ -1791,6 +1862,7 @@ export default function App() {
           onUpdateGroupRecord={(group: GroupedCreditRecord, patch: CreditRecordPatch) => {
             handleUpdateGroupCreditRecord('ap', group, patch);
           }}
+          onUpdatePartyProfile={handleUpdatePartyProfile}
         />
       )}
 
@@ -1812,6 +1884,17 @@ export default function App() {
           onUpdateGroupRecord={(group: GroupedCreditRecord, patch: CreditRecordPatch) => {
             handleUpdateGroupCreditRecord('ar', group, patch);
           }}
+          onUpdatePartyProfile={handleUpdatePartyProfile}
+        />
+      )}
+
+      {activeModule === 'parties' && (
+        <PartiesDirectoryView
+          ledger={ledger}
+          ledgerState={ledgerState}
+          selectedMonth={monthSnapshot.monthKey}
+          lang={activeLang}
+          onUpdatePartyProfile={handleUpdatePartyProfile}
         />
       )}
 
@@ -1832,6 +1915,7 @@ export default function App() {
           ledger={ledger}
           lang={activeLang}
           onPreviewTypography={handlePreviewTypography}
+          onPreviewThemeConfig={handlePreviewThemeConfig}
           onUserEmailUpdated={(nextEmail: string) => {
             const cleanEmail = nextEmail.trim().toLowerCase();
             if (!cleanEmail) return;
@@ -1857,6 +1941,7 @@ export default function App() {
           onUpdateProfile={(profile: BusinessProfile) => {
             setPreviewFontSize(null);
             setPreviewFontStyle(null);
+            setPreviewThemeConfig(null);
             mutateLedger((prev) => ({ ...prev, profile }));
           }}
           onImportBackup={(imported: LedgerData) => {

@@ -8,6 +8,7 @@ import {
   PurchaseTransaction,
   SaleTransaction,
   SettlementRecord,
+  SupplySourceType,
   TransferRecord,
 } from '../types/ledger';
 import {
@@ -100,6 +101,7 @@ export interface ProductMovementRow {
   type: 'opening' | 'purchase' | 'sale';
   referenceId: string;
   partyName: string;
+  supplySourceType?: SupplySourceType;
   qtyAdded: number;
   qtyDeducted: number;
   unitPrice: number;
@@ -135,6 +137,7 @@ export interface PayableRecord {
   purchaseId: string;
   supplierName: string;
   supplierEntity?: string;
+  supplySourceType?: SupplySourceType;
   phone?: string;
   date: string;
   productName: string;
@@ -307,6 +310,13 @@ export function recomputeLedgerState(
 
   const orderedMonthKeys = monthsBetween(startMonth, endMonth);
   const productMap = new Map(ledger.products.map((p) => [p.id, p]));
+  const savedSupplierSourceMap = new Map<string, SupplySourceType>();
+  for (const sup of ledger.savedSuppliers || []) {
+    const k = sup.name.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (k && (sup.sourceType === 'factory' || sup.sourceType === 'vendor')) {
+      savedSupplierSourceMap.set(k, sup.sourceType);
+    }
+  }
 
   // Running inventory state
   const stock: Record<string, ProductStockState> = {};
@@ -474,6 +484,9 @@ export function recomputeLedgerState(
         monthPurchasesComputed.push(comp);
         totalPurchases = round2(totalPurchases + p.totalPrice);
 
+        const supKey = p.supplierName.trim().toLowerCase().replace(/\s+/g, ' ');
+        const resolvedSourceType: SupplySourceType =
+          p.supplySourceType || savedSupplierSourceMap.get(supKey) || 'vendor';
         productMovements[p.productId].push({
           id: `pur-${p.id}`,
           date: p.date,
@@ -481,6 +494,7 @@ export function recomputeLedgerState(
           type: 'purchase',
           referenceId: p.id,
           partyName: p.supplierName,
+          supplySourceType: resolvedSourceType,
           qtyAdded: p.quantity,
           qtyDeducted: 0,
           unitPrice: unitCost,
@@ -792,10 +806,15 @@ export function recomputeLedgerState(
       }
     }
 
+    const supKey = p.supplierName.trim().toLowerCase().replace(/\s+/g, ' ');
+    const resolvedSourceType: SupplySourceType =
+      p.supplySourceType || savedSupplierSourceMap.get(supKey) || 'vendor';
+
     payables.push({
       purchaseId: p.id,
       supplierName: p.supplierName,
       supplierEntity: p.supplierEntity,
+      supplySourceType: resolvedSourceType,
       phone: p.phone,
       date: p.date,
       productName: productMap.get(p.productId)?.name || 'Item',

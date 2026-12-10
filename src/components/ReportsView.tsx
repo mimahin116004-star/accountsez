@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Archive, Download, FileDown, Printer } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Archive, Download, Eye, FileDown, Printer, X } from 'lucide-react';
 import type { Language, LedgerData } from '../types/ledger';
 import {
   ComputedLedgerState,
@@ -8,7 +8,11 @@ import {
   sumAllAccountBalances,
 } from '../utils/accounting';
 import { toBanglaDigits } from '../utils/banglaInput';
-import { localizeLedgerText } from '../utils/bilingualEngine';
+import {
+  localizeLedgerText,
+  resolveBusinessEntityInfo,
+  resolveLocalizedRecordField,
+} from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import {
   formatBDT,
@@ -23,6 +27,7 @@ import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { DateInput } from './DateInput';
+import { DismissibleOverlay } from './DismissibleOverlay';
 
 interface Props {
   ledger: LedgerData;
@@ -41,6 +46,8 @@ export const ReportsView: React.FC<Props> = ({
 }) => {
   const ordered = ledgerState.orderedMonthKeys;
   const reportRef = useRef<HTMLDivElement | null>(null);
+  const pdfViewportRef = useRef<HTMLDivElement | null>(null);
+  const pdfSheetRef = useRef<HTMLDivElement | null>(null);
   const [mode, setMode] = useState<ReportMode>('individual');
   const [startMonth, setStartMonth] = useState(ordered[0] || selectedMonth);
   const [endMonth, setEndMonth] = useState(selectedMonth);
@@ -48,7 +55,60 @@ export const ReportsView: React.FC<Props> = ({
   const [customEndDate, setCustomEndDate] = useState(ledgerState.asOfDate);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfMessage, setPdfMessage] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewScale, setPreviewScale] = useState(1);
+  const [previewHeight, setPreviewHeight] = useState(1123);
   const secNum = (n: string) => (lang === 'bn' ? toBanglaDigits(n) : n);
+
+  const entityInfo = resolveBusinessEntityInfo(ledger.profile, lang);
+  const productById = useMemo(
+    () => new Map(ledger.products.map((p) => [p.id, p])),
+    [ledger.products]
+  );
+  const savedCustomerBnMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of ledger.savedCustomers || []) {
+      if (c.nameBn?.trim()) m.set(c.name.trim().toLowerCase(), c.nameBn.trim());
+    }
+    return m;
+  }, [ledger.savedCustomers]);
+  const savedSupplierBnMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of ledger.savedSuppliers || []) {
+      if (s.nameBn?.trim()) m.set(s.name.trim().toLowerCase(), s.nameBn.trim());
+    }
+    return m;
+  }, [ledger.savedSuppliers]);
+
+  useEffect(() => {
+    if (!previewOpen) return;
+    const updateMetrics = () => {
+      const vp = pdfViewportRef.current;
+      const sheet = pdfSheetRef.current;
+      if (vp) {
+        const cs = window.getComputedStyle(vp);
+        const padX =
+          parseFloat(cs.paddingLeft || '0') + parseFloat(cs.paddingRight || '0');
+        const avail = Math.max(240, vp.clientWidth - padX - 4);
+        setPreviewScale(Math.min(1, Math.max(0.28, avail / 794)));
+      }
+      if (sheet) {
+        setPreviewHeight(Math.max(1060, sheet.scrollHeight));
+      }
+    };
+    updateMetrics();
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => updateMetrics())
+        : null;
+    if (ro && pdfViewportRef.current) ro.observe(pdfViewportRef.current);
+    if (ro && pdfSheetRef.current) ro.observe(pdfSheetRef.current);
+    window.addEventListener('resize', updateMetrics);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateMetrics);
+    };
+  }, [previewOpen, lang, mode, selectedMonth, startMonth, endMonth, customStartDate, customEndDate]);
 
   const mfsAccounts = ledger.profile.mfsAccounts;
   const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
@@ -108,7 +168,12 @@ export const ReportsView: React.FC<Props> = ({
     const movements = ledger.products.flatMap((prod) =>
       (ledgerState.productMovements[prod.id] || [])
         .filter((m) => m.date >= filterDateFrom && m.date <= filterDateTo)
-        .map((m) => ({ ...m, productName: prod.name, unit: prod.unit }))
+        .map((m) => ({
+          ...m,
+          productName: prod.name,
+          productNameBn: prod.nameBn,
+          unit: prod.unit,
+        }))
     );
 
     const totalSales = round2(sales.reduce((acc, s) => acc + s.totalPrice, 0));
@@ -316,6 +381,15 @@ export const ReportsView: React.FC<Props> = ({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              data-testid="reports-preview-pdf-btn"
+              onClick={() => setPreviewOpen(true)}
+              className="min-h-[44px] px-4 py-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Eye className="w-4 h-4" />
+              <span>{lang === 'bn' ? 'পিডিএফ প্রিভিউ' : 'Preview PDF'}</span>
+            </button>
+            <button
+              type="button"
               disabled={exportingPdf}
               onClick={handleSavePdf}
               className="aez-btn-brush min-h-[44px] px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-75"
@@ -466,15 +540,22 @@ export const ReportsView: React.FC<Props> = ({
         {/* Report Header */}
         <div className="border-b-2 border-[var(--text-primary)] pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
           <div className="flex items-center gap-3">
-            <AccountsEZWordmarkLogo height={42} alt={t('appName', lang)} />
+            {entityInfo.logoPngDataUrl ? (
+              <img
+                src={entityInfo.logoPngDataUrl}
+                alt={entityInfo.businessName || t('appName', lang)}
+                className="h-11 max-w-[110px] object-contain shrink-0"
+              />
+            ) : (
+              <AccountsEZWordmarkLogo height={42} alt={t('appName', lang)} />
+            )}
             <div>
               <h1 className="text-2xl font-bold text-[var(--text-primary)]">
-                {ledger.profile.businessName
-                  ? localizeLedgerText(ledger.profile.businessName, lang, 'business')
-                  : t('appName', lang)}
+                {entityInfo.businessName || t('appName', lang)}
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
-                {lang === 'bn' ? toBanglaDigits(ledger.profile.phone) : ledger.profile.phone} ·{' '}
+                {lang === 'bn' ? toBanglaDigits(entityInfo.phone) : entityInfo.phone}
+                {entityInfo.address ? ` · ${entityInfo.address}` : ''} ·{' '}
                 {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
               </p>
               <BrandBrushstroke
@@ -550,13 +631,20 @@ export const ReportsView: React.FC<Props> = ({
                   </tr>
                 ) : (
                   reportData.sales.map((s) => {
-                    const p = ledger.products.find((pr) => pr.id === s.productId);
+                    const p = productById.get(s.productId);
+                    const custBn =
+                      s.customerNameBn ||
+                      savedCustomerBnMap.get(s.customerName.trim().toLowerCase());
                     return (
                       <tr key={s.id}>
                         <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(s.date, lang)}</td>
-                        <td className="py-1.5 px-2">{localizeLedgerText(s.customerName, lang, 'person')}</td>
                         <td className="py-1.5 px-2">
-                          {p ? localizeLedgerText(p.name, lang, 'product') : '—'}
+                          {resolveLocalizedRecordField(s.customerName, custBn, lang, 'person')}
+                        </td>
+                        <td className="py-1.5 px-2">
+                          {p
+                            ? resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')
+                            : '—'}
                         </td>
                         <td className="py-1.5 px-2 text-right font-mono-num">
                           {formatNumber(s.quantity, lang)} {getUnitDisplayLabel(p?.unit || '', lang)}
@@ -607,13 +695,20 @@ export const ReportsView: React.FC<Props> = ({
                   </tr>
                 ) : (
                   reportData.purchases.map((p) => {
-                    const pr = ledger.products.find((x) => x.id === p.productId);
+                    const pr = productById.get(p.productId);
+                    const supBn =
+                      p.supplierNameBn ||
+                      savedSupplierBnMap.get(p.supplierName.trim().toLowerCase());
                     return (
                       <tr key={p.id}>
                         <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date, lang)}</td>
-                        <td className="py-1.5 px-2">{localizeLedgerText(p.supplierName, lang, 'person')}</td>
                         <td className="py-1.5 px-2">
-                          {pr ? localizeLedgerText(pr.name, lang, 'product') : '—'}
+                          {resolveLocalizedRecordField(p.supplierName, supBn, lang, 'person')}
+                        </td>
+                        <td className="py-1.5 px-2">
+                          {pr
+                            ? resolveLocalizedRecordField(pr.name, pr.nameBn, lang, 'product')
+                            : '—'}
                         </td>
                         <td className="py-1.5 px-2 text-right font-mono-num">
                           {formatNumber(p.quantity, lang)} {getUnitDisplayLabel(pr?.unit || '', lang)}
@@ -666,7 +761,7 @@ export const ReportsView: React.FC<Props> = ({
                   return (
                     <tr key={prod.id}>
                       <td className="py-1.5 px-2 font-medium">
-                        {localizeLedgerText(prod.name, lang, 'product')} ({getUnitDisplayLabel(prod.unit, lang)})
+                        {resolveLocalizedRecordField(prod.name, prod.nameBn, lang, 'product')} ({getUnitDisplayLabel(prod.unit, lang)})
                       </td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{formatNumber(openSt.quantity, lang)}</td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(openSt.totalValue, lang)}</td>
@@ -709,9 +804,20 @@ export const ReportsView: React.FC<Props> = ({
                   reportData.movements.map((m) => (
                     <tr key={m.id}>
                       <td className="py-1.5 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(m.date, lang)}</td>
-                      <td className="py-1.5 px-2">{localizeLedgerText(m.productName, lang, 'product')}</td>
+                      <td className="py-1.5 px-2">
+                        {resolveLocalizedRecordField(m.productName, m.productNameBn, lang, 'product')}
+                      </td>
                       <td className="py-1.5 px-2 capitalize">
-                        {getMovementTypeLabel(m.type, lang)} · {getPartyDisplayLabel(m.partyName, lang)}
+                        {getMovementTypeLabel(m.type, lang)} ·{' '}
+                        {m.partyName === 'Customer' || m.partyName === 'Supplier' || m.partyName === 'Opening Stock'
+                          ? getPartyDisplayLabel(m.partyName, lang)
+                          : resolveLocalizedRecordField(
+                              m.partyName,
+                              savedCustomerBnMap.get(m.partyName.trim().toLowerCase()) ||
+                                savedSupplierBnMap.get(m.partyName.trim().toLowerCase()),
+                              lang,
+                              'person'
+                            )}
                       </td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{m.qtyAdded > 0 ? formatNumber(m.qtyAdded, lang) : '—'}</td>
                       <td className="py-1.5 px-2 text-right font-mono-num">{m.qtyDeducted > 0 ? formatNumber(m.qtyDeducted, lang) : '—'}</td>
@@ -797,7 +903,14 @@ export const ReportsView: React.FC<Props> = ({
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {ledgerState.payables.map((p) => (
                   <tr key={p.purchaseId}>
-                    <td className="py-1.5 px-2">{localizeLedgerText(p.supplierName, lang, 'person')}</td>
+                    <td className="py-1.5 px-2">
+                      {resolveLocalizedRecordField(
+                        p.supplierName,
+                        savedSupplierBnMap.get(p.supplierName.trim().toLowerCase()),
+                        lang,
+                        'person'
+                      )}
+                    </td>
                     <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(p.outstandingAmount, lang)}</td>
                     <td className="py-1.5 px-2">{getSettlementStatusLabel(p.status, lang)}</td>
                   </tr>
@@ -830,7 +943,14 @@ export const ReportsView: React.FC<Props> = ({
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {ledgerState.receivables.map((r) => (
                   <tr key={r.saleId}>
-                    <td className="py-1.5 px-2">{localizeLedgerText(r.customerName, lang, 'person')}</td>
+                    <td className="py-1.5 px-2">
+                      {resolveLocalizedRecordField(
+                        r.customerName,
+                        savedCustomerBnMap.get(r.customerName.trim().toLowerCase()),
+                        lang,
+                        'person'
+                      )}
+                    </td>
                     <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(r.outstandingAmount, lang)}</td>
                     <td className="py-1.5 px-2">{getSettlementStatusLabel(r.status, lang)}</td>
                   </tr>
@@ -915,13 +1035,311 @@ export const ReportsView: React.FC<Props> = ({
 
         <footer className="pt-4 border-t border-[var(--border-hairline)] flex justify-between text-[11px] text-[var(--text-muted)]">
           <span>
-            {ledger.profile.businessName
-              ? localizeLedgerText(ledger.profile.businessName, lang, 'business')
-              : t('appName', lang)}
+            {entityInfo.businessName || t('appName', lang)}
           </span>
           <span>{lang === 'bn' ? 'পৃষ্ঠা ১ · একাউন্টস ইজি আর্থিক প্রতিবেদন' : 'Page 1 · Accounts EZ Financial Record'}</span>
         </footer>
       </div>
+
+      {/* Fit-to-Screen A4 Report PDF Preview Modal (Mobile & Desktop) */}
+      {previewOpen && (
+        <DismissibleOverlay
+          onClose={() => setPreviewOpen(false)}
+          ariaLabelledBy="reports-pdf-preview-title"
+          overlayClassName="!p-2 sm:!p-4"
+        >
+          <div
+            data-testid="reports-pdf-preview-modal"
+            className="w-full max-w-4xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl overflow-hidden flex flex-col max-h-[94vh] sm:max-h-[92vh]"
+          >
+            <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h3
+                  id="reports-pdf-preview-title"
+                  className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate"
+                >
+                  {lang === 'bn' ? 'রিপোর্ট পিডিএফ প্রিভিউ' : 'Report PDF Preview'}
+                </h3>
+                <span className="text-xs px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-ink)] font-semibold truncate">
+                  {reportData.periodLabel}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={exportingPdf}
+                  onClick={handleSavePdf}
+                  className="min-h-[36px] px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'পিডিএফ ডাউনলোড' : 'Save PDF'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="reports-pdf-preview-close-btn"
+                  onClick={() => setPreviewOpen(false)}
+                  aria-label={lang === 'bn' ? 'প্রিভিউ বন্ধ করুন' : 'Close report preview'}
+                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              ref={pdfViewportRef}
+              data-testid="reports-pdf-preview-viewport"
+              className="flex-1 overflow-y-auto overflow-x-hidden bg-slate-100/90 p-2 sm:p-6 flex justify-center items-start"
+            >
+              <div
+                className="aez-invoice-scale-box shrink-0"
+                style={{
+                  width: `${Math.round(794 * previewScale)}px`,
+                  height: `${Math.round(previewHeight * previewScale)}px`,
+                }}
+              >
+                <div
+                  ref={pdfSheetRef}
+                  data-testid="reports-pdf-preview-sheet"
+                  className="w-[794px] min-h-[1060px] bg-white text-slate-900 border border-slate-200 shadow-lg p-10 space-y-5"
+                  style={{
+                    transform: `scale(${previewScale})`,
+                    transformOrigin: 'top left',
+                  }}
+                >
+                  <div className="border-b-2 border-slate-900 pb-4 flex justify-between items-end gap-4">
+                    <div className="flex items-center gap-3">
+                      {entityInfo.logoPngDataUrl ? (
+                        <img
+                          src={entityInfo.logoPngDataUrl}
+                          alt={entityInfo.businessName || t('appName', lang)}
+                          className="h-11 max-w-[110px] object-contain shrink-0"
+                        />
+                      ) : (
+                        <AccountsEZWordmarkLogo height={42} alt={t('appName', lang)} />
+                      )}
+                      <div>
+                        <div className="text-xl font-bold text-slate-900">
+                          {entityInfo.businessName || t('appName', lang)}
+                        </div>
+                        <div className="text-xs text-slate-600">
+                          {lang === 'bn' ? toBanglaDigits(entityInfo.phone) : entityInfo.phone}
+                          {entityInfo.address ? ` · ${entityInfo.address}` : ''} ·{' '}
+                          {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right text-xs shrink-0">
+                      <div className="font-semibold text-slate-900">{reportData.periodLabel}</div>
+                      <div className="text-slate-500">
+                        {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {formatDateDDMMYYYY(ledgerState.asOfDate, lang)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                    <div>
+                      <div className="text-[10px] text-slate-500">{secNum('11')}. {t('totalGrossProfit', lang)}</div>
+                      <div className="text-sm font-bold font-mono-num">{formatBDT(reportData.grossProfit, lang)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500">{secNum('10')}. {lang === 'bn' ? 'পরিচালন ব্যয়' : 'Operating Expenses'}</div>
+                      <div className="text-sm font-bold font-mono-num">{formatBDT(reportData.operatingExpenses, lang)}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500">{secNum('12')}. {t('accrualNetProfit', lang)}</div>
+                      <div className={`text-sm font-bold font-mono-num ${reportData.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                        {formatBDT(reportData.netProfit, lang)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500">{secNum('13')}. {t('cashOperatingSurplus', lang)}</div>
+                      <div className={`text-sm font-bold font-mono-num ${reportData.cashSurplus >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                        {formatBDT(reportData.cashSurplus, lang)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-bold text-slate-900">
+                      {secNum('01')}. {lang === 'bn' ? 'বিক্রয় প্রতিবেদন' : 'Sales Report'}
+                    </h4>
+                    <table className="w-full text-left border-collapse text-[11px] border border-slate-200">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200">
+                          <th className="py-1.5 px-2">{t('date', lang)}</th>
+                          <th className="py-1.5 px-2">{t('customerName', lang)}</th>
+                          <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
+                          <th className="py-1.5 px-2 text-right">{t('quantity', lang)}</th>
+                          <th className="py-1.5 px-2 text-right">{t('totalSellingPrice', lang)}</th>
+                          <th className="py-1.5 px-2 text-right">{t('totalGrossProfit', lang)}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {reportData.sales.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-2.5 px-2 text-center text-slate-500">
+                              {lang === 'bn' ? 'কোনো বিক্রয় নেই' : 'No sales in this period'}
+                            </td>
+                          </tr>
+                        ) : (
+                          reportData.sales.slice(0, 15).map((s) => {
+                            const p = productById.get(s.productId);
+                            const custBn =
+                              s.customerNameBn ||
+                              savedCustomerBnMap.get(s.customerName.trim().toLowerCase());
+                            return (
+                              <tr key={s.id}>
+                                <td className="py-1 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(s.date, lang)}</td>
+                                <td className="py-1 px-2">{resolveLocalizedRecordField(s.customerName, custBn, lang, 'person')}</td>
+                                <td className="py-1 px-2">{p ? resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product') : '—'}</td>
+                                <td className="py-1 px-2 text-right font-mono-num">
+                                  {formatNumber(s.quantity, lang)} {getUnitDisplayLabel(p?.unit || '', lang)}
+                                </td>
+                                <td className="py-1 px-2 text-right font-mono-num">{formatBDT(s.totalPrice, lang)}</td>
+                                <td className="py-1 px-2 text-right font-mono-num">{formatBDT(s.grossProfit, lang)}</td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-bold text-slate-900">
+                      {secNum('02')}. {lang === 'bn' ? 'ক্রয় প্রতিবেদন' : 'Purchase Report'}
+                    </h4>
+                    <table className="w-full text-left border-collapse text-[11px] border border-slate-200">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200">
+                          <th className="py-1.5 px-2">{t('date', lang)}</th>
+                          <th className="py-1.5 px-2">{t('supplierName', lang)}</th>
+                          <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
+                          <th className="py-1.5 px-2 text-right">{t('quantity', lang)}</th>
+                          <th className="py-1.5 px-2 text-right">{t('totalPurchasePrice', lang)}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {reportData.purchases.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-2.5 px-2 text-center text-slate-500">
+                              {lang === 'bn' ? 'কোনো ক্রয় নেই' : 'No purchases in this period'}
+                            </td>
+                          </tr>
+                        ) : (
+                          reportData.purchases.slice(0, 15).map((p) => {
+                            const pr = productById.get(p.productId);
+                            const supBn =
+                              p.supplierNameBn ||
+                              savedSupplierBnMap.get(p.supplierName.trim().toLowerCase());
+                            return (
+                              <tr key={p.id}>
+                                <td className="py-1 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date, lang)}</td>
+                                <td className="py-1 px-2">{resolveLocalizedRecordField(p.supplierName, supBn, lang, 'person')}</td>
+                                <td className="py-1 px-2">{pr ? resolveLocalizedRecordField(pr.name, pr.nameBn, lang, 'product') : '—'}</td>
+                                <td className="py-1 px-2 text-right font-mono-num">
+                                  {formatNumber(p.quantity, lang)} {getUnitDisplayLabel(pr?.unit || '', lang)}
+                                </td>
+                                <td className="py-1 px-2 text-right font-mono-num">{formatBDT(p.totalPrice, lang)}</td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <h4 className="text-xs font-bold text-slate-900">
+                        {secNum('08')}. {t('payablesCard', lang)}
+                      </h4>
+                      <table className="w-full text-left border-collapse text-[11px] border border-slate-200">
+                        <thead>
+                          <tr className="bg-slate-100 border-b border-slate-200">
+                            <th className="py-1 px-2">{t('supplierName', lang)}</th>
+                            <th className="py-1 px-2 text-right">{t('outstanding', lang)}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {ledgerState.payables.slice(0, 6).map((p) => (
+                            <tr key={p.purchaseId}>
+                              <td className="py-1 px-2">
+                                {resolveLocalizedRecordField(
+                                  p.supplierName,
+                                  savedSupplierBnMap.get(p.supplierName.trim().toLowerCase()),
+                                  lang,
+                                  'person'
+                                )}
+                              </td>
+                              <td className="py-1 px-2 text-right font-mono-num">{formatBDT(p.outstandingAmount, lang)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="font-bold bg-slate-50 border-t border-slate-200">
+                            <td className="py-1 px-2">{lang === 'bn' ? 'মোট দেনা' : 'Total Outstanding'}</td>
+                            <td className="py-1 px-2 text-right font-mono-num">{formatBDT(ledgerState.payablesSummary.totalOutstanding, lang)}</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <h4 className="text-xs font-bold text-slate-900">
+                        {secNum('09')}. {t('receivablesCard', lang)}
+                      </h4>
+                      <table className="w-full text-left border-collapse text-[11px] border border-slate-200">
+                        <thead>
+                          <tr className="bg-slate-100 border-b border-slate-200">
+                            <th className="py-1 px-2">{t('customerName', lang)}</th>
+                            <th className="py-1 px-2 text-right">{t('outstanding', lang)}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          {ledgerState.receivables.slice(0, 6).map((r) => (
+                            <tr key={r.saleId}>
+                              <td className="py-1 px-2">
+                                {resolveLocalizedRecordField(
+                                  r.customerName,
+                                  savedCustomerBnMap.get(r.customerName.trim().toLowerCase()),
+                                  lang,
+                                  'person'
+                                )}
+                              </td>
+                              <td className="py-1 px-2 text-right font-mono-num">{formatBDT(r.outstandingAmount, lang)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot>
+                          <tr className="font-bold bg-slate-50 border-t border-slate-200">
+                            <td className="py-1 px-2">{lang === 'bn' ? 'মোট পাওনা' : 'Total Outstanding'}</td>
+                            <td className="py-1 px-2 text-right font-mono-num">{formatBDT(ledgerState.receivablesSummary.totalOutstanding, lang)}</td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+
+                  <footer className="pt-4 border-t border-slate-200 flex justify-between text-[11px] text-slate-500">
+                    <span>{entityInfo.businessName || t('appName', lang)}</span>
+                    <span>{lang === 'bn' ? 'একাউন্টস ইজি · আর্থিক প্রতিবেদন' : 'Accounts EZ · Financial Statement'}</span>
+                  </footer>
+                </div>
+              </div>
+            </div>
+          </div>
+        </DismissibleOverlay>
+      )}
     </div>
   );
 };

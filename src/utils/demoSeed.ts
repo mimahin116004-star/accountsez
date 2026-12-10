@@ -1,4 +1,13 @@
-import type { ExpenseCategory, FontSizeId, FontStyleId, LedgerData, MfsAccount } from '../types/ledger.ts';
+import type {
+  CustomThemePalette,
+  ExpenseCategory,
+  FontSizeId,
+  FontStyleId,
+  LedgerData,
+  MfsAccount,
+  ThemeGradientId,
+  ThemeId,
+} from '../types/ledger.ts';
 import { addMonths, formatDateISO, getDhakaMonthKey, getDhakaToday } from './dateDhaka.ts';
 import { createEmptyInvoiceRegistry } from './invoice.ts';
 
@@ -23,7 +32,9 @@ export function createEmptyLedger(params?: {
   address?: string;
   mfsAccounts?: MfsAccount[];
   language?: 'en' | 'bn';
-  theme?: 'emerald' | 'indigo' | 'amber' | 'slate';
+  theme?: ThemeId;
+  themeGradient?: ThemeGradientId;
+  customTheme?: CustomThemePalette;
   fontSize?: FontSizeId;
   fontStyle?: FontStyleId;
   setupCompleted?: boolean;
@@ -39,6 +50,8 @@ export function createEmptyLedger(params?: {
       mfsAccounts: params?.mfsAccounts || DEFAULT_MFS_ACCOUNTS.map((m) => ({ ...m })),
       language: params?.language || 'en',
       theme: params?.theme || 'emerald',
+      ...(params?.themeGradient ? { themeGradient: params.themeGradient } : {}),
+      ...(params?.customTheme ? { customTheme: params.customTheme } : {}),
       fontSize: params?.fontSize || 'medium',
       fontStyle: params?.fontStyle || 'modern',
       setupCompleted: params?.setupCompleted ?? false,
@@ -146,6 +159,7 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
       {
         id: 'sup-karim',
         role: 'supplier',
+        sourceType: 'factory',
         name: 'Karim Agro Mills',
         entityName: 'Karim Enterprise',
         phone: '+880 1812-334455',
@@ -154,6 +168,7 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
       {
         id: 'sup-meghna',
         role: 'supplier',
+        sourceType: 'vendor',
         name: 'Meghna Edible Oil Co.',
         entityName: 'Meghna Distributors',
         phone: '+880 1911-778899',
@@ -162,6 +177,7 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
       {
         id: 'sup-padma',
         role: 'supplier',
+        sourceType: 'factory',
         name: 'Padma Sugar Refinery',
         entityName: 'Padma Trading',
         phone: '+880 1755-667788',
@@ -211,6 +227,7 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
         id: 'pur-1',
         supplierName: 'Karim Agro Mills',
         supplierEntity: 'Karim Enterprise',
+        supplySourceType: 'factory',
         phone: '+880 1812-334455',
         date: dPrev(6),
         productId: 'prod-rice',
@@ -225,6 +242,7 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
         id: 'pur-2',
         supplierName: 'Meghna Edible Oil Co.',
         supplierEntity: 'Meghna Distributors',
+        supplySourceType: 'vendor',
         phone: '+880 1911-778899',
         date: dCurr(1),
         productId: 'prod-oil',
@@ -239,6 +257,7 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
         id: 'pur-3',
         supplierName: 'Padma Sugar Refinery',
         supplierEntity: 'Padma Trading',
+        supplySourceType: 'factory',
         phone: '+880 1755-667788',
         date: dPrev(15),
         productId: 'prod-sugar',

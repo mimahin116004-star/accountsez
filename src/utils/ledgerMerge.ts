@@ -1,4 +1,4 @@
-import type { InvoiceRegistry, InvoiceRegistryEntry, LedgerData } from '../types/ledger.ts';
+import type { CustomThemePalette, InvoiceRegistry, InvoiceRegistryEntry, LedgerData } from '../types/ledger.ts';
 import {
   clampImageScale,
   clampSignaturePosition,
@@ -6,7 +6,71 @@ import {
   sanitizeImageDataUrl,
 } from './imageAssets.ts';
 import { createEmptyInvoiceRegistry } from './invoice.ts';
+import { isValidThemeGradientId, isValidThemeId } from './themeStudio.ts';
 import { normalizeFontSize, normalizeFontStyle } from './typography.ts';
+
+function sanitizeHexColor(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim().toUpperCase();
+  return /^#[0-9A-F]{6}$/.test(trimmed) ? trimmed : null;
+}
+
+function sanitizeCustomThemePalette(raw: unknown): CustomThemePalette | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const dominantHex = sanitizeHexColor(obj.dominantHex);
+  const vibrantHex = sanitizeHexColor(obj.vibrantHex);
+  const mutedHex = sanitizeHexColor(obj.mutedHex);
+  const accentHex = sanitizeHexColor(obj.accentHex);
+  const accentHoverHex = sanitizeHexColor(obj.accentHoverHex);
+  const accentSoftHex = sanitizeHexColor(obj.accentSoftHex);
+  const accentInkHex = sanitizeHexColor(obj.accentInkHex);
+  const accentBorderHex = sanitizeHexColor(obj.accentBorderHex);
+  const canvasHex = sanitizeHexColor(obj.canvasHex);
+  const subtleHex = sanitizeHexColor(obj.subtleHex);
+  const borderHex = sanitizeHexColor(obj.borderHex);
+  const textPrimaryHex = sanitizeHexColor(obj.textPrimaryHex);
+  const textSecondaryHex = sanitizeHexColor(obj.textSecondaryHex);
+  const textMutedHex = sanitizeHexColor(obj.textMutedHex);
+
+  if (
+    !dominantHex ||
+    !vibrantHex ||
+    !mutedHex ||
+    !accentHex ||
+    !accentHoverHex ||
+    !accentSoftHex ||
+    !accentInkHex ||
+    !accentBorderHex ||
+    !canvasHex ||
+    !subtleHex ||
+    !borderHex ||
+    !textPrimaryHex ||
+    !textSecondaryHex ||
+    !textMutedHex
+  ) {
+    return undefined;
+  }
+
+  const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim().slice(0, 80) : undefined;
+  return {
+    ...(name ? { name } : {}),
+    dominantHex,
+    vibrantHex,
+    mutedHex,
+    accentHex,
+    accentHoverHex,
+    accentSoftHex,
+    accentInkHex,
+    accentBorderHex,
+    canvasHex,
+    subtleHex,
+    borderHex,
+    textPrimaryHex,
+    textSecondaryHex,
+    textMutedHex,
+  };
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -146,23 +210,52 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       ? clampImageScale(rawSigScale)
       : undefined;
   const safeCustomPairs = sanitizeCustomBilingualPairs(rawProfile.customBilingualPairs);
+  const safeCustomTheme = sanitizeCustomThemePalette(rawProfile.customTheme);
+  const safeTheme = isValidThemeId(rawProfile.theme)
+    ? rawProfile.theme === 'custom' && !safeCustomTheme
+      ? 'emerald'
+      : rawProfile.theme
+    : 'emerald';
+  const safeGradient = isValidThemeGradientId(rawProfile.themeGradient)
+    ? rawProfile.themeGradient
+    : undefined;
+  const safeThemeMode =
+    rawProfile.themeMode === 'solid' ||
+    rawProfile.themeMode === 'gradient' ||
+    rawProfile.themeMode === 'none'
+      ? rawProfile.themeMode
+      : undefined;
+  const safeBizNameBn =
+    typeof rawProfile.businessNameBn === 'string' && rawProfile.businessNameBn.trim()
+      ? rawProfile.businessNameBn.trim().slice(0, 160)
+      : undefined;
+  const safeAddressBn =
+    typeof rawProfile.addressBn === 'string' && rawProfile.addressBn.trim()
+      ? rawProfile.addressBn.trim().slice(0, 300)
+      : undefined;
+  const cleanRawProfile = { ...rawProfile };
+  delete cleanRawProfile.businessNameBn;
+  delete cleanRawProfile.addressBn;
   return {
     ...rawLedger,
     profile: {
-      ...rawProfile,
+      ...cleanRawProfile,
       businessName: typeof rawProfile.businessName === 'string' ? rawProfile.businessName : '',
+      ...(safeBizNameBn ? { businessNameBn: safeBizNameBn } : {}),
       phone: typeof rawProfile.phone === 'string' ? rawProfile.phone : '',
+      ...(safeAddressBn ? { addressBn: safeAddressBn } : {}),
       ...(safeLogo ? { logoPngDataUrl: safeLogo } : {}),
       ...(safeLogoScale !== undefined ? { logoScale: safeLogoScale } : {}),
       ...(safeSignature ? { signaturePngDataUrl: safeSignature } : {}),
       ...(safeSigPos ? { signaturePosition: safeSigPos } : {}),
       ...(safeSignatureScale !== undefined ? { signatureScale: safeSignatureScale } : {}),
       ...(safeCustomPairs.length > 0 ? { customBilingualPairs: safeCustomPairs } : {}),
+      ...(safeCustomTheme ? { customTheme: safeCustomTheme } : {}),
+      ...(safeGradient ? { themeGradient: safeGradient } : {}),
+      ...(safeThemeMode ? { themeMode: safeThemeMode } : {}),
       mfsAccounts: Array.isArray(rawProfile.mfsAccounts) ? rawProfile.mfsAccounts : [],
       language: rawProfile.language === 'bn' ? 'bn' : 'en',
-      theme: ['emerald', 'indigo', 'amber', 'slate'].includes(rawProfile.theme)
-        ? rawProfile.theme
-        : 'emerald',
+      theme: safeTheme,
       fontSize: normalizeFontSize(rawProfile.fontSize),
       fontStyle: normalizeFontStyle(rawProfile.fontStyle),
       setupCompleted: !!rawProfile.setupCompleted,
@@ -187,12 +280,16 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
             typeof p?.groupKey === 'string' && p.groupKey.trim()
               ? p.groupKey.trim().slice(0, 80)
               : undefined;
-          if (!cleanGroupKey) {
-            const copy = { ...p };
-            delete copy.groupKey;
-            return copy;
-          }
-          return { ...p, groupKey: cleanGroupKey };
+          const cleanNameBn =
+            typeof p?.nameBn === 'string' && p.nameBn.trim()
+              ? p.nameBn.trim().slice(0, 160)
+              : undefined;
+          const copy = { ...p };
+          if (!cleanGroupKey) delete copy.groupKey;
+          else copy.groupKey = cleanGroupKey;
+          if (!cleanNameBn) delete copy.nameBn;
+          else copy.nameBn = cleanNameBn;
+          return copy;
         })
       : [],
     openingBalances: isPlainObject(rawLedger.openingBalances)
@@ -206,7 +303,16 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
         },
     openingInventory: Array.isArray(rawLedger.openingInventory) ? rawLedger.openingInventory : [],
     sales: Array.isArray(rawLedger.sales) ? rawLedger.sales : [],
-    purchases: Array.isArray(rawLedger.purchases) ? rawLedger.purchases : [],
+    purchases: Array.isArray(rawLedger.purchases)
+      ? rawLedger.purchases.map((p) => {
+          if (p?.supplySourceType === 'factory' || p?.supplySourceType === 'vendor') {
+            return p;
+          }
+          const copy = { ...p };
+          delete copy.supplySourceType;
+          return copy;
+        })
+      : [],
     settlements: Array.isArray(rawLedger.settlements) ? rawLedger.settlements : [],
     expenses: Array.isArray(rawLedger.expenses) ? rawLedger.expenses : [],
     transfers: Array.isArray(rawLedger.transfers) ? rawLedger.transfers : [],
@@ -217,7 +323,16 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       ? rawLedger.dailyTargetAdjustments
       : [],
     savedCustomers: Array.isArray(rawLedger.savedCustomers) ? rawLedger.savedCustomers : [],
-    savedSuppliers: Array.isArray(rawLedger.savedSuppliers) ? rawLedger.savedSuppliers : [],
+    savedSuppliers: Array.isArray(rawLedger.savedSuppliers)
+      ? rawLedger.savedSuppliers.map((s) => {
+          if (s?.sourceType === 'factory' || s?.sourceType === 'vendor') {
+            return s;
+          }
+          const copy = { ...s };
+          delete copy.sourceType;
+          return copy;
+        })
+      : [],
     invoiceRegistry: sanitizeInvoiceRegistry(rawLedger.invoiceRegistry),
     auditLog: Array.isArray(rawLedger.auditLog) ? rawLedger.auditLog : [],
     lastModifiedAt:
@@ -376,8 +491,34 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       ? clampImageScale(clean.profile.signatureScale)
       : undefined;
   const cleanCustomPairs = sanitizeCustomBilingualPairs(clean.profile?.customBilingualPairs);
+  const cleanCustomTheme = sanitizeCustomThemePalette(clean.profile?.customTheme);
+  const cleanTheme = isValidThemeId(clean.profile?.theme)
+    ? clean.profile.theme === 'custom' && !cleanCustomTheme
+      ? 'emerald'
+      : clean.profile.theme
+    : 'emerald';
+  const cleanGradient = isValidThemeGradientId(clean.profile?.themeGradient)
+    ? clean.profile.themeGradient
+    : undefined;
+  const cleanThemeMode =
+    clean.profile?.themeMode === 'solid' ||
+    clean.profile?.themeMode === 'gradient' ||
+    clean.profile?.themeMode === 'none'
+      ? clean.profile.themeMode
+      : undefined;
+
+  const cleanBizNameBn =
+    typeof clean.profile?.businessNameBn === 'string' && clean.profile.businessNameBn.trim()
+      ? String(clean.profile.businessNameBn).trim().slice(0, 160)
+      : '';
+  const cleanAddressBn =
+    typeof clean.profile?.addressBn === 'string' && clean.profile.addressBn.trim()
+      ? String(clean.profile.addressBn).trim().slice(0, 300)
+      : '';
 
   const cleanProfileBase = { ...clean.profile };
+  delete cleanProfileBase.businessNameBn;
+  delete cleanProfileBase.addressBn;
   delete cleanProfileBase.email;
   delete cleanProfileBase.address;
   delete cleanProfileBase.logoPngDataUrl;
@@ -386,25 +527,37 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
   delete cleanProfileBase.signaturePosition;
   delete cleanProfileBase.signatureScale;
   delete cleanProfileBase.customBilingualPairs;
+  delete cleanProfileBase.customTheme;
+  delete cleanProfileBase.themeGradient;
+  delete cleanProfileBase.themeMode;
+
+  const trimOpt = (val: unknown, max = 160): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const t = val.trim().slice(0, max);
+    return t ? t : undefined;
+  };
 
   const constructed: LedgerData = {
     ...clean,
     profile: {
       ...cleanProfileBase,
       businessName: String(clean.profile?.businessName ?? '').slice(0, 160),
+      ...(cleanBizNameBn ? { businessNameBn: cleanBizNameBn } : {}),
       phone: String(clean.profile?.phone ?? '').slice(0, 40),
       ...(hasProfileEmail ? { email: cleanEmail } : {}),
       ...(hasProfileAddress ? { address: cleanAddress } : {}),
+      ...(cleanAddressBn ? { addressBn: cleanAddressBn } : {}),
       ...(cleanLogo ? { logoPngDataUrl: cleanLogo } : {}),
       ...(cleanLogoScale !== undefined ? { logoScale: cleanLogoScale } : {}),
       ...(cleanSignature ? { signaturePngDataUrl: cleanSignature } : {}),
       ...(cleanSigPos ? { signaturePosition: cleanSigPos } : {}),
       ...(cleanSignatureScale !== undefined ? { signatureScale: cleanSignatureScale } : {}),
       ...(cleanCustomPairs.length > 0 ? { customBilingualPairs: cleanCustomPairs } : {}),
+      ...(cleanCustomTheme ? { customTheme: cleanCustomTheme } : {}),
+      ...(cleanGradient ? { themeGradient: cleanGradient } : {}),
+      ...(cleanThemeMode ? { themeMode: cleanThemeMode } : {}),
       language: clean.profile?.language === 'bn' ? 'bn' : 'en',
-      theme: ['emerald', 'indigo', 'amber', 'slate'].includes(clean.profile?.theme)
-        ? clean.profile.theme
-        : 'emerald',
+      theme: cleanTheme,
       fontSize: normalizeFontSize(clean.profile?.fontSize),
       fontStyle: normalizeFontStyle(clean.profile?.fontStyle),
       setupCompleted: !!clean.profile?.setupCompleted,
@@ -413,27 +566,67 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
         : [],
     },
     products: (clean.products || []).slice(0, 2000).map((p) => {
-      const cleanGroupKey =
-        typeof p?.groupKey === 'string' && p.groupKey.trim()
-          ? p.groupKey.trim().slice(0, 80)
-          : undefined;
-      if (!cleanGroupKey) {
-        const copy = { ...p };
-        delete copy.groupKey;
-        return copy;
-      }
-      return { ...p, groupKey: cleanGroupKey };
+      const cleanGroupKey = trimOpt(p?.groupKey, 80);
+      const cleanNameBn = trimOpt(p?.nameBn, 160);
+      const copy = { ...p };
+      if (!cleanGroupKey) delete copy.groupKey;
+      else copy.groupKey = cleanGroupKey;
+      if (!cleanNameBn) delete copy.nameBn;
+      else copy.nameBn = cleanNameBn;
+      return copy;
     }),
     openingInventory: (clean.openingInventory || []).slice(0, 2000),
-    sales: (clean.sales || []).slice(-5000),
-    purchases: (clean.purchases || []).slice(-5000),
+    sales: (clean.sales || []).slice(-5000).map((s) => {
+      const copy = { ...s };
+      const bnName = trimOpt(s?.customerNameBn, 160);
+      const bnEnt = trimOpt(s?.customerEntityBn, 160);
+      const bnAddr = trimOpt(s?.customerAddressBn, 300);
+      if (bnName) copy.customerNameBn = bnName; else delete copy.customerNameBn;
+      if (bnEnt) copy.customerEntityBn = bnEnt; else delete copy.customerEntityBn;
+      if (bnAddr) copy.customerAddressBn = bnAddr; else delete copy.customerAddressBn;
+      return copy;
+    }),
+    purchases: (clean.purchases || []).slice(-5000).map((p) => {
+      const copy = { ...p };
+      if (p?.supplySourceType !== 'factory' && p?.supplySourceType !== 'vendor') {
+        delete copy.supplySourceType;
+      }
+      const bnName = trimOpt(p?.supplierNameBn, 160);
+      const bnEnt = trimOpt(p?.supplierEntityBn, 160);
+      const bnAddr = trimOpt(p?.supplierAddressBn, 300);
+      if (bnName) copy.supplierNameBn = bnName; else delete copy.supplierNameBn;
+      if (bnEnt) copy.supplierEntityBn = bnEnt; else delete copy.supplierEntityBn;
+      if (bnAddr) copy.supplierAddressBn = bnAddr; else delete copy.supplierAddressBn;
+      return copy;
+    }),
     settlements: (clean.settlements || []).slice(-5000),
     expenses: (clean.expenses || []).slice(-3000),
     transfers: (clean.transfers || []).slice(-3000),
     balanceAdjustments: (clean.balanceAdjustments || []).slice(-2000),
     dailyTargetAdjustments: (clean.dailyTargetAdjustments || []).slice(-1000),
-    savedCustomers: (clean.savedCustomers || []).slice(-2000),
-    savedSuppliers: (clean.savedSuppliers || []).slice(-2000),
+    savedCustomers: (clean.savedCustomers || []).slice(-2000).map((c) => {
+      const copy = { ...c };
+      const bnName = trimOpt(c?.nameBn, 160);
+      const bnEnt = trimOpt(c?.entityNameBn, 160);
+      const bnAddr = trimOpt(c?.addressBn, 300);
+      if (bnName) copy.nameBn = bnName; else delete copy.nameBn;
+      if (bnEnt) copy.entityNameBn = bnEnt; else delete copy.entityNameBn;
+      if (bnAddr) copy.addressBn = bnAddr; else delete copy.addressBn;
+      return copy;
+    }),
+    savedSuppliers: (clean.savedSuppliers || []).slice(-2000).map((s) => {
+      const copy = { ...s };
+      if (s?.sourceType !== 'factory' && s?.sourceType !== 'vendor') {
+        delete copy.sourceType;
+      }
+      const bnName = trimOpt(s?.nameBn, 160);
+      const bnEnt = trimOpt(s?.entityNameBn, 160);
+      const bnAddr = trimOpt(s?.addressBn, 300);
+      if (bnName) copy.nameBn = bnName; else delete copy.nameBn;
+      if (bnEnt) copy.entityNameBn = bnEnt; else delete copy.entityNameBn;
+      if (bnAddr) copy.addressBn = bnAddr; else delete copy.addressBn;
+      return copy;
+    }),
     invoiceRegistry: sanitizeInvoiceRegistry(clean.invoiceRegistry),
     auditLog: (clean.auditLog || []).slice(-250),
     lastModifiedAt: String(clean.lastModifiedAt || new Date().toISOString()).slice(0, 64),

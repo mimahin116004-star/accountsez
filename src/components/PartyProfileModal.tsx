@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Building2, Phone, User, X } from 'lucide-react';
-import type { Language, LedgerData } from '../types/ledger';
+import { Building2, Factory, Mail, MapPin, Pencil, Phone, User, X } from 'lucide-react';
+import type { Language, LedgerData, SupplySourceType } from '../types/ledger';
 import {
   buildPartyLedgerStatement,
   buildPartyProfileSummary,
@@ -10,9 +10,12 @@ import { toBanglaDigits } from '../utils/banglaInput';
 import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName, t } from '../utils/i18n';
+import { normalizePartyKey } from '../utils/invoice';
+import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { getUnitDisplayLabel } from '../utils/units';
 import { CardBrushAccents } from './BrandDecoration';
 import { DismissibleOverlay } from './DismissibleOverlay';
+import { EditPartyModal } from './EditPartyModal';
 
 interface Props {
   ledger: LedgerData;
@@ -20,6 +23,8 @@ interface Props {
   role: 'customer' | 'supplier';
   partyName: string;
   lang: Language;
+  onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
+  onRename?: (nextPartyName: string) => void;
   onClose: () => void;
 }
 
@@ -29,14 +34,36 @@ export const PartyProfileModal: React.FC<Props> = ({
   role,
   partyName,
   lang,
+  onUpdatePartyProfile,
+  onRename,
   onClose,
 }) => {
   const [historyFilter, setHistoryFilter] = useState<'all' | 'purchase' | 'sale'>('all');
+  const [showEditModal, setShowEditModal] = useState(false);
 
   const statement = useMemo(
     () => buildPartyLedgerStatement(ledger, role, partyName),
     [ledger, role, partyName]
   );
+
+  const savedPartyRecord = useMemo(() => {
+    const key = normalizePartyKey(partyName);
+    const list =
+      role === 'customer' ? ledger.savedCustomers || [] : ledger.savedSuppliers || [];
+    return list.find((p) => normalizePartyKey(p.name) === key);
+  }, [ledger.savedCustomers, ledger.savedSuppliers, role, partyName]);
+
+  const effectiveSourceType: SupplySourceType | undefined = useMemo(() => {
+    if (role !== 'supplier') return undefined;
+    if (savedPartyRecord?.sourceType === 'factory' || savedPartyRecord?.sourceType === 'vendor') {
+      return savedPartyRecord.sourceType;
+    }
+    const key = normalizePartyKey(partyName);
+    const matchingPur = ledger.purchases.find(
+      (p) => normalizePartyKey(p.supplierName) === key && p.supplySourceType
+    );
+    return matchingPur?.supplySourceType || 'vendor';
+  }, [role, savedPartyRecord, ledger.purchases, partyName]);
 
   const profileSummary = useMemo(
     () => buildPartyProfileSummary(ledger, ledgerState, role, partyName),
@@ -102,7 +129,13 @@ export const PartyProfileModal: React.FC<Props> = ({
   const netDueLabel =
     lang === 'bn' ? 'অবশিষ্ট বকেয়া (নিট বাকি)' : 'Net Due / Balance Remaining';
 
-  const displayPartyName = localizeLedgerText(statement.name, lang, 'person');
+  const effectiveName = savedPartyRecord?.name || statement.name;
+  const effectiveEntity = savedPartyRecord?.entityName || statement.entityName;
+  const effectivePhone = savedPartyRecord?.phone || statement.phone;
+  const effectiveEmail = savedPartyRecord?.email;
+  const effectiveAddress = savedPartyRecord?.address;
+
+  const displayPartyName = localizeLedgerText(effectiveName, lang, 'person');
 
   return (
     <DismissibleOverlay
@@ -116,50 +149,103 @@ export const PartyProfileModal: React.FC<Props> = ({
         <div className="relative overflow-hidden px-5 py-4 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 flex items-start justify-between gap-3">
           <CardBrushAccents corners="tr" tone="subtle" />
           <div className="relative z-10 flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
-              <User className="w-5 h-5" />
+            <div
+              className={`w-10 h-10 rounded-xl text-white flex items-center justify-center shrink-0 ${
+                isSupplier && effectiveSourceType === 'factory' ? 'bg-purple-700' : 'bg-[var(--accent)]'
+              }`}
+            >
+              {isSupplier && effectiveSourceType === 'factory' ? (
+                <Factory className="w-5 h-5" />
+              ) : (
+                <User className="w-5 h-5" />
+              )}
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-[var(--accent-ink)]">
-                {isSupplier
-                  ? lang === 'bn'
-                    ? 'সরবরাহকারী খতিয়ান'
-                    : 'Supplier Ledger'
-                  : lang === 'bn'
-                  ? 'ক্রেতা খতিয়ান'
-                  : 'Customer Ledger'}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-[11px] font-semibold text-[var(--accent-ink)]">
+                  {isSupplier
+                    ? effectiveSourceType === 'factory'
+                      ? lang === 'bn'
+                        ? 'কারখানা খতিয়ান'
+                        : 'Factory Ledger'
+                      : lang === 'bn'
+                      ? 'সরবরাহকারী খতিয়ান'
+                      : 'Supplier Ledger'
+                    : lang === 'bn'
+                    ? 'ক্রেতা খতিয়ান'
+                    : 'Customer Ledger'}
+                </p>
+                {isSupplier && effectiveSourceType === 'factory' && (
+                  <span
+                    data-testid="party-profile-factory-badge"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold"
+                  >
+                    <Factory className="w-2.5 h-2.5" />
+                    <span>{lang === 'bn' ? 'কারখানা সরবরাহ' : 'Supplied from Factory'}</span>
+                  </span>
+                )}
+              </div>
               <h3 className="text-lg font-bold text-[var(--text-primary)] truncate">
                 {displayPartyName}
               </h3>
               <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--text-secondary)]">
-                {statement.entityName && (
+                {effectiveEntity && (
                   <span className="inline-flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                    <span>{localizeLedgerText(statement.entityName, lang, 'business')}</span>
+                    <span>{localizeLedgerText(effectiveEntity, lang, 'business')}</span>
                   </span>
                 )}
-                {statement.phone && (
+                {effectivePhone && (
                   <a
-                    href={`tel:${statement.phone.replace(/\s+/g, '')}`}
+                    href={`tel:${effectivePhone.replace(/\s+/g, '')}`}
                     className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-ink)] hover:underline"
                   >
                     <Phone className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? toBanglaDigits(statement.phone) : statement.phone}</span>
+                    <span>{lang === 'bn' ? toBanglaDigits(effectivePhone) : effectivePhone}</span>
                   </a>
                 )}
+                {effectiveEmail && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>{effectiveEmail}</span>
+                  </span>
+                )}
+                {effectiveAddress && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                    <span>{localizeLedgerText(effectiveAddress, lang, 'address')}</span>
+                  </span>
+                )}
               </div>
+              {savedPartyRecord?.notes && (
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  {localizeLedgerText(savedPartyRecord.notes, lang, 'note')}
+                </p>
+              )}
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={lang === 'bn' ? 'প্রোফাইল বন্ধ করুন' : 'Close profile'}
-            className="relative z-10 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="relative z-10 flex items-center gap-1.5 shrink-0">
+            {onUpdatePartyProfile && (
+              <button
+                type="button"
+                data-testid="party-profile-edit-btn"
+                onClick={() => setShowEditModal(true)}
+                className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'প্রোফাইল এডিট' : 'Edit Profile'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={lang === 'bn' ? 'প্রোফাইল বন্ধ করুন' : 'Close profile'}
+              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Clean Top Summary Card */}
@@ -286,7 +372,11 @@ export const PartyProfileModal: React.FC<Props> = ({
                               }`}
                             >
                               {isBuy
-                                ? lang === 'bn'
+                                ? effectiveSourceType === 'factory'
+                                  ? lang === 'bn'
+                                    ? 'কারখানা সরবরাহ'
+                                    : 'Factory Supply'
+                                  : lang === 'bn'
                                   ? 'ক্রয় (Buy)'
                                   : 'Buy'
                                 : lang === 'bn'
@@ -456,6 +546,34 @@ export const PartyProfileModal: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {showEditModal && onUpdatePartyProfile && (
+        <EditPartyModal
+          lang={lang}
+          initialMode="edit"
+          initialParty={{
+            role,
+            ...(isSupplier ? { sourceType: effectiveSourceType } : {}),
+            originalName: effectiveName,
+            name: effectiveName,
+            entityName: effectiveEntity,
+            phone: effectivePhone,
+            email: effectiveEmail,
+            address: effectiveAddress,
+            addressType: savedPartyRecord?.addressType,
+            category: savedPartyRecord?.category,
+            notes: savedPartyRecord?.notes,
+            status: savedPartyRecord?.status || 'active',
+          }}
+          onSave={(payload) => {
+            onUpdatePartyProfile(payload);
+            if (payload.name && payload.name !== partyName) {
+              onRename?.(payload.name);
+            }
+          }}
+          onClose={() => setShowEditModal(false)}
+        />
+      )}
     </DismissibleOverlay>
   );
 };

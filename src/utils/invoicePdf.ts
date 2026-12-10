@@ -1,10 +1,11 @@
 import type { BusinessProfile, Language, SignaturePosition } from '../types/ledger';
 import { toBanglaDigits } from './banglaInput';
-import { localizeLedgerText } from './bilingualEngine';
+import { resolveBusinessEntityInfo, resolveLocalizedRecordField } from './bilingualEngine';
 import { formatDateDDMMYYYY } from './dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from './i18n';
 import {
   clampSignaturePosition,
+  DEFAULT_SIGNATURE_POSITION,
   getScaledLogoDimensions,
   getScaledSignatureDimensions,
   sanitizeImageDataUrl,
@@ -91,21 +92,33 @@ export async function downloadConsolidatedInvoicePdf(params: {
     await document.fonts.ready.catch(() => {});
   }
 
-  const rawBusinessName =
-    businessProfile.businessName?.trim() ||
-    (isBn ? 'ব্যবসায়িক হিসাব খাতা' : 'Business Ledger');
-  const businessName = localizeLedgerText(rawBusinessName, lang, 'business');
-  const businessPhone = businessProfile.phone?.trim() || '';
-  const businessEmail = businessProfile.email?.trim() || '';
-  const businessAddress = businessProfile.address?.trim()
-    ? localizeLedgerText(businessProfile.address.trim(), lang, 'address')
-    : '';
-  const displayPartyName = localizeLedgerText(invoice.partyName, lang, 'person');
+  const entityInfo = resolveBusinessEntityInfo(businessProfile, lang);
+  const businessName =
+    entityInfo.businessName || (isBn ? 'ব্যবসায়িক হিসাব খাতা' : 'Business Ledger');
+  const businessPhone = entityInfo.phone;
+  const businessEmail = entityInfo.email;
+  const businessAddress = entityInfo.address;
+  const displayPartyName = resolveLocalizedRecordField(
+    invoice.partyName,
+    invoice.partyNameBn,
+    lang,
+    'person'
+  );
   const displayPartyEntity = invoice.partyEntity
-    ? localizeLedgerText(invoice.partyEntity, lang, 'business')
+    ? resolveLocalizedRecordField(
+        invoice.partyEntity,
+        invoice.partyEntityBn,
+        lang,
+        'business'
+      )
     : '';
   const displayPartyAddress = invoice.partyAddress
-    ? localizeLedgerText(invoice.partyAddress, lang, 'address')
+    ? resolveLocalizedRecordField(
+        invoice.partyAddress,
+        invoice.partyAddressBn,
+        lang,
+        'address'
+      )
     : '';
   const isSale = invoice.kind === 'sale';
   const docTitle = isBn
@@ -249,6 +262,19 @@ export async function downloadConsolidatedInvoicePdf(params: {
     partyRows.push({
       label: getAddressLabel(invoice.partyAddressType, invoice.kind, lang),
       value: displayPartyAddress,
+    });
+  }
+  if (!isSale && invoice.supplySourceType) {
+    partyRows.push({
+      label: isBn ? 'সরবরাহের উৎস' : 'Supply Source',
+      value:
+        invoice.supplySourceType === 'factory'
+          ? isBn
+            ? 'কারখানা থেকে সরবরাহ'
+            : 'Supplied from Factory'
+          : isBn
+          ? 'ক্রেতা / ভেন্ডর'
+          : 'Customer / Vendor Purchase',
     });
   }
 
@@ -410,7 +436,12 @@ export async function downloadConsolidatedInvoicePdf(params: {
               ? isBn
                 ? 'পণ্য'
                 : 'Item'
-              : localizeLedgerText(item.productName, lang, 'product');
+              : resolveLocalizedRecordField(
+                  item.productName,
+                  item.productNameBn,
+                  lang,
+                  'product'
+                );
           return `
             <tr style="background:${zebra};">
               <td style="padding:9px 10px;border-bottom:1px solid #E2E8F0;color:#475569;text-align:center;font-variant-numeric:tabular-nums;width:44px;">${escapeHtml(formatNumber(item.sl, lang))}</td>
@@ -476,8 +507,12 @@ export async function downloadConsolidatedInvoicePdf(params: {
         `
         : '';
 
+      const isDockedSig =
+        Math.abs(sigPos.xPct - DEFAULT_SIGNATURE_POSITION.xPct) < 1 &&
+        Math.abs(sigPos.yPct - DEFAULT_SIGNATURE_POSITION.yPct) < 1;
+
       const signatureHtml =
-        isLastPage && signaturePngDataUrl
+        isLastPage && signaturePngDataUrl && !isDockedSig
           ? `
             <div style="position:absolute;left:${sigPos.xPct}%;top:${sigPos.yPct}%;transform:translate(-50%,-50%);z-index:5;text-align:center;">
               <img src="${escapeHtml(signaturePngDataUrl)}" alt="${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}" style="max-height:${sigDims.maxHeightPx}px;max-width:${sigDims.maxWidthPx}px;object-fit:contain;display:block;margin:0 auto;" />
@@ -488,11 +523,34 @@ export async function downloadConsolidatedInvoicePdf(params: {
           `
           : '';
 
+      const authorizedRowCellHtml =
+        signaturePngDataUrl && isDockedSig
+          ? `
+            <div style="width:190px;text-align:center;">
+              <div style="height:56px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;">
+                <img src="${escapeHtml(signaturePngDataUrl)}" alt="${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}" style="max-height:${Math.min(52, sigDims.maxHeightPx)}px;max-width:${sigDims.maxWidthPx}px;object-fit:contain;display:block;margin:0 auto;" />
+              </div>
+              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
+                ${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
+              </div>
+            </div>
+          `
+          : signaturePngDataUrl && !isDockedSig
+          ? `<div style="width:190px;"></div>`
+          : `
+            <div style="width:190px;text-align:center;">
+              <div style="height:56px;"></div>
+              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
+                ${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
+              </div>
+            </div>
+          `;
+
       const counterPartySignatureHtml = isLastPage
         ? `
-          <div style="margin-top:24px;display:flex;justify-content:flex-start;align-items:flex-end;">
+          <div style="margin-top:24px;display:flex;justify-content:space-between;align-items:flex-end;gap:24px;">
             <div style="width:190px;text-align:center;">
-              <div style="height:46px;"></div>
+              <div style="height:56px;"></div>
               <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
                 ${
                   isBn
@@ -505,6 +563,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
                 }
               </div>
             </div>
+            ${authorizedRowCellHtml}
           </div>
         `
         : '';

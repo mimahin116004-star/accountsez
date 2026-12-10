@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -10,11 +10,14 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Settings,
   ShoppingCart,
   Target,
+  Users,
   Wallet,
   Wifi,
   WifiOff,
@@ -52,6 +55,8 @@ interface Props {
   children: React.ReactNode;
 }
 
+const SIDEBAR_COLLAPSE_KEY = 'aez_sidebar_collapsed';
+
 export const AppShell: React.FC<Props> = ({
   businessName,
   userFullName,
@@ -74,18 +79,49 @@ export const AppShell: React.FC<Props> = ({
   children,
 }) => {
   const [moreOpen, setMoreOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSidebarCollapsed();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const navItems: Array<{ id: ModuleId; label: string; icon: React.ReactNode }> = [
-    { id: 'dashboard', label: t('dashboard', lang), icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'sales', label: t('sales', lang), icon: <BarChart3 className="w-4 h-4" /> },
-    { id: 'purchases', label: t('purchases', lang), icon: <ShoppingCart className="w-4 h-4" /> },
-    { id: 'inventory', label: t('inventory', lang), icon: <Boxes className="w-4 h-4" /> },
-    { id: 'cash', label: t('cashBalance', lang), icon: <Wallet className="w-4 h-4" /> },
-    { id: 'daily-target', label: t('dailyTarget', lang), icon: <Target className="w-4 h-4" /> },
-    { id: 'payables', label: t('payables', lang), icon: <ArrowUpRight className="w-4 h-4" /> },
-    { id: 'receivables', label: t('receivables', lang), icon: <ArrowDownLeft className="w-4 h-4" /> },
-    { id: 'reports', label: t('reports', lang), icon: <FileText className="w-4 h-4" /> },
-    { id: 'settings', label: t('settings', lang), icon: <Settings className="w-4 h-4" /> },
+    { id: 'dashboard', label: t('dashboard', lang), icon: <LayoutDashboard className="w-4 h-4 shrink-0" /> },
+    { id: 'sales', label: t('sales', lang), icon: <BarChart3 className="w-4 h-4 shrink-0" /> },
+    { id: 'purchases', label: t('purchases', lang), icon: <ShoppingCart className="w-4 h-4 shrink-0" /> },
+    { id: 'inventory', label: t('inventory', lang), icon: <Boxes className="w-4 h-4 shrink-0" /> },
+    { id: 'cash', label: t('cashBalance', lang), icon: <Wallet className="w-4 h-4 shrink-0" /> },
+    { id: 'daily-target', label: t('dailyTarget', lang), icon: <Target className="w-4 h-4 shrink-0" /> },
+    { id: 'payables', label: t('payables', lang), icon: <ArrowUpRight className="w-4 h-4 shrink-0" /> },
+    { id: 'receivables', label: t('receivables', lang), icon: <ArrowDownLeft className="w-4 h-4 shrink-0" /> },
+    { id: 'parties', label: t('parties', lang), icon: <Users className="w-4 h-4 shrink-0" /> },
+    { id: 'reports', label: t('reports', lang), icon: <FileText className="w-4 h-4 shrink-0" /> },
+    { id: 'settings', label: t('settings', lang), icon: <Settings className="w-4 h-4 shrink-0" /> },
   ];
 
   const handleMobileNav = (id: ModuleId) => {
@@ -93,29 +129,70 @@ export const AppShell: React.FC<Props> = ({
     setMoreOpen(false);
   };
 
+  const collapseLabel = sidebarCollapsed
+    ? lang === 'bn'
+      ? 'সাইডবার বড় করুন (Ctrl+B)'
+      : 'Expand sidebar (Ctrl+B)'
+    : lang === 'bn'
+    ? 'সাইডবার ছোট করুন (Ctrl+B)'
+    : 'Collapse sidebar (Ctrl+B)';
+
   return (
     <div className="print-shell min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] z-30">
-        <div className="relative overflow-hidden px-4 py-4 border-b border-[var(--border-hairline)] space-y-3">
+      <aside
+        data-collapsed={sidebarCollapsed ? 'true' : 'false'}
+        className={`no-print hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] z-30 transition-[width] duration-200 ease-out ${
+          sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-64'
+        }`}
+      >
+        <div
+          className={`relative overflow-hidden border-b border-[var(--border-hairline)] ${
+            sidebarCollapsed ? 'px-2.5 py-3 flex flex-col items-center gap-2.5' : 'px-4 py-4 space-y-3'
+          }`}
+        >
           <CardBrushAccents corners="tr" tone="subtle" />
-          <div className="relative z-10 flex items-center gap-3">
-            <AccountsEZSquareIcon
-              size={38}
-              alt={t('appName', lang)}
-              className="border border-[var(--border-hairline)] shadow-xs"
-            />
-            <div className="min-w-0">
-              <div className="text-sm font-bold text-[var(--text-primary)] truncate">
-                {businessName ? localizeLedgerText(businessName, lang, 'business') : t('appName', lang)}
-              </div>
-              <div className="text-xs text-[var(--text-muted)] truncate">
-                {localizeLedgerText(userFullName, lang, 'person')}
-              </div>
+          <div
+            className={`relative z-10 flex items-center ${
+              sidebarCollapsed ? 'flex-col gap-2 w-full' : 'justify-between gap-2'
+            }`}
+          >
+            <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'justify-center' : 'gap-2.5'}`}>
+              <AccountsEZSquareIcon
+                size={36}
+                alt={t('appName', lang)}
+                className="border border-[var(--border-hairline)] shadow-xs shrink-0"
+              />
+              {!sidebarCollapsed && (
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+                    {businessName ? localizeLedgerText(businessName, lang, 'business') : t('appName', lang)}
+                  </div>
+                  <div className="text-xs text-[var(--text-muted)] truncate">
+                    {localizeLedgerText(userFullName, lang, 'person')}
+                  </div>
+                </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              data-testid="sidebar-collapse-toggle"
+              onClick={toggleSidebarCollapsed}
+              aria-expanded={!sidebarCollapsed}
+              aria-label={collapseLabel}
+              title={collapseLabel}
+              className="min-w-[32px] min-h-[32px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
           </div>
 
-          {(businesses.length > 0 || onAddBusiness) && (
+          {!sidebarCollapsed && (businesses.length > 0 || onAddBusiness) && (
             <div className="space-y-1.5">
               {businesses.length > 0 && onSwitchBusiness && (
                 <div>
@@ -154,11 +231,23 @@ export const AppShell: React.FC<Props> = ({
               )}
             </div>
           )}
+
+          {sidebarCollapsed && onAddBusiness && (
+            <button
+              type="button"
+              onClick={onAddBusiness}
+              title={t('addBusiness', lang)}
+              aria-label={t('addBusiness', lang)}
+              className="relative z-10 w-10 h-9 rounded-lg border border-dashed border-[var(--border-hairline)] text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] flex items-center justify-center cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <nav
           aria-label={lang === 'bn' ? 'মূল নেভিগেশন' : 'Main navigation'}
-          className="flex-1 overflow-y-auto px-3 py-3 space-y-1"
+          className={`flex-1 overflow-y-auto py-3 space-y-1 ${sidebarCollapsed ? 'px-2' : 'px-3'}`}
         >
           {navItems.map((item) => {
             const active = activeModule === item.id;
@@ -166,35 +255,48 @@ export const AppShell: React.FC<Props> = ({
               <button
                 key={item.id}
                 type="button"
+                data-testid={`nav-item-${item.id}`}
                 onClick={() => onNavigate(item.id)}
-                className={`w-full min-h-[42px] px-3 rounded-lg flex items-center gap-3 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                title={sidebarCollapsed ? item.label : undefined}
+                aria-label={item.label}
+                className={`w-full min-h-[42px] py-2 rounded-lg flex items-center text-sm font-medium transition-colors cursor-pointer ${
+                  sidebarCollapsed ? 'justify-center px-2' : 'gap-3 px-3 text-left'
+                } ${
                   active
-                    ? 'bg-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] text-white aez-gradient-active'
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {item.icon}
-                <span className="truncate">{item.label}</span>
+                {!sidebarCollapsed && <span className="leading-snug">{item.label}</span>}
               </button>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-[var(--border-hairline)] space-y-2">
-          <PWAInstallButton lang={lang} />
+        <div className={`p-3 border-t border-[var(--border-hairline)] space-y-2 ${sidebarCollapsed ? 'px-2' : ''}`}>
+          {!sidebarCollapsed && <PWAInstallButton lang={lang} />}
           <button
             type="button"
             onClick={onLogout}
-            className="w-full min-h-[40px] px-3 rounded-lg flex items-center gap-2.5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white transition-colors cursor-pointer"
+            title={sidebarCollapsed ? t('logout', lang) : undefined}
+            aria-label={t('logout', lang)}
+            className={`w-full min-h-[40px] rounded-lg flex items-center text-xs font-semibold bg-red-600 hover:bg-red-700 text-white transition-colors cursor-pointer ${
+              sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            }`}
           >
-            <LogOut className="w-4 h-4" />
-            <span>{t('logout', lang)}</span>
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>{t('logout', lang)}</span>}
           </button>
         </div>
       </aside>
 
       {/* Main Column */}
-      <div className="print-main flex-1 lg:pl-64 flex flex-col min-w-0 pb-[72px] lg:pb-0">
+      <div
+        className={`print-main flex-1 flex flex-col min-w-0 pb-[72px] lg:pb-0 transition-[padding-left] duration-200 ease-out ${
+          sidebarCollapsed ? 'lg:pl-[76px]' : 'lg:pl-64'
+        }`}
+      >
         {/* Upper Ribbon */}
         <header className="no-print sticky top-0 z-20 relative overflow-hidden bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 py-2 lg:py-0 lg:h-16 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-4">
           <BrandBrushstroke
@@ -336,7 +438,7 @@ export const AppShell: React.FC<Props> = ({
           type="button"
           onClick={() => setMoreOpen(true)}
           className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
-            ['inventory', 'daily-target', 'payables', 'receivables', 'reports', 'settings'].includes(
+            ['inventory', 'daily-target', 'payables', 'receivables', 'parties', 'reports', 'settings'].includes(
               activeModule
             )
               ? 'text-[var(--accent)] font-semibold'

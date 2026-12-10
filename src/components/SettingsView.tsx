@@ -9,9 +9,11 @@ import {
   EyeOff,
   ImagePlus,
   KeyRound,
+  Palette,
   PenTool,
   Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
   Type,
   Upload,
@@ -21,11 +23,13 @@ import { auth } from '../firebase';
 import type {
   BusinessProfile,
   CustomBilingualPair,
+  CustomThemePalette,
   FontSizeId,
   FontStyleId,
   Language,
   LedgerData,
   MfsAccount,
+  ThemeGradientId,
   ThemeId,
   UserAccount,
 } from '../types/ledger';
@@ -51,6 +55,14 @@ import { localizeLedgerText, syncCustomDictionaryEntries } from '../utils/biling
 import { t } from '../utils/i18n';
 import { processImageUpload } from '../utils/imageAssets';
 import {
+  PRESET_GRADIENT_OPTIONS,
+  SOLID_THEME_OPTIONS,
+  buildCustomThemeFromSwatches,
+  extractThemeFromImageFile,
+  getCompanionThemeForGradient,
+  resolveGradientCss,
+} from '../utils/themeStudio';
+import {
   FONT_SIZE_OPTIONS,
   FONT_STYLE_OPTIONS,
   getFontSizeBasePx,
@@ -58,7 +70,6 @@ import {
   normalizeFontSize,
   normalizeFontStyle,
 } from '../utils/typography';
-import { THEME_PALETTES } from './BusinessSetupWizard';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BanglaTextInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
@@ -73,6 +84,13 @@ interface Props {
   onUpdateProfile: (profile: BusinessProfile) => void;
   onImportBackup: (imported: LedgerData) => void;
   onPreviewTypography?: (fontSize: FontSizeId | null, fontStyle: FontStyleId | null) => void;
+  onPreviewThemeConfig?: (
+    config: {
+      theme: ThemeId;
+      themeGradient?: ThemeGradientId;
+      customTheme?: CustomThemePalette;
+    } | null
+  ) => void;
   onUserEmailUpdated?: (nextEmail: string) => void;
 }
 
@@ -84,6 +102,7 @@ export const SettingsView: React.FC<Props> = ({
   onUpdateProfile,
   onImportBackup,
   onPreviewTypography,
+  onPreviewThemeConfig,
   onUserEmailUpdated,
 }) => {
   const [businessName, setBusinessName] = useState(() =>
@@ -96,6 +115,20 @@ export const SettingsView: React.FC<Props> = ({
   );
   const [language, setLanguage] = useState<Language>(ledger.profile.language);
   const [theme, setTheme] = useState<ThemeId>(ledger.profile.theme);
+  const [themeMode, setThemeMode] = useState<'solid' | 'gradient' | 'none'>(
+    ledger.profile.themeMode ||
+      (ledger.profile.themeGradient && ledger.profile.themeGradient !== 'none'
+        ? 'gradient'
+        : 'solid')
+  );
+  const [themeGradient, setThemeGradient] = useState<ThemeGradientId>(
+    ledger.profile.themeGradient || 'none'
+  );
+  const [customTheme, setCustomTheme] = useState<CustomThemePalette | undefined>(
+    ledger.profile.customTheme
+  );
+  const [themeImageExtracting, setThemeImageExtracting] = useState(false);
+  const [themeImageError, setThemeImageError] = useState('');
   const [fontSize, setFontSize] = useState<FontSizeId>(() =>
     normalizeFontSize(ledger.profile.fontSize)
   );
@@ -212,12 +245,124 @@ export const SettingsView: React.FC<Props> = ({
     setAccountEmail(user.email);
   }, [user.email]);
 
-  // Clear unsaved live typography preview if user navigates away without saving
+  // Clear unsaved live typography and theme previews if user navigates away without saving
   useEffect(() => {
     return () => {
       onPreviewTypography?.(null, null);
+      onPreviewThemeConfig?.(null);
     };
-  }, [onPreviewTypography]);
+  }, [onPreviewTypography, onPreviewThemeConfig]);
+
+  const emitThemePreview = (
+    nextTheme: ThemeId,
+    nextGradient: ThemeGradientId,
+    nextCustom?: CustomThemePalette
+  ) => {
+    onPreviewThemeConfig?.({
+      theme: nextTheme,
+      themeGradient: nextGradient !== 'none' ? nextGradient : undefined,
+      customTheme: nextCustom,
+    });
+  };
+
+  const handleSelectSolidTheme = (nextTheme: ThemeId) => {
+    setThemeImageError('');
+    markProfileDirty();
+    if (themeMode === 'solid' && theme === nextTheme) {
+      // Clicking the already-selected solid color unselects it cleanly
+      setThemeMode('none');
+      setTheme('emerald');
+      setThemeGradient('none');
+      emitThemePreview('emerald', 'none', customTheme);
+      return;
+    }
+    setThemeMode('solid');
+    setTheme(nextTheme);
+    setThemeGradient('none');
+    emitThemePreview(nextTheme, 'none', customTheme);
+  };
+
+  const handleSelectGradient = (nextGradient: ThemeGradientId) => {
+    markProfileDirty();
+    if (themeMode === 'gradient' && themeGradient === nextGradient) {
+      // Clicking the already-selected gradient unselects it cleanly
+      setThemeMode('none');
+      setThemeGradient('none');
+      setTheme('emerald');
+      emitThemePreview('emerald', 'none', customTheme);
+      return;
+    }
+    const nextBaseTheme =
+      nextGradient === 'image-extracted' && customTheme
+        ? 'custom'
+        : nextGradient === 'theme-derived'
+        ? theme
+        : getCompanionThemeForGradient(nextGradient, theme);
+    setThemeMode('gradient');
+    setThemeGradient(nextGradient);
+    setTheme(nextBaseTheme);
+    emitThemePreview(nextBaseTheme, nextGradient, customTheme);
+  };
+
+  const handleThemeImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.type && !file.type.startsWith('image/')) {
+      setThemeImageError(
+        lang === 'bn'
+          ? 'অনুগ্রহ করে একটি বৈধ ইমেজ ফাইল (PNG, JPG, WEBP, GIF ইত্যাদি) আপলোড করুন।'
+          : 'Please upload a valid image file (PNG, JPG, WEBP, GIF, etc.).'
+      );
+      return;
+    }
+    setThemeImageError('');
+    setThemeImageExtracting(true);
+    try {
+      const extracted = await extractThemeFromImageFile(file);
+      setCustomTheme(extracted);
+      setTheme('custom');
+      setThemeMode('solid');
+      setThemeGradient('none');
+      markProfileDirty();
+      emitThemePreview('custom', 'none', extracted);
+    } catch {
+      setThemeImageError(
+        lang === 'bn'
+          ? 'ইমেজ থেকে রঙ শনাক্ত করা যায়নি। অন্য ছবি চেষ্টা করুন।'
+          : 'Could not extract colors from this image. Please try another image file.'
+      );
+    } finally {
+      setThemeImageExtracting(false);
+    }
+  };
+
+  const handleRepickExtractedSwatch = (seedHex: string) => {
+    if (!customTheme) return;
+    const rebuilt = buildCustomThemeFromSwatches({
+      dominantHex: customTheme.dominantHex,
+      vibrantHex: customTheme.vibrantHex,
+      mutedHex: customTheme.mutedHex,
+      primarySeedHex: seedHex,
+      name: customTheme.name,
+    });
+    setCustomTheme(rebuilt);
+    setTheme('custom');
+    setThemeMode('solid');
+    setThemeGradient('none');
+    markProfileDirty();
+    emitThemePreview('custom', 'none', rebuilt);
+  };
+
+  const handleResetThemeStudio = () => {
+    setTheme('emerald');
+    setThemeMode('solid');
+    setThemeGradient('none');
+    setCustomTheme(undefined);
+    setThemeImageError('');
+    markProfileDirty();
+    emitThemePreview('emerald', 'none', undefined);
+  };
 
   const handleSelectFontSize = (nextSize: FontSizeId) => {
     setFontSize(nextSize);
@@ -385,11 +530,15 @@ export const SettingsView: React.FC<Props> = ({
       customBilingualPairs: customPairs.length > 0 ? customPairs : undefined,
       language,
       theme,
+      themeMode,
+      themeGradient: themeMode === 'gradient' && themeGradient !== 'none' ? themeGradient : undefined,
+      customTheme: customTheme || undefined,
       fontSize,
       fontStyle,
       mfsAccounts,
     });
     onPreviewTypography?.(null, null);
+    onPreviewThemeConfig?.(null);
     setProfileSaved(true);
     if (profileSavedTimerRef.current) window.clearTimeout(profileSavedTimerRef.current);
     profileSavedTimerRef.current = window.setTimeout(() => setProfileSaved(false), 3500);
@@ -1020,55 +1169,306 @@ export const SettingsView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Language & Theme */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
-              {lang === 'bn' ? 'ভাষা' : 'Language'}
-            </span>
-            <div className="flex gap-2">
-              {(['en', 'bn'] as const).map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  aria-pressed={language === code}
-                  onClick={() => setLanguage(code)}
-                  className={`flex-1 min-h-[44px] rounded-lg border text-sm font-medium cursor-pointer ${
-                    language === code
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                      : 'border-[var(--border-hairline)]'
-                  }`}
-                >
-                  {code === 'en' ? 'English' : 'বাংলা'}
-                </button>
-              ))}
+        {/* Language Selector */}
+        <div>
+          <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
+            {lang === 'bn' ? 'ভাষা' : 'Language'}
+          </span>
+          <div className="flex gap-2 max-w-sm">
+            {(['en', 'bn'] as const).map((code) => (
+              <button
+                key={code}
+                type="button"
+                aria-pressed={language === code}
+                onClick={() => setLanguage(code)}
+                className={`flex-1 min-h-[44px] rounded-lg border text-sm font-medium cursor-pointer ${
+                  language === code
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                    : 'border-[var(--border-hairline)]'
+                }`}
+              >
+                {code === 'en' ? 'English' : 'বাংলা'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Expanded Theme Color Studio */}
+        <div
+          data-testid="settings-theme-studio"
+          className="pt-4 border-t border-[var(--border-hairline)] space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
+                <Palette className="w-4 h-4 text-[var(--accent-ink)]" />
+                <span>{lang === 'bn' ? 'থিম কালার স্টুডিও' : 'Theme Colour Studio'}</span>
+              </h4>
+              <p className="text-xs text-[var(--text-muted)]">
+                {lang === 'bn'
+                  ? 'একরঙা প্রিসেট, ছবি থেকে স্বয়ংক্রিয় থিম অথবা রঙের গ্রেডিয়েন্ট বেছে নিন'
+                  : 'Choose classic & expanded solid presets, auto-extract a palette from any image, or apply color gradients.'}
+              </p>
             </div>
+            {(theme !== 'emerald' || themeGradient !== 'none' || Boolean(customTheme)) && (
+              <button
+                type="button"
+                data-testid="settings-theme-reset"
+                onClick={handleResetThemeStudio}
+                className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'ডিফল্ট থিম' : 'Reset Theme'}</span>
+              </button>
+            )}
           </div>
 
-          <div>
-            <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
-              {lang === 'bn' ? 'থিম রঙ' : 'Theme Colour'}
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              {THEME_PALETTES.map((p) => (
+          {/* 1. Auto-Generate Theme from Uploaded Image */}
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'ছবি আপলোড করে স্বয়ংক্রিয় থিম তৈরি করুন'
+                      : 'Auto-Generate Theme from Uploaded Image'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                  {lang === 'bn'
+                    ? 'PNG, JPG, WEBP, GIF ইত্যাদি ছবি থেকে প্রধান, উজ্জ্বল ও সহায়ক রঙ নিয়ে পূর্ণ অ্যাপ থিম তৈরি হবে।'
+                    : 'Upload any image (PNG, JPG, WEBP, GIF) to extract dominant, vibrant & muted tones with WCAG-readable contrast.'}
+                </p>
+              </div>
+
+              <label className="min-h-[38px] px-3.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-ink)] inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>
+                  {themeImageExtracting
+                    ? lang === 'bn'
+                      ? 'রঙ বিশ্লেষণ হচ্ছে...'
+                      : 'Extracting colors...'
+                    : lang === 'bn'
+                    ? 'ছবি থেকে থিম তৈরি করুন'
+                    : 'Upload Theme Image'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  data-testid="settings-theme-image-input"
+                  disabled={themeImageExtracting}
+                  onChange={handleThemeImageUpload}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+
+            {themeImageError && (
+              <p role="alert" className="text-xs font-medium text-red-600">
+                {themeImageError}
+              </p>
+            )}
+
+            {customTheme && (
+              <div
+                data-testid="settings-theme-extracted-panel"
+                className="pt-2.5 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {lang === 'bn'
+                      ? 'শনাক্তকৃত রঙ (প্রধান রঙ হিসেবে নির্বাচন করতে ক্লিক করুন):'
+                      : 'Extracted Swatches (click any swatch to re-pick primary accent):'}
+                    {customTheme.name ? ` · ${customTheme.name}` : ''}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        {
+                          key: 'dominant',
+                          hex: customTheme.dominantHex,
+                          label: lang === 'bn' ? 'প্রধান' : 'Dominant',
+                        },
+                        {
+                          key: 'vibrant',
+                          hex: customTheme.vibrantHex,
+                          label: lang === 'bn' ? 'উজ্জ্বল' : 'Vibrant',
+                        },
+                        {
+                          key: 'muted',
+                          hex: customTheme.mutedHex,
+                          label: lang === 'bn' ? 'সহায়ক' : 'Muted',
+                        },
+                      ] as const
+                    ).map((sw) => (
+                      <button
+                        key={sw.key}
+                        type="button"
+                        data-testid={`theme-swatch-${sw.key}`}
+                        onClick={() => handleRepickExtractedSwatch(sw.hex)}
+                        className="min-h-[32px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent)] text-[11px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span
+                          className="w-3.5 h-3.5 rounded-full border border-black/10 shrink-0"
+                          style={{ backgroundColor: sw.hex }}
+                        />
+                        <span>{sw.label}</span>
+                        <span className="font-mono-num text-[10px] text-[var(--text-muted)]">
+                          {sw.hex}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <button
-                  key={p.id}
                   type="button"
-                  aria-pressed={theme === p.id}
-                  onClick={() => setTheme(p.id)}
-                  className={`min-h-[40px] px-2.5 rounded-lg border text-xs font-medium flex items-center gap-2 cursor-pointer ${
-                    theme === p.id
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                      : 'border-[var(--border-hairline)]'
+                  data-testid="theme-solid-custom"
+                  aria-pressed={themeMode === 'solid' && theme === 'custom'}
+                  onClick={() => handleSelectSolidTheme('custom')}
+                  className={`min-h-[34px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                    themeMode === 'solid' && theme === 'custom'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                   }`}
                 >
                   <span
-                    className="w-3.5 h-3.5 rounded-full shrink-0"
-                    style={{ backgroundColor: p.swatch }}
+                    className="w-3.5 h-3.5 rounded-full border border-black/10"
+                    style={{ backgroundColor: customTheme.accentHex }}
                   />
-                  <span className="truncate">{lang === 'bn' ? p.nameBn : p.nameEn}</span>
+                  <span>
+                    {themeMode === 'solid' && theme === 'custom'
+                      ? lang === 'bn'
+                        ? 'সক্রিয় কাস্টম থিম'
+                        : 'Custom Theme Active'
+                      : lang === 'bn'
+                      ? 'কাস্টম থিম ব্যবহার করুন'
+                      : 'Apply Extracted Theme'}
+                  </span>
                 </button>
-              ))}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Solid Colour Options */}
+          <div className="space-y-2">
+            <span className="block text-xs font-medium text-[var(--text-secondary)]">
+              {lang === 'bn' ? 'একরঙা রঙের অপশন' : 'Solid Colour Options'}
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+              {SOLID_THEME_OPTIONS.map((p) => {
+                const selected = themeMode === 'solid' && theme === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-testid={`theme-solid-${p.id}`}
+                    aria-pressed={selected}
+                    onClick={() => handleSelectSolidTheme(p.id)}
+                    className={`min-h-[42px] px-2.5 rounded-xl border text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors ${
+                      selected
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)] font-semibold'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50'
+                    }`}
+                  >
+                    <span
+                      className="w-4 h-4 rounded-full shrink-0 border border-black/10"
+                      style={{
+                        background: `linear-gradient(135deg, ${p.swatch} 55%, ${p.secondarySwatch} 55%)`,
+                      }}
+                    />
+                    <span className="truncate">{lang === 'bn' ? p.nameBn : p.nameEn}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3. Colour Gradient Options */}
+          <div className="space-y-2">
+            <span className="block text-xs font-medium text-[var(--text-secondary)]">
+              {lang === 'bn' ? 'রঙের গ্রেডিয়েন্ট অপশন' : 'Colour Gradient Options'}
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+              {PRESET_GRADIENT_OPTIONS.filter((g) => g.id !== 'none').map((g) => {
+                const selected = themeMode === 'gradient' && themeGradient === g.id;
+                const previewCss =
+                  resolveGradientCss(theme, g.id, customTheme) || g.cssGradient;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    data-testid={`theme-gradient-${g.id}`}
+                    aria-pressed={selected}
+                    onClick={() => handleSelectGradient(g.id)}
+                    className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-left text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors ${
+                      selected
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)] font-semibold'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50'
+                    }`}
+                  >
+                    <span
+                      className="w-5 h-5 rounded-md shrink-0 border border-black/10"
+                      style={{ background: previewCss }}
+                    />
+                    <span className="truncate">{lang === 'bn' ? g.nameBn : g.nameEn}</span>
+                  </button>
+                );
+              })}
+
+              {customTheme && (
+                <button
+                  type="button"
+                  data-testid="theme-gradient-image-extracted"
+                  aria-pressed={themeMode === 'gradient' && themeGradient === 'image-extracted'}
+                  onClick={() => handleSelectGradient('image-extracted')}
+                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-left text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors ${
+                    themeMode === 'gradient' && themeGradient === 'image-extracted'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)] font-semibold'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]/50'
+                  }`}
+                >
+                  <span
+                    className="w-5 h-5 rounded-md shrink-0 border border-black/10"
+                    style={{
+                      background:
+                        resolveGradientCss('custom', 'image-extracted', customTheme) ||
+                        customTheme.accentHex,
+                    }}
+                  />
+                  <span className="truncate">
+                    {lang === 'bn' ? 'ছবির গ্রেডিয়েন্ট' : 'Image Gradient'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Live Theme & Gradient Preview Strip */}
+          <div
+            data-testid="settings-theme-live-preview"
+            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-3.5 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="space-y-0.5">
+              <div className="text-xs font-bold text-[var(--text-primary)]">
+                {lang === 'bn'
+                  ? 'লাইভ থিম ও কনট্রাস্ট প্রিভিউ'
+                  : 'Live Theme & Gradient Preview'}
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {lang === 'bn'
+                  ? 'সব বাটন, কার্ড ও নেভিগেশনে তাৎক্ষণিকভাবে প্রয়োগ হচ্ছে'
+                  : 'Applied live across primary buttons, active sidebar items, cards, and highlights.'}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="px-2.5 py-1 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-ink)]">
+                {lang === 'bn' ? 'নমুনা ট্যাগ' : 'Surface Tint'}
+              </span>
+              <span className="aez-btn-brush px-3.5 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-semibold">
+                {lang === 'bn' ? 'প্রাইমারি বাটন' : 'Primary Action'}
+              </span>
             </div>
           </div>
         </div>

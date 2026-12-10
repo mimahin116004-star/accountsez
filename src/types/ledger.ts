@@ -1,4 +1,45 @@
-export type ThemeId = 'emerald' | 'indigo' | 'amber' | 'slate';
+export type PresetSolidThemeId =
+  | 'emerald'
+  | 'indigo'
+  | 'amber'
+  | 'slate'
+  | 'teal'
+  | 'rose'
+  | 'violet'
+  | 'cobalt'
+  | 'terracotta'
+  | 'forest';
+
+export type ThemeId = PresetSolidThemeId | 'custom';
+
+export type ThemeGradientId =
+  | 'none'
+  | 'theme-derived'
+  | 'emerald-mint'
+  | 'ocean-breeze'
+  | 'royal-twilight'
+  | 'sunset-copper'
+  | 'berry-rose'
+  | 'image-extracted';
+
+export interface CustomThemePalette {
+  name?: string;
+  dominantHex: string;
+  vibrantHex: string;
+  mutedHex: string;
+  accentHex: string;
+  accentHoverHex: string;
+  accentSoftHex: string;
+  accentInkHex: string;
+  accentBorderHex: string;
+  canvasHex: string;
+  subtleHex: string;
+  borderHex: string;
+  textPrimaryHex: string;
+  textSecondaryHex: string;
+  textMutedHex: string;
+}
+
 export type Language = 'en' | 'bn';
 export type FontSizeId = 'small' | 'medium' | 'large' | 'xlarge';
 export type FontStyleId = 'modern' | 'clean' | 'classic' | 'rounded';
@@ -9,6 +50,7 @@ export type ModuleId =
   | 'sales'
   | 'purchases'
   | 'inventory'
+  | 'parties'
   | 'cash'
   | 'daily-target'
   | 'payables'
@@ -35,6 +77,7 @@ export interface PaymentAllocation {
 export interface Product {
   id: string;
   name: string;
+  nameBn?: string;
   unit: UnitType;
   groupKey?: string;
   createdAt: string;
@@ -61,16 +104,25 @@ export interface OpeningInventoryItem {
 }
 
 export type PartyAddressType = 'entity' | 'home';
+export type PartyStatus = 'active' | 'prospect' | 'inactive';
+export type SupplySourceType = 'vendor' | 'factory';
 
 export interface SavedParty {
   id: string;
   role: 'customer' | 'supplier';
+  sourceType?: SupplySourceType;
   name: string;
+  nameBn?: string;
   entityName?: string;
+  entityNameBn?: string;
   phone?: string;
   email?: string;
   address?: string;
+  addressBn?: string;
   addressType?: PartyAddressType;
+  category?: string;
+  notes?: string;
+  status?: PartyStatus;
   updatedAt: string;
 }
 
@@ -78,10 +130,13 @@ export interface SaleTransaction {
   id: string;
   invoiceGroupId?: string;
   customerName: string;
+  customerNameBn?: string;
   customerEntity?: string;
+  customerEntityBn?: string;
   phone?: string;
   customerEmail?: string;
   customerAddress?: string;
+  customerAddressBn?: string;
   customerAddressType?: PartyAddressType;
   date: string; // YYYY-MM-DD (Asia/Dhaka)
   productId: string;
@@ -99,10 +154,14 @@ export interface PurchaseTransaction {
   id: string;
   invoiceGroupId?: string;
   supplierName: string;
+  supplierNameBn?: string;
   supplierEntity?: string;
+  supplierEntityBn?: string;
+  supplySourceType?: SupplySourceType;
   phone?: string;
   supplierEmail?: string;
   supplierAddress?: string;
+  supplierAddressBn?: string;
   supplierAddressType?: PartyAddressType;
   date: string; // YYYY-MM-DD
   productId: string;
@@ -194,9 +253,11 @@ export interface CustomBilingualPair {
 
 export interface BusinessProfile {
   businessName: string;
+  businessNameBn?: string;
   phone: string;
   email?: string;
   address?: string;
+  addressBn?: string;
   logoPngDataUrl?: string;
   logoScale?: number;
   signaturePngDataUrl?: string;
@@ -206,6 +267,9 @@ export interface BusinessProfile {
   mfsAccounts: MfsAccount[];
   language: Language;
   theme: ThemeId;
+  themeMode?: 'solid' | 'gradient' | 'none';
+  themeGradient?: ThemeGradientId;
+  customTheme?: CustomThemePalette;
   fontSize?: FontSizeId;
   fontStyle?: FontStyleId;
   setupCompleted: boolean;

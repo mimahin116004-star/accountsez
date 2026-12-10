@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Edit2, History, Layers, Plus, Trash2, Users, X } from 'lucide-react';
-import type { Language, LedgerData, OpeningInventoryItem, Product, UnitType } from '../types/ledger';
+import { ChevronDown, Edit2, Factory, History, Layers, Plus, Trash2, Users, X } from 'lucide-react';
+import type { Language, LedgerData, OpeningInventoryItem, Product, SupplySourceType, UnitType } from '../types/ledger';
 import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { round2 } from '../utils/accounting';
 import {
@@ -37,6 +37,7 @@ import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
 import { PartyProfileModal } from './PartyProfileModal';
 import { UnitSelector } from './UnitSelector';
+import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { WordAutocompleteInput } from './WordAutocompleteInput';
 
 interface Props {
@@ -51,6 +52,7 @@ interface Props {
   onEditProduct: (updatedProduct: Product, updatedOpening?: OpeningInventoryItem | null) => void;
   onQuickEditProduct?: (productId: string, patch: { name: string; unit: UnitType }) => void;
   onDeleteProduct: (productId: string) => void;
+  onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
 
 export const InventoryView: React.FC<Props> = ({
@@ -64,6 +66,7 @@ export const InventoryView: React.FC<Props> = ({
   onEditProduct,
   onQuickEditProduct,
   onDeleteProduct,
+  onUpdatePartyProfile,
 }) => {
   const [showOpeningModal, setShowOpeningModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -454,17 +457,30 @@ export const InventoryView: React.FC<Props> = ({
   };
 
   const partyDirectory = useMemo(() => {
-    const supMap = new Map<string, { name: string; entityName?: string; phone?: string }>();
+    const supMap = new Map<
+      string,
+      { name: string; entityName?: string; phone?: string; sourceType?: SupplySourceType }
+    >();
     for (const s of ledger.savedSuppliers || []) {
       const k = s.name.trim().toLowerCase();
       if (k) {
-        supMap.set(k, { name: s.name, entityName: s.entityName, phone: s.phone });
+        supMap.set(k, {
+          name: s.name,
+          entityName: s.entityName,
+          phone: s.phone,
+          sourceType: s.sourceType,
+        });
       }
     }
     for (const p of ledger.purchases) {
       const k = p.supplierName.trim().toLowerCase();
       if (k && !supMap.has(k)) {
-        supMap.set(k, { name: p.supplierName, entityName: p.supplierEntity, phone: p.phone });
+        supMap.set(k, {
+          name: p.supplierName,
+          entityName: p.supplierEntity,
+          phone: p.phone,
+          sourceType: p.supplySourceType,
+        });
       }
     }
 
@@ -842,19 +858,35 @@ export const InventoryView: React.FC<Props> = ({
                       <td className="py-2 px-3 font-medium capitalize">{getMovementTypeLabel(m.type, lang)}</td>
                       <td className="py-2 px-3">
                         {m.type === 'purchase' || m.type === 'sale' ? (
-                          <button
-                            type="button"
-                            data-testid={`movement-party-link-${m.id}`}
-                            onClick={() =>
-                              setProfileParty({
-                                role: m.type === 'purchase' ? 'supplier' : 'customer',
-                                name: m.partyName,
-                              })
-                            }
-                            className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
-                          >
-                            {getPartyDisplayLabel(m.partyName, lang)}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid={`movement-party-link-${m.id}`}
+                              onClick={() =>
+                                setProfileParty({
+                                  role: m.type === 'purchase' ? 'supplier' : 'customer',
+                                  name: m.partyName,
+                                })
+                              }
+                              className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
+                            >
+                              {getPartyDisplayLabel(m.partyName, lang)}
+                            </button>
+                            {m.type === 'purchase' &&
+                              (m.supplySourceType === 'factory' ? (
+                                <span
+                                  data-testid={`movement-source-factory-${m.id}`}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold"
+                                >
+                                  <Factory className="w-2.5 h-2.5" />
+                                  <span>{lang === 'bn' ? 'কারখানা' : 'Factory'}</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                                  {lang === 'bn' ? 'ভেন্ডর' : 'Vendor'}
+                                </span>
+                              ))}
+                          </div>
                         ) : (
                           getPartyDisplayLabel(m.partyName, lang)
                         )}
@@ -915,12 +947,20 @@ export const InventoryView: React.FC<Props> = ({
                       key={`sup-${sup.name}`}
                       type="button"
                       onClick={() => setProfileParty({ role: 'supplier', name: sup.name })}
-                      className="text-left text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
+                      className="text-left text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer inline-flex items-center gap-1.5"
                     >
-                      {localizeLedgerText(sup.name, lang, 'person')}
-                      {sup.entityName
-                        ? ` (${localizeLedgerText(sup.entityName, lang, 'business')})`
-                        : ''}
+                      <span>
+                        {localizeLedgerText(sup.name, lang, 'person')}
+                        {sup.entityName
+                          ? ` (${localizeLedgerText(sup.entityName, lang, 'business')})`
+                          : ''}
+                      </span>
+                      {sup.sourceType === 'factory' && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold no-underline">
+                          <Factory className="w-2.5 h-2.5" />
+                          <span>{lang === 'bn' ? 'কারখানা' : 'Factory'}</span>
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -1236,6 +1276,10 @@ export const InventoryView: React.FC<Props> = ({
           role={profileParty.role}
           partyName={profileParty.name}
           lang={lang}
+          onUpdatePartyProfile={onUpdatePartyProfile}
+          onRename={(nextName) =>
+            setProfileParty((prev) => (prev ? { ...prev, name: nextName } : null))
+          }
           onClose={() => setProfileParty(null)}
         />
       )}

@@ -180,3 +180,20 @@ test('converts personal honorifics and titles intelligently while preserving upp
   assert.equal(localizeLedgerText('MD', 'bn', 'business'), 'এমডি');
   assert.equal(localizeLedgerText('এমডি', 'en', 'business'), 'MD');
 });
+
+test('translates factory and industrial terms naturally between English and Bangla', () => {
+  assert.equal(
+    localizeLedgerText('Bengal Steel Foundry', 'bn', 'person'),
+    'বেঙ্গল স্টিল ফাউন্ড্রি'
+  );
+  assert.equal(
+    localizeLedgerText('Bengal Steel Factory', 'bn', 'business'),
+    'বেঙ্গল স্টিল ফ্যাক্টরি'
+  );
+  assert.equal(
+    localizeLedgerText('বেঙ্গল স্টিল ফাউন্ড্রি', 'en', 'business'),
+    'Bengal Steel Foundry'
+  );
+  assert.equal(localizeLedgerText('Mild Steel Rod', 'bn', 'product'), 'মাইল্ড স্টিল রড');
+});
+

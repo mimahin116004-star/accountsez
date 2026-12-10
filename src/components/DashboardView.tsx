@@ -8,12 +8,13 @@ import {
   ChevronRight,
   Clock,
   FileText,
+  Pencil,
   ShoppingCart,
   Target,
   Wallet,
   X,
 } from 'lucide-react';
-import type { Language, MfsAccount, ModuleId } from '../types/ledger';
+import type { Language, LedgerData, MfsAccount, ModuleId } from '../types/ledger';
 import {
   ComputedLedgerState,
   groupPayablesByPartyDate,
@@ -23,28 +24,38 @@ import {
 import { localizeLedgerText } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
+import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { AccountsEZDashboardSkeleton } from './AccountsEZLoader';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { PartyProfileModal } from './PartyProfileModal';
 
 interface Props {
   businessName: string;
+  ledger?: LedgerData;
   monthSnapshot: MonthSnapshot;
   ledgerState: ComputedLedgerState;
   mfsAccounts: MfsAccount[];
   lang: Language;
   isRefreshing?: boolean;
   onNavigate: (mod: ModuleId) => void;
+  onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
 
 export const DashboardView: React.FC<Props> = ({
   businessName,
+  ledger,
   monthSnapshot,
   ledgerState,
   mfsAccounts,
   lang,
   isRefreshing = false,
   onNavigate,
+  onUpdatePartyProfile,
 }) => {
+  const [profileParty, setProfileParty] = React.useState<{
+    role: 'customer' | 'supplier';
+    name: string;
+  } | null>(null);
   const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
   const { payablesSummary, receivablesSummary, payables, receivables } = ledgerState;
   const dt = monthSnapshot.dailyTarget;
@@ -629,78 +640,125 @@ export const DashboardView: React.FC<Props> = ({
             ) : (
               <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
                 {upcomingPayables.map((p) => (
-                  <button
+                  <div
                     key={`ap-due-${p.id}`}
-                    type="button"
-                    onClick={() => onNavigate('payables')}
-                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-50 flex items-center justify-between gap-2 text-xs"
                   >
-                    <span className="inline-flex items-center gap-2 text-amber-900 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('payables')}
+                      className="flex-1 text-left inline-flex items-center gap-2 text-amber-900 font-medium cursor-pointer min-w-0"
+                    >
                       <Clock className="w-4 h-4 text-amber-700 shrink-0" />
-                      <span>
+                      <span className="truncate">
                         {lang === 'bn'
                           ? `৩ দিনের মধ্যে দেয়: ${localizeLedgerText(p.partyName, 'bn', 'person')}-কে ${formatBDT(p.outstandingAmount, lang)} পরিশোধ করুন।`
                           : `3 Days to Go: Pay Tk ${formatNumber(p.outstandingAmount, 'en')} to ${localizeLedgerText(p.partyName, 'en', 'person')}.`}
                       </span>
-                    </span>
-                    <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
-                      {formatDateDDMMYYYY(p.dueDate, lang)}
-                    </span>
-                  </button>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {ledger && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileParty({ role: 'supplier', name: p.partyName })}
+                          aria-label={lang === 'bn' ? `${p.partyName} প্রোফাইল` : `${p.partyName} profile`}
+                          title={lang === 'bn' ? 'প্রোফাইল দেখুন / এডিট করুন' : 'View / Edit Profile'}
+                          className="p-1 rounded border border-amber-300/80 bg-white/80 hover:bg-white text-amber-900 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      <span className="font-mono-num text-[11px] text-amber-800 shrink-0">
+                        {formatDateDDMMYYYY(p.dueDate, lang)}
+                      </span>
+                    </div>
+                  </div>
                 ))}
 
                 {upcomingReceivables.map((r) => (
-                  <button
+                  <div
                     key={`ar-due-${r.id}`}
-                    type="button"
                     data-testid="dashboard-receivable-reminder"
-                    onClick={() => onNavigate('receivables')}
-                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50/90 hover:bg-emerald-100/80 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-emerald-300 bg-emerald-50/90 hover:bg-emerald-100/80 flex items-center justify-between gap-2 text-xs"
                   >
-                    <span className="inline-flex items-center gap-2 text-emerald-950 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('receivables')}
+                      className="flex-1 text-left inline-flex items-center gap-2 text-emerald-950 font-medium cursor-pointer min-w-0"
+                    >
                       <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
-                      <span>
+                      <span className="truncate">
                         {lang === 'bn'
                           ? `৩ দিনের মধ্যে প্রাপ্য: ${localizeLedgerText(r.partyName, 'bn', 'person')}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
                           : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${localizeLedgerText(r.partyName, 'en', 'person')}.`}
                       </span>
-                    </span>
-                    <span className="font-mono-num text-[11px] text-emerald-800 shrink-0">
-                      {formatDateDDMMYYYY(r.dueDate, lang)}
-                    </span>
-                  </button>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {ledger && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileParty({ role: 'customer', name: r.partyName })}
+                          aria-label={lang === 'bn' ? `${r.partyName} প্রোফাইল` : `${r.partyName} profile`}
+                          title={lang === 'bn' ? 'প্রোফাইল দেখুন / এডিট করুন' : 'View / Edit Profile'}
+                          className="p-1 rounded border border-emerald-300 bg-white/80 hover:bg-white text-emerald-900 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      <span className="font-mono-num text-[11px] text-emerald-800 shrink-0">
+                        {formatDateDDMMYYYY(r.dueDate, lang)}
+                      </span>
+                    </div>
+                  </div>
                 ))}
 
                 {overduePayables.map((p) => (
-                  <button
+                  <div
                     key={`ap-over-${p.id}`}
-                    type="button"
-                    onClick={() => onNavigate('payables')}
-                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-50 flex items-center justify-between gap-2 text-xs"
                   >
-                    <span className="inline-flex items-center gap-2 text-red-900 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('payables')}
+                      className="flex-1 text-left inline-flex items-center gap-2 text-red-900 font-medium cursor-pointer min-w-0"
+                    >
                       <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
-                      <span>
+                      <span className="truncate">
                         {lang === 'bn'
                           ? `মেয়াদোত্তীর্ণ দেনা: ${localizeLedgerText(p.partyName, 'bn', 'person')} · ${formatBDT(p.outstandingAmount, lang)}`
                           : `Overdue Payable: ${localizeLedgerText(p.partyName, 'en', 'person')} · Tk ${formatNumber(p.outstandingAmount, 'en')}`}
                       </span>
-                    </span>
-                    <span className="font-mono-num text-[11px] text-red-800 shrink-0">
-                      {formatDateDDMMYYYY(p.dueDate, lang)}
-                    </span>
-                  </button>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {ledger && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileParty({ role: 'supplier', name: p.partyName })}
+                          aria-label={lang === 'bn' ? `${p.partyName} প্রোফাইল` : `${p.partyName} profile`}
+                          title={lang === 'bn' ? 'প্রোফাইল দেখুন / এডিট করুন' : 'View / Edit Profile'}
+                          className="p-1 rounded border border-red-200 bg-white/80 hover:bg-white text-red-900 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      <span className="font-mono-num text-[11px] text-red-800 shrink-0">
+                        {formatDateDDMMYYYY(p.dueDate, lang)}
+                      </span>
+                    </div>
+                  </div>
                 ))}
 
                 {overdueReceivables.map((r) => (
-                  <button
+                  <div
                     key={`ar-over-${r.id}`}
-                    type="button"
                     data-testid="dashboard-receivable-reminder"
-                    onClick={() => onNavigate('receivables')}
-                    className="w-full text-left px-3.5 py-2.5 rounded-xl border border-emerald-400 bg-emerald-50 hover:bg-emerald-100/80 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-emerald-400 bg-emerald-50 hover:bg-emerald-100/80 flex items-center justify-between gap-2 text-xs"
                   >
-                    <span className="inline-flex items-center gap-2 text-emerald-950 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('receivables')}
+                      className="flex-1 text-left inline-flex items-center gap-2 text-emerald-950 font-medium cursor-pointer min-w-0"
+                    >
                       <AlertTriangle className="w-4 h-4 text-emerald-700 shrink-0" />
                       <span className="inline-flex items-center gap-1.5 flex-wrap">
                         <span className="px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-bold">
@@ -712,17 +770,45 @@ export const DashboardView: React.FC<Props> = ({
                             : `Receivable: ${localizeLedgerText(r.partyName, 'en', 'person')} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
                         </span>
                       </span>
-                    </span>
-                    <span className="font-mono-num text-[11px] text-emerald-800 shrink-0">
-                      {formatDateDDMMYYYY(r.dueDate, lang)}
-                    </span>
-                  </button>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {ledger && (
+                        <button
+                          type="button"
+                          onClick={() => setProfileParty({ role: 'customer', name: r.partyName })}
+                          aria-label={lang === 'bn' ? `${r.partyName} প্রোফাইল` : `${r.partyName} profile`}
+                          title={lang === 'bn' ? 'প্রোফাইল দেখুন / এডিট করুন' : 'View / Edit Profile'}
+                          className="p-1 rounded border border-emerald-300 bg-white/80 hover:bg-white text-emerald-900 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      )}
+                      <span className="font-mono-num text-[11px] text-emerald-800 shrink-0">
+                        {formatDateDDMMYYYY(r.dueDate, lang)}
+                      </span>
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {profileParty && ledger && (
+        <PartyProfileModal
+          ledger={ledger}
+          ledgerState={ledgerState}
+          role={profileParty.role}
+          partyName={profileParty.name}
+          lang={lang}
+          onUpdatePartyProfile={onUpdatePartyProfile}
+          onRename={(nextName) =>
+            setProfileParty((prev) => (prev ? { ...prev, name: nextName } : null))
+          }
+          onClose={() => setProfileParty(null)}
+        />
+      )}
     </div>
   );
 };

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Clock, Edit2, Phone, X } from 'lucide-react';
-import type { Language, LedgerData, MfsAccount, SettlementRecord } from '../types/ledger';
+import { AlertTriangle, Clock, Edit2, Factory, Phone, X } from 'lucide-react';
+import type { Language, LedgerData, MfsAccount, SettlementRecord, SupplySourceType } from '../types/ledger';
 import {
   buildGroupSettlements,
   ComputedLedgerState,
@@ -32,6 +32,7 @@ import {
 } from '../utils/i18n';
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
+import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { DismissibleOverlay } from './DismissibleOverlay';
 import { FormErrorBanner } from './FormErrorBanner';
@@ -59,6 +60,7 @@ interface Props {
   lang: Language;
   onAddSettlements: (settlements: SettlementRecord[]) => void;
   onUpdateGroupRecord: (group: GroupedCreditRecord, patch: CreditRecordPatch) => void;
+  onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
 
 export const PayablesReceivablesView: React.FC<Props> = ({
@@ -71,6 +73,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   lang,
   onAddSettlements,
   onUpdateGroupRecord,
+  onUpdatePartyProfile,
 }) => {
   const isAP = mode === 'ap';
   const [filter, setFilter] = useState<'all' | 'open' | 'due3' | 'overdue' | 'settled'>('all');
@@ -120,17 +123,35 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const rows = useMemo(() => {
     const sourceList = isAP ? ledger.purchases : ledger.sales;
     const sourceMap = new Map(sourceList.map((item) => [item.id, item]));
+    const savedSupSource = new Map<string, SupplySourceType>();
+    if (isAP) {
+      for (const s of ledger.savedSuppliers || []) {
+        const k = s.name.trim().toLowerCase();
+        if (k && (s.sourceType === 'factory' || s.sourceType === 'vendor')) {
+          savedSupSource.set(k, s.sourceType);
+        }
+      }
+    }
     return groupedRecords.map((g) => {
       const notes: string[] = [];
+      let rowSourceType: SupplySourceType | undefined;
       for (const itemId of g.itemIds) {
-        const noteVal = sourceMap.get(itemId)?.note?.trim();
+        const src = sourceMap.get(itemId);
+        const noteVal = src?.note?.trim();
         if (noteVal && !notes.includes(noteVal)) notes.push(noteVal);
+        if (isAP && src && 'supplySourceType' in src && (src.supplySourceType === 'factory' || src.supplySourceType === 'vendor')) {
+          rowSourceType = src.supplySourceType;
+        }
+      }
+      if (isAP && !rowSourceType) {
+        rowSourceType = savedSupSource.get(g.partyName.trim().toLowerCase()) || 'vendor';
       }
       return {
         id: g.id,
         group: g,
         partyName: g.partyName,
         entityName: g.entityName,
+        supplySourceType: rowSourceType,
         phone: g.phone,
         date: g.date,
         productSummary: g.productSummary,
@@ -148,7 +169,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
         settlements: g.settlements,
       };
     });
-  }, [groupedRecords, isAP, ledger.purchases, ledger.sales]);
+  }, [groupedRecords, isAP, ledger.purchases, ledger.sales, ledger.savedSuppliers]);
 
   const filteredRows = rows.filter((r) => {
     if (filter === 'open') return r.outstanding > 0.005;
@@ -573,13 +594,26 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 {filteredRows.map((r) => (
                   <tr key={r.id} className="hover:bg-[var(--bg-subtle)]/40">
                     <td className="py-2.5 px-4">
-                      <button
-                        type="button"
-                        onClick={() => setProfilePartyName(r.partyName)}
-                        className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
-                      >
-                        {localizeLedgerText(r.partyName, lang, 'person')}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setProfilePartyName(r.partyName)}
+                          className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
+                        >
+                          {localizeLedgerText(r.partyName, lang, 'person')}
+                        </button>
+                        {isAP &&
+                          (r.supplySourceType === 'factory' ? (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold">
+                              <Factory className="w-2.5 h-2.5" />
+                              <span>{lang === 'bn' ? 'কারখানা' : 'Factory'}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                              {lang === 'bn' ? 'ভেন্ডর' : 'Vendor'}
+                            </span>
+                          ))}
+                      </div>
                       {r.entityName && (
                         <div className="text-xs text-[var(--text-muted)]">
                           {localizeLedgerText(r.entityName, lang, 'business')}
@@ -1042,6 +1076,8 @@ export const PayablesReceivablesView: React.FC<Props> = ({
           role={isAP ? 'supplier' : 'customer'}
           partyName={profilePartyName}
           lang={lang}
+          onUpdatePartyProfile={onUpdatePartyProfile}
+          onRename={(nextName) => setProfilePartyName(nextName)}
           onClose={() => setProfilePartyName(null)}
         />
       )}

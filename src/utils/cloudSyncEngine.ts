@@ -2,6 +2,7 @@ import type {
   BusinessProfile,
   BusinessWorkspaceSummary,
   LedgerData,
+  ThemeId,
   UserAccount,
 } from '../types/ledger.ts';
 import { createEmptyLedger } from './demoSeed.ts';
@@ -12,6 +13,7 @@ import {
   stripUndefinedDeep,
   validateFirestorePayload,
 } from './ledgerMerge.ts';
+import { isValidThemeId } from './themeStudio.ts';
 
 export interface CloudUserProfileDoc {
   uid: string;
@@ -24,7 +26,7 @@ export interface CloudBusinessDoc {
   uid: string;
   businessId: string;
   businessName: string;
-  theme: 'emerald' | 'indigo' | 'amber' | 'slate';
+  theme: ThemeId;
   language: 'en' | 'bn';
   setupCompleted: boolean;
   ledger: LedgerData;
@@ -97,9 +99,7 @@ export function summarizeBusiness(id: string, ledger: LedgerData): BusinessWorks
   return {
     id,
     businessName: String(ledger.profile?.businessName || '').slice(0, 160),
-    theme: ['emerald', 'indigo', 'amber', 'slate'].includes(ledger.profile?.theme)
-      ? ledger.profile.theme
-      : 'emerald',
+    theme: isValidThemeId(ledger.profile?.theme) ? ledger.profile.theme : 'emerald',
     language: ledger.profile?.language === 'bn' ? 'bn' : 'en',
     setupCompleted: !!ledger.profile?.setupCompleted,
   };
@@ -501,6 +501,8 @@ export async function createCloudBusinessWithAdapter(
       mfsAccounts: profile.mfsAccounts,
       language: profile.language,
       theme: profile.theme,
+      themeGradient: profile.themeGradient,
+      customTheme: profile.customTheme,
       fontSize: profile.fontSize,
       fontStyle: profile.fontStyle,
       setupCompleted: !!profile.setupCompleted,

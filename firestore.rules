@@ -121,7 +121,7 @@ service cloud.firestore {
         && data.businessId == businessId
         && data.businessName is string
         && data.businessName.size() <= 160
-        && data.theme in ['emerald', 'indigo', 'amber', 'slate']
+        && data.theme in ['emerald', 'indigo', 'amber', 'slate', 'teal', 'rose', 'violet', 'cobalt', 'terracotta', 'forest', 'custom']
         && data.language in ['en', 'bn']
         && data.setupCompleted is bool
         && isValidLedgerPayload(data.ledger)

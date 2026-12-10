@@ -47,6 +47,7 @@ import { getUnitDisplayLabel } from '../utils/units';
 import { extractVocabularyWords } from '../utils/wordAutocomplete';
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
+import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
@@ -91,6 +92,7 @@ interface Props {
     contentHash: string
   ) => { invoiceNumber: string; revisionCount: number };
   onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
+  onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
 
 export const SalesView: React.FC<Props> = ({
@@ -105,6 +107,7 @@ export const SalesView: React.FC<Props> = ({
   onQuickEditProduct,
   onEnsureInvoiceRevision,
   onUpdateProfilePatch,
+  onUpdatePartyProfile,
 }) => {
   const mfsAccounts = ledger.profile.mfsAccounts;
   const otherMfsIds = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash').map((m) => m.id);
@@ -1558,6 +1561,8 @@ export const SalesView: React.FC<Props> = ({
           role="customer"
           partyName={profileCustomerName}
           lang={lang}
+          onUpdatePartyProfile={onUpdatePartyProfile}
+          onRename={(nextName) => setProfileCustomerName(nextName)}
           onClose={() => setProfileCustomerName(null)}
         />
       )}
