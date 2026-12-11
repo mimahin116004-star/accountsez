@@ -6,6 +6,7 @@ import {
   getCompanionThemeForGradient,
   PRESET_GRADIENT_OPTIONS,
   resolveGradientCss,
+  resolvePdfThemePalette,
   SOLID_THEME_OPTIONS,
 } from './themeStudio.ts';
 
@@ -64,4 +65,44 @@ test('resolveGradientCss and getCompanionThemeForGradient map presets cleanly', 
   const customTheme = extractThemeFromRgbaPixels([180, 40, 80, 255, 60, 20, 120, 255]);
   const imgGrad = resolveGradientCss('custom', 'image-extracted', customTheme);
   assert.ok(imgGrad && imgGrad.includes('linear-gradient('));
+});
+
+test('resolvePdfThemePalette matches solid, gradient, custom image, and none themes with readable contrast', () => {
+  const violetSolid = resolvePdfThemePalette({ theme: 'violet', themeMode: 'solid', themeGradient: 'none' });
+  assert.equal(violetSolid.themeId, 'violet');
+  assert.equal(violetSolid.accent, '#6D28D9');
+  assert.equal(violetSolid.accentSoft, '#EDE9FE');
+  assert.equal(violetSolid.headerGradient, null);
+
+  const royalGradient = resolvePdfThemePalette({
+    theme: 'violet',
+    themeMode: 'gradient',
+    themeGradient: 'royal-twilight',
+  });
+  assert.equal(royalGradient.themeId, 'violet');
+  assert.ok(royalGradient.headerGradient && royalGradient.headerGradient.includes('#1E3A8A'));
+
+  const roseSolidIgnoringStaleGrad = resolvePdfThemePalette({
+    theme: 'rose',
+    themeMode: 'solid',
+    themeGradient: 'royal-twilight',
+  });
+  assert.equal(roseSolidIgnoringStaleGrad.accent, '#BE123C');
+  assert.equal(roseSolidIgnoringStaleGrad.headerGradient, null);
+
+  const customTheme = extractThemeFromRgbaPixels([25, 95, 190, 255, 18, 60, 140, 255]);
+  const customPdf = resolvePdfThemePalette({
+    theme: 'custom',
+    themeMode: 'gradient',
+    themeGradient: 'image-extracted',
+    customTheme,
+  });
+  assert.equal(customPdf.themeId, 'custom');
+  assert.equal(customPdf.accent, customTheme.accentHex);
+  assert.ok(contrastRatio(customPdf.accent, '#FFFFFF') >= 4.5);
+  assert.ok(customPdf.headerGradient && customPdf.headerGradient.startsWith('linear-gradient('));
+
+  const fallback = resolvePdfThemePalette({ themeMode: 'none' });
+  assert.equal(fallback.themeId, 'emerald');
+  assert.equal(fallback.headerGradient, null);
 });

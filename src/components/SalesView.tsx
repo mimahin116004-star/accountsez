@@ -7,7 +7,6 @@ import type {
   PartyAddressType,
   PaymentAllocation,
   SaleTransaction,
-  SignaturePosition,
   UnitType,
 } from '../types/ledger';
 import {
@@ -28,7 +27,12 @@ import {
   toBanglaDigits,
 } from '../utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
-import { localizeLedgerText } from '../utils/bilingualEngine';
+import {
+  containsBanglaChars,
+  localizeLedgerText,
+  registerBilingualPair,
+  resolveLocalizedRecordField,
+} from '../utils/bilingualEngine';
 import {
   fieldHighlightClass,
   FormFieldError,
@@ -41,8 +45,10 @@ import {
   computeInvoiceContentHash,
   ConsolidatedInvoice,
   findConsolidatedInvoiceForRow,
+  makeInvoiceGroupKey,
 } from '../utils/invoice';
 import { downloadConsolidatedInvoicePdf } from '../utils/invoicePdf';
+import { normalizeAndAutoCorrectProfileText } from '../utils/textNormalization';
 import { getUnitDisplayLabel } from '../utils/units';
 import { extractVocabularyWords } from '../utils/wordAutocomplete';
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
@@ -51,10 +57,11 @@ import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
-import { InvoicePreviewModal } from './InvoicePreviewModal';
+import { InlineInvoiceEditPayload, InvoicePreviewModal } from './InvoicePreviewModal';
 import { InvoiceSelectorModal } from './InvoiceSelectorModal';
 import { PartyProfileModal } from './PartyProfileModal';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
+import { PreRecordBanglaPreview } from './PreRecordBanglaPreview';
 
 interface SaleLineDraft {
   key: string;
@@ -75,10 +82,13 @@ interface Props {
     isEdit: boolean,
     frequentCustomer?: {
       name: string;
+      nameBn?: string;
       entityName?: string;
+      entityNameBn?: string;
       phone?: string;
       email?: string;
       address?: string;
+      addressBn?: string;
       addressType?: PartyAddressType;
     } | null,
     replacedIds?: string[]
@@ -91,6 +101,11 @@ interface Props {
     groupKey: string,
     contentHash: string
   ) => { invoiceNumber: string; revisionCount: number };
+  onUpdateInvoiceNumber?: (
+    groupKey: string,
+    nextInvoiceNumber: string,
+    nextGroupKey?: string
+  ) => void;
   onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
   onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
@@ -106,6 +121,7 @@ export const SalesView: React.FC<Props> = ({
   onGoToInventory,
   onQuickEditProduct,
   onEnsureInvoiceRevision,
+  onUpdateInvoiceNumber,
   onUpdateProfilePatch,
   onUpdatePartyProfile,
 }) => {
@@ -120,6 +136,17 @@ export const SalesView: React.FC<Props> = ({
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
   const [customerAddressType, setCustomerAddressType] = useState<PartyAddressType | undefined>(undefined);
+  const [customerNameBnDraft, setCustomerNameBnDraft] = useState<string | undefined>(undefined);
+  const [customerEntityBnDraft, setCustomerEntityBnDraft] = useState<string | undefined>(undefined);
+  const [customerAddressBnDraft, setCustomerAddressBnDraft] = useState<string | undefined>(undefined);
+  const [editOrigParty, setEditOrigParty] = useState<{
+    name: string;
+    nameBn?: string;
+    entityName?: string;
+    entityNameBn?: string;
+    address?: string;
+    addressBn?: string;
+  } | null>(null);
   const [saveAsFrequent, setSaveAsFrequent] = useState(false);
   const [date, setDate] = useState(getDhakaToday());
   const [showInvoiceSelector, setShowInvoiceSelector] = useState(false);
@@ -222,6 +249,14 @@ export const SalesView: React.FC<Props> = ({
   }, [sellableProducts, isEditing]);
 
   const savedCustomers = ledger.savedCustomers || [];
+  const savedCustomerByKey = useMemo(() => {
+    const map = new Map<string, (typeof savedCustomers)[number]>();
+    for (const c of savedCustomers) {
+      const k = c.name.trim().toLowerCase();
+      if (k) map.set(k, c);
+    }
+    return map;
+  }, [savedCustomers]);
 
   const handleCustomerNameChange = (val: string) => {
     setCustomerName(val);
@@ -229,21 +264,31 @@ export const SalesView: React.FC<Props> = ({
     const match = savedCustomers.find((c) =>
       [
         c.name,
-        localizeLedgerText(c.name, 'en', 'person'),
-        localizeLedgerText(c.name, 'bn', 'person'),
+        c.nameBn || '',
+        resolveLocalizedRecordField(c.name, c.nameBn, 'en', 'person'),
+        resolveLocalizedRecordField(c.name, c.nameBn, 'bn', 'person'),
       ].some((candidate) => candidate.trim().toLowerCase() === normVal)
     );
     if (match) {
+      setCustomerNameBnDraft(match.nameBn);
       setCustomerEntity(
-        match.entityName ? localizeLedgerText(match.entityName, lang, 'business') : ''
+        match.entityName
+          ? resolveLocalizedRecordField(match.entityName, match.entityNameBn, lang, 'business')
+          : ''
       );
+      setCustomerEntityBnDraft(match.entityNameBn);
       setPhone(match.phone || '');
       setCustomerEmail(match.email || '');
       setCustomerAddress(
-        match.address ? localizeLedgerText(match.address, lang, 'address') : ''
+        match.address
+          ? resolveLocalizedRecordField(match.address, match.addressBn, lang, 'address')
+          : ''
       );
+      setCustomerAddressBnDraft(match.addressBn);
       setCustomerAddressType(match.addressType);
       setSaveAsFrequent(true);
+    } else if (!isEditing) {
+      setCustomerNameBnDraft(undefined);
     }
   };
 
@@ -279,7 +324,6 @@ export const SalesView: React.FC<Props> = ({
     overrideMeta?: {
       invoiceNumber: string;
       revisionCount: number;
-      signaturePosition?: SignaturePosition;
       logoScale?: number;
       signatureScale?: number;
     }
@@ -299,7 +343,6 @@ export const SalesView: React.FC<Props> = ({
         invoiceNumber: revInfo.invoiceNumber,
         revisionCount: revInfo.revisionCount,
         businessProfile: ledger.profile,
-        signaturePosition: overrideMeta?.signaturePosition ?? ledger.profile.signaturePosition,
         logoScale: overrideMeta?.logoScale ?? ledger.profile.logoScale,
         signatureScale: overrideMeta?.signatureScale ?? ledger.profile.signatureScale,
         lang,
@@ -349,6 +392,250 @@ export const SalesView: React.FC<Props> = ({
     if (consolidated) {
       handleOpenInvoicePreview(consolidated);
     }
+  };
+
+  const handleSaveInlineInvoiceEdit = (
+    invoice: ConsolidatedInvoice,
+    edit: InlineInvoiceEditPayload
+  ): { ok: boolean; error?: string } => {
+    const rows = invoice.items
+      .map((item) => ledger.sales.find((s) => s.id === item.transactionId))
+      .filter((s): s is SaleTransaction => Boolean(s));
+    if (rows.length === 0) {
+      return { ok: false, error: lang === 'bn' ? 'লেনদেন পাওয়া যায়নি।' : 'Invoice rows not found.' };
+    }
+
+    const rowIds = rows.map((r) => r.id);
+    const nextDate = edit.date || invoice.date;
+    let nextPartyName = invoice.partyName;
+    let nextPartyNameBn = invoice.partyNameBn;
+    let nextPartyEntity = invoice.partyEntity;
+    let nextPartyEntityBn = invoice.partyEntityBn;
+    let nextPartyPhone = invoice.partyPhone;
+    let nextPartyEmail = invoice.partyEmail;
+    let nextPartyAddress = invoice.partyAddress;
+    let nextPartyAddressBn = invoice.partyAddressBn;
+    let nextPartyAddressType = invoice.partyAddressType;
+
+    if (edit.party) {
+      const cleanName =
+        lang === 'en'
+          ? normalizeAndAutoCorrectProfileText(edit.party.name, 'person').trim()
+          : normalizeBanglaNFC(edit.party.name).trim();
+      const cleanEntity = edit.party.entityName
+        ? lang === 'en'
+          ? normalizeAndAutoCorrectProfileText(edit.party.entityName, 'business').trim()
+          : normalizeBanglaNFC(edit.party.entityName).trim()
+        : undefined;
+      const cleanAddr = edit.party.address
+        ? lang === 'en'
+          ? normalizeAndAutoCorrectProfileText(edit.party.address, 'address').trim()
+          : normalizeBanglaNFC(edit.party.address).trim()
+        : undefined;
+
+      if (lang === 'bn') {
+        nextPartyNameBn = cleanName;
+        if (!containsEnglishLetters(invoice.partyName)) {
+          nextPartyName = cleanName;
+        } else {
+          registerBilingualPair(invoice.partyName, cleanName);
+        }
+        nextPartyEntityBn = cleanEntity;
+        if (cleanEntity && invoice.partyEntity && containsEnglishLetters(invoice.partyEntity)) {
+          registerBilingualPair(invoice.partyEntity, cleanEntity);
+        } else if (!cleanEntity) {
+          nextPartyEntity = undefined;
+        } else if (!containsEnglishLetters(invoice.partyEntity || '')) {
+          nextPartyEntity = cleanEntity;
+        }
+        nextPartyAddressBn = cleanAddr;
+        if (cleanAddr && invoice.partyAddress && containsEnglishLetters(invoice.partyAddress)) {
+          registerBilingualPair(invoice.partyAddress, cleanAddr);
+        } else if (!cleanAddr) {
+          nextPartyAddress = undefined;
+        } else if (!containsEnglishLetters(invoice.partyAddress || '')) {
+          nextPartyAddress = cleanAddr;
+        }
+      } else {
+        nextPartyName = cleanName;
+        nextPartyEntity = cleanEntity;
+        nextPartyAddress = cleanAddr;
+      }
+      nextPartyPhone = edit.party.phone?.trim() || undefined;
+      nextPartyEmail = edit.party.email?.trim() || undefined;
+      nextPartyAddressType = cleanAddr ? edit.party.addressType : undefined;
+    }
+
+    const itemPatchMap = new Map(
+      (edit.items || []).map((it) => [it.transactionId, it])
+    );
+
+    // Stock validation when quantities or date change
+    if (edit.items || edit.date) {
+      const availMap = getSaleAvailabilityMap(ledger, nextDate, rowIds);
+      const qtyByProd = new Map<string, number>();
+      for (const r of rows) {
+        const patch = itemPatchMap.get(r.id);
+        const qty = patch ? patch.quantity : r.quantity;
+        qtyByProd.set(r.productId, round2((qtyByProd.get(r.productId) || 0) + qty));
+      }
+      for (const [prodId, needed] of qtyByProd.entries()) {
+        const avail = availMap[prodId]?.availableQty || 0;
+        if (needed > avail + 0.0001) {
+          const prod = ledger.products.find((p) => p.id === prodId);
+          return {
+            ok: false,
+            error:
+              lang === 'bn'
+                ? `${prod?.nameBn || prod?.name || 'পণ্য'}: পর্যাপ্ত মজুদ নেই (সর্বোচ্চ ${formatNumber(avail, lang)})।`
+                : `${prod?.name || 'Product'}: Insufficient stock (max ${formatNumber(avail, lang)} available).`,
+          };
+        }
+      }
+    }
+
+    // Apply product name edits if changed
+    if (edit.items && onQuickEditProduct) {
+      for (const patch of edit.items) {
+        const origProd = ledger.products.find((p) => p.id === patch.productId);
+        if (origProd) {
+          const origDisplay = resolveLocalizedRecordField(
+            origProd.name,
+            origProd.nameBn,
+            lang,
+            'product'
+          );
+          if (patch.productName.trim() && patch.productName.trim() !== origDisplay) {
+            onQuickEditProduct(origProd.id, {
+              name: patch.productName.trim(),
+              unit: origProd.unit,
+            });
+          }
+        }
+      }
+    }
+
+    const nextRowAmounts = rows.map((r) => {
+      const patch = itemPatchMap.get(r.id);
+      return {
+        row: r,
+        quantity: patch ? patch.quantity : r.quantity,
+        totalPrice: patch ? patch.totalPrice : r.totalPrice,
+      };
+    });
+    const newGrandTotal = round2(
+      nextRowAmounts.reduce((s, item) => s + item.totalPrice, 0)
+    );
+
+    let targetAllocation: PaymentAllocation;
+    let targetExpectedDate = rows.map((r) => r.expectedCollectionDate).find(Boolean);
+
+    if (edit.payments) {
+      targetAllocation = edit.payments.allocation;
+      targetExpectedDate = edit.payments.expectedDate;
+    } else {
+      const curAlloc = emptyPaymentAllocation(mfsAccounts);
+      for (const r of rows) {
+        curAlloc.cash = round2(curAlloc.cash + (r.payments.cash || 0));
+        curAlloc.bank = round2(curAlloc.bank + (r.payments.bank || 0));
+        curAlloc.bkash = round2(curAlloc.bkash + (r.payments.bkash || 0));
+        for (const mId of otherMfsIds) {
+          curAlloc.otherMfs[mId] = round2(
+            (curAlloc.otherMfs[mId] || 0) + (r.payments.otherMfs?.[mId] || 0)
+          );
+        }
+      }
+      const immediate = round2(
+        curAlloc.cash +
+          curAlloc.bank +
+          curAlloc.bkash +
+          Object.values(curAlloc.otherMfs).reduce((s, v) => s + v, 0)
+      );
+      if (immediate <= newGrandTotal + 0.001) {
+        curAlloc.credit = Math.max(0, round2(newGrandTotal - immediate));
+      } else if (immediate > 0) {
+        const ratio = newGrandTotal / immediate;
+        curAlloc.cash = round2(curAlloc.cash * ratio);
+        curAlloc.bank = round2(curAlloc.bank * ratio);
+        curAlloc.bkash = round2(curAlloc.bkash * ratio);
+        for (const mId of otherMfsIds) {
+          curAlloc.otherMfs[mId] = round2((curAlloc.otherMfs[mId] || 0) * ratio);
+        }
+        const scaledImm = round2(
+          curAlloc.cash +
+            curAlloc.bank +
+            curAlloc.bkash +
+            Object.values(curAlloc.otherMfs).reduce((s, v) => s + v, 0)
+        );
+        const diff = round2(newGrandTotal - scaledImm);
+        if (Math.abs(diff) > 0) {
+          if (curAlloc.cash > 0) curAlloc.cash = round2(curAlloc.cash + diff);
+          else if (curAlloc.bank > 0) curAlloc.bank = round2(curAlloc.bank + diff);
+          else curAlloc.bkash = round2(curAlloc.bkash + diff);
+        }
+        curAlloc.credit = 0;
+      } else {
+        curAlloc.credit = newGrandTotal;
+      }
+      targetAllocation = curAlloc;
+    }
+
+    const perLinePayments = allocateInvoicePayments(
+      nextRowAmounts.map((x) => ({ totalPrice: x.totalPrice })),
+      targetAllocation,
+      otherMfsIds
+    );
+    const now = new Date().toISOString();
+    const updatedRows: SaleTransaction[] = nextRowAmounts.map((item, idx) => {
+      const lp = perLinePayments[idx];
+      return {
+        ...item.row,
+        customerName: nextPartyName,
+        ...(nextPartyNameBn ? { customerNameBn: nextPartyNameBn } : { customerNameBn: undefined }),
+        customerEntity: nextPartyEntity,
+        ...(nextPartyEntityBn
+          ? { customerEntityBn: nextPartyEntityBn }
+          : { customerEntityBn: undefined }),
+        phone: nextPartyPhone,
+        customerEmail: nextPartyEmail,
+        customerAddress: nextPartyAddress,
+        ...(nextPartyAddressBn
+          ? { customerAddressBn: nextPartyAddressBn }
+          : { customerAddressBn: undefined }),
+        customerAddressType: nextPartyAddressType,
+        date: nextDate,
+        quantity: item.quantity,
+        totalPrice: round2(item.totalPrice),
+        payments: lp,
+        expectedCollectionDate: lp.credit > 0 && targetExpectedDate ? targetExpectedDate : undefined,
+        updatedAt: now,
+      };
+    });
+
+    const savedMatch = savedCustomerByKey.get(invoice.partyName.trim().toLowerCase());
+    const partySummary = savedMatch || edit.party
+      ? {
+          name: nextPartyName,
+          ...(nextPartyNameBn ? { nameBn: nextPartyNameBn } : {}),
+          entityName: nextPartyEntity,
+          ...(nextPartyEntityBn ? { entityNameBn: nextPartyEntityBn } : {}),
+          phone: nextPartyPhone,
+          email: nextPartyEmail,
+          address: nextPartyAddress,
+          ...(nextPartyAddressBn ? { addressBn: nextPartyAddressBn } : {}),
+          addressType: nextPartyAddressType,
+        }
+      : null;
+
+    onSaveSales(updatedRows, true, partySummary, rowIds);
+
+    const nextGroupKey = makeInvoiceGroupKey('sale', activeBusinessId, nextPartyName, nextDate);
+    if (previewState && nextGroupKey !== previewState.groupKey) {
+      onUpdateInvoiceNumber?.(previewState.groupKey, previewState.invoiceNumber, nextGroupKey);
+      setPreviewState((prev) => (prev ? { ...prev, groupKey: nextGroupKey } : prev));
+    }
+
+    return { ok: true };
   };
 
   const lineComputations = useMemo(() => {
@@ -452,6 +739,10 @@ export const SalesView: React.FC<Props> = ({
     setCustomerEmail('');
     setCustomerAddress('');
     setCustomerAddressType(undefined);
+    setCustomerNameBnDraft(undefined);
+    setCustomerEntityBnDraft(undefined);
+    setCustomerAddressBnDraft(undefined);
+    setEditOrigParty(null);
     setSaveAsFrequent(false);
     setDate(nextDate);
     const nextSellable = getSellableProducts(ledger, nextDate);
@@ -463,21 +754,38 @@ export const SalesView: React.FC<Props> = ({
   };
 
   const handleEdit = (sale: SaleTransaction) => {
+    const savedMatch = savedCustomerByKey.get(sale.customerName.trim().toLowerCase());
+    const knownNameBn = sale.customerNameBn || savedMatch?.nameBn;
+    const knownEntityBn = sale.customerEntityBn || savedMatch?.entityNameBn;
+    const knownAddressBn = sale.customerAddressBn || savedMatch?.addressBn;
+
     setEditingIds([sale.id]);
-    setCustomerName(localizeLedgerText(sale.customerName, lang, 'person'));
+    setEditOrigParty({
+      name: sale.customerName,
+      nameBn: knownNameBn,
+      entityName: sale.customerEntity,
+      entityNameBn: knownEntityBn,
+      address: sale.customerAddress,
+      addressBn: knownAddressBn,
+    });
+    setCustomerNameBnDraft(undefined);
+    setCustomerEntityBnDraft(undefined);
+    setCustomerAddressBnDraft(undefined);
+    setCustomerName(resolveLocalizedRecordField(sale.customerName, knownNameBn, lang, 'person'));
     setCustomerEntity(
-      sale.customerEntity ? localizeLedgerText(sale.customerEntity, lang, 'business') : ''
+      sale.customerEntity || knownEntityBn
+        ? resolveLocalizedRecordField(sale.customerEntity, knownEntityBn, lang, 'business')
+        : ''
     );
     setPhone(sale.phone || '');
     setCustomerEmail(sale.customerEmail || '');
     setCustomerAddress(
-      sale.customerAddress ? localizeLedgerText(sale.customerAddress, lang, 'address') : ''
+      sale.customerAddress || knownAddressBn
+        ? resolveLocalizedRecordField(sale.customerAddress, knownAddressBn, lang, 'address')
+        : ''
     );
     setCustomerAddressType(sale.customerAddressType);
-    const isSaved = savedCustomers.some(
-      (c) => c.name.trim().toLowerCase() === sale.customerName.trim().toLowerCase()
-    );
-    setSaveAsFrequent(isSaved);
+    setSaveAsFrequent(Boolean(savedMatch));
     setDate(sale.date);
     setLines([
       {
@@ -504,21 +812,38 @@ export const SalesView: React.FC<Props> = ({
       .filter((s): s is SaleTransaction => Boolean(s));
     if (rows.length === 0) return;
 
+    const savedMatch = savedCustomerByKey.get(invoice.partyName.trim().toLowerCase());
+    const knownNameBn = invoice.partyNameBn || savedMatch?.nameBn;
+    const knownEntityBn = invoice.partyEntityBn || savedMatch?.entityNameBn;
+    const knownAddressBn = invoice.partyAddressBn || savedMatch?.addressBn;
+
     setEditingIds(rows.map((r) => r.id));
-    setCustomerName(localizeLedgerText(invoice.partyName, lang, 'person'));
+    setEditOrigParty({
+      name: invoice.partyName,
+      nameBn: knownNameBn,
+      entityName: invoice.partyEntity,
+      entityNameBn: knownEntityBn,
+      address: invoice.partyAddress,
+      addressBn: knownAddressBn,
+    });
+    setCustomerNameBnDraft(undefined);
+    setCustomerEntityBnDraft(undefined);
+    setCustomerAddressBnDraft(undefined);
+    setCustomerName(resolveLocalizedRecordField(invoice.partyName, knownNameBn, lang, 'person'));
     setCustomerEntity(
-      invoice.partyEntity ? localizeLedgerText(invoice.partyEntity, lang, 'business') : ''
+      invoice.partyEntity || knownEntityBn
+        ? resolveLocalizedRecordField(invoice.partyEntity, knownEntityBn, lang, 'business')
+        : ''
     );
     setPhone(invoice.partyPhone || '');
     setCustomerEmail(invoice.partyEmail || '');
     setCustomerAddress(
-      invoice.partyAddress ? localizeLedgerText(invoice.partyAddress, lang, 'address') : ''
+      invoice.partyAddress || knownAddressBn
+        ? resolveLocalizedRecordField(invoice.partyAddress, knownAddressBn, lang, 'address')
+        : ''
     );
     setCustomerAddressType(invoice.partyAddressType);
-    const isSaved = savedCustomers.some(
-      (c) => c.name.trim().toLowerCase() === invoice.partyName.trim().toLowerCase()
-    );
-    setSaveAsFrequent(isSaved);
+    setSaveAsFrequent(Boolean(savedMatch));
     setDate(invoice.date);
     setLines(
       rows.map((r) => ({
@@ -694,7 +1019,7 @@ export const SalesView: React.FC<Props> = ({
         });
         return;
       }
-      const dispProdName = localizeLedgerText(c.prod.name, lang, 'product');
+      const dispProdName = resolveLocalizedRecordField(c.prod.name, c.prod.nameBn, lang, 'product');
       if (c.qtyNum <= 0) {
         reportError({
           fieldId: `sale-qty-${i}`,
@@ -760,6 +1085,100 @@ export const SalesView: React.FC<Props> = ({
     const groupId =
       existingGroupId || (lineComputations.length > 1 ? `inv_s_${Date.now()}` : undefined);
 
+    const trimmedName = normalizeBanglaNFC(customerName).trim();
+    const trimmedEntity = normalizeBanglaNFC(customerEntity).trim();
+    const trimmedAddress = normalizeBanglaNFC(customerAddress).trim();
+
+    let finalCustomerName = trimmedName;
+    let finalCustomerNameBn: string | undefined;
+    let finalCustomerEntity: string | undefined = trimmedEntity || undefined;
+    let finalCustomerEntityBn: string | undefined;
+    let finalCustomerAddress: string | undefined = trimmedAddress || undefined;
+    let finalCustomerAddressBn: string | undefined;
+
+    if (isEditing && editOrigParty) {
+      if (lang === 'bn') {
+        finalCustomerName =
+          editOrigParty.name && containsEnglishLetters(editOrigParty.name)
+            ? editOrigParty.name
+            : trimmedName;
+        finalCustomerNameBn = trimmedName;
+        if (containsEnglishLetters(finalCustomerName) && containsBanglaChars(finalCustomerNameBn)) {
+          registerBilingualPair(finalCustomerName, finalCustomerNameBn);
+        }
+        if (trimmedEntity) {
+          finalCustomerEntity =
+            editOrigParty.entityName && containsEnglishLetters(editOrigParty.entityName)
+              ? editOrigParty.entityName
+              : trimmedEntity;
+          finalCustomerEntityBn = trimmedEntity;
+          if (containsEnglishLetters(finalCustomerEntity) && containsBanglaChars(finalCustomerEntityBn)) {
+            registerBilingualPair(finalCustomerEntity, finalCustomerEntityBn);
+          }
+        } else {
+          finalCustomerEntity = undefined;
+          finalCustomerEntityBn = undefined;
+        }
+        if (trimmedAddress) {
+          finalCustomerAddress =
+            editOrigParty.address && containsEnglishLetters(editOrigParty.address)
+              ? editOrigParty.address
+              : trimmedAddress;
+          finalCustomerAddressBn = trimmedAddress;
+          if (containsEnglishLetters(finalCustomerAddress) && containsBanglaChars(finalCustomerAddressBn)) {
+            registerBilingualPair(finalCustomerAddress, finalCustomerAddressBn);
+          }
+        } else {
+          finalCustomerAddress = undefined;
+          finalCustomerAddressBn = undefined;
+        }
+      } else {
+        finalCustomerName = trimmedName;
+        finalCustomerNameBn = editOrigParty.nameBn;
+        if (finalCustomerNameBn && containsEnglishLetters(finalCustomerName)) {
+          registerBilingualPair(finalCustomerName, finalCustomerNameBn);
+        }
+        finalCustomerEntity = trimmedEntity || undefined;
+        finalCustomerEntityBn = finalCustomerEntity ? editOrigParty.entityNameBn : undefined;
+        if (finalCustomerEntity && finalCustomerEntityBn && containsEnglishLetters(finalCustomerEntity)) {
+          registerBilingualPair(finalCustomerEntity, finalCustomerEntityBn);
+        }
+        finalCustomerAddress = trimmedAddress || undefined;
+        finalCustomerAddressBn = finalCustomerAddress ? editOrigParty.addressBn : undefined;
+        if (finalCustomerAddress && finalCustomerAddressBn && containsEnglishLetters(finalCustomerAddress)) {
+          registerBilingualPair(finalCustomerAddress, finalCustomerAddressBn);
+        }
+      }
+    } else if (lang === 'en') {
+      finalCustomerName = trimmedName;
+      finalCustomerNameBn = customerNameBnDraft?.trim()
+        ? normalizeBanglaNFC(customerNameBnDraft.trim())
+        : localizeLedgerText(trimmedName, 'bn', 'person');
+      if (customerNameBnDraft?.trim() && containsEnglishLetters(trimmedName)) {
+        registerBilingualPair(trimmedName, finalCustomerNameBn);
+      }
+      if (trimmedEntity) {
+        finalCustomerEntityBn = customerEntityBnDraft?.trim()
+          ? normalizeBanglaNFC(customerEntityBnDraft.trim())
+          : localizeLedgerText(trimmedEntity, 'bn', 'business');
+        if (customerEntityBnDraft?.trim() && containsEnglishLetters(trimmedEntity)) {
+          registerBilingualPair(trimmedEntity, finalCustomerEntityBn);
+        }
+      }
+      if (trimmedAddress) {
+        finalCustomerAddressBn = customerAddressBnDraft?.trim()
+          ? normalizeBanglaNFC(customerAddressBnDraft.trim())
+          : localizeLedgerText(trimmedAddress, 'bn', 'address');
+        if (customerAddressBnDraft?.trim() && containsEnglishLetters(trimmedAddress)) {
+          registerBilingualPair(trimmedAddress, finalCustomerAddressBn);
+        }
+      }
+    } else {
+      finalCustomerNameBn = trimmedName;
+      if (trimmedEntity) finalCustomerEntityBn = trimmedEntity;
+      if (trimmedAddress) finalCustomerAddressBn = trimmedAddress;
+    }
+
     const records: SaleTransaction[] = lineComputations.map((c, idx) => {
       const lp = perLinePayments[idx];
       const reusedId =
@@ -770,12 +1189,15 @@ export const SalesView: React.FC<Props> = ({
       return {
         id: reusedId,
         invoiceGroupId: groupId,
-        customerName: normalizeBanglaNFC(customerName).trim(),
-        customerEntity: normalizeBanglaNFC(customerEntity).trim() || undefined,
+        customerName: finalCustomerName,
+        ...(finalCustomerNameBn ? { customerNameBn: finalCustomerNameBn } : {}),
+        customerEntity: finalCustomerEntity,
+        ...(finalCustomerEntityBn ? { customerEntityBn: finalCustomerEntityBn } : {}),
         phone: phone.trim() || undefined,
         customerEmail: customerEmail.trim() || undefined,
-        customerAddress: normalizeBanglaNFC(customerAddress).trim() || undefined,
-        customerAddressType: customerAddress.trim() ? customerAddressType : undefined,
+        customerAddress: finalCustomerAddress,
+        ...(finalCustomerAddressBn ? { customerAddressBn: finalCustomerAddressBn } : {}),
+        customerAddressType: trimmedAddress ? customerAddressType : undefined,
         date,
         productId: c.line.productId,
         quantity: c.qtyNum,
@@ -790,12 +1212,15 @@ export const SalesView: React.FC<Props> = ({
 
     const frequentCustomer = saveAsFrequent
       ? {
-          name: normalizeBanglaNFC(customerName).trim(),
-          entityName: normalizeBanglaNFC(customerEntity).trim() || undefined,
+          name: finalCustomerName,
+          ...(finalCustomerNameBn ? { nameBn: finalCustomerNameBn } : {}),
+          entityName: finalCustomerEntity,
+          ...(finalCustomerEntityBn ? { entityNameBn: finalCustomerEntityBn } : {}),
           phone: phone.trim() || undefined,
           email: customerEmail.trim() || undefined,
-          address: normalizeBanglaNFC(customerAddress).trim() || undefined,
-          addressType: customerAddress.trim() ? customerAddressType : undefined,
+          address: finalCustomerAddress,
+          ...(finalCustomerAddressBn ? { addressBn: finalCustomerAddressBn } : {}),
+          addressType: trimmedAddress ? customerAddressType : undefined,
         }
       : null;
 
@@ -898,9 +1323,11 @@ export const SalesView: React.FC<Props> = ({
                 />
                 <datalist id="saved-customers-list">
                   {savedCustomers.map((c) => (
-                    <option key={c.id} value={localizeLedgerText(c.name, lang, 'person')}>
+                    <option key={c.id} value={resolveLocalizedRecordField(c.name, c.nameBn, lang, 'person')}>
                       {[
-                        c.entityName ? localizeLedgerText(c.entityName, lang, 'business') : '',
+                        c.entityName
+                          ? resolveLocalizedRecordField(c.entityName, c.entityNameBn, lang, 'business')
+                          : '',
                         c.phone || '',
                       ]
                         .filter(Boolean)
@@ -908,6 +1335,15 @@ export const SalesView: React.FC<Props> = ({
                     </option>
                   ))}
                 </datalist>
+                <PreRecordBanglaPreview
+                  visible={!isEditing}
+                  lang={lang}
+                  englishValue={customerName}
+                  domainHint="person"
+                  customBn={customerNameBnDraft}
+                  onChangeCustomBn={setCustomerNameBnDraft}
+                  testId="sale-customer-bn-preview"
+                />
               </div>
               <div>
                 <label htmlFor="sale-entity" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
@@ -919,9 +1355,21 @@ export const SalesView: React.FC<Props> = ({
                   lang={lang}
                   domainHint="business"
                   value={customerEntity}
-                  onChangeValue={setCustomerEntity}
+                  onChangeValue={(val) => {
+                    setCustomerEntity(val);
+                    if (!isEditing) setCustomerEntityBnDraft(undefined);
+                  }}
                   onWarningChange={(w) => setFieldWarning('customerEntity', w)}
                   className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-entity', error?.fieldId)}`}
+                />
+                <PreRecordBanglaPreview
+                  visible={!isEditing}
+                  lang={lang}
+                  englishValue={customerEntity}
+                  domainHint="business"
+                  customBn={customerEntityBnDraft}
+                  onChangeCustomBn={setCustomerEntityBnDraft}
+                  testId="sale-entity-bn-preview"
                 />
               </div>
               <div>
@@ -1003,7 +1451,10 @@ export const SalesView: React.FC<Props> = ({
                   lang={lang}
                   domainHint="address"
                   value={customerAddress}
-                  onChangeValue={setCustomerAddress}
+                  onChangeValue={(val) => {
+                    setCustomerAddress(val);
+                    if (!isEditing) setCustomerAddressBnDraft(undefined);
+                  }}
                   onWarningChange={(w) => setFieldWarning('customerAddress', w)}
                   placeholder={
                     customerAddressType === 'home'
@@ -1013,6 +1464,15 @@ export const SalesView: React.FC<Props> = ({
                       : lang === 'bn' ? 'ঠিকানা লিখুন (ঐচ্ছিক)' : 'Enter address (optional)'
                   }
                   className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-address', error?.fieldId)}`}
+                />
+                <PreRecordBanglaPreview
+                  visible={!isEditing}
+                  lang={lang}
+                  englishValue={customerAddress}
+                  domainHint="address"
+                  customBn={customerAddressBnDraft}
+                  onChangeCustomBn={setCustomerAddressBnDraft}
+                  testId="sale-address-bn-preview"
                 />
               </div>
             </div>
@@ -1386,7 +1846,7 @@ export const SalesView: React.FC<Props> = ({
         <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
-              {t('byProductSummary', lang)} · {localizeLedgerText(summaryProduct.name, lang, 'product')}
+              {t('byProductSummary', lang)} · {resolveLocalizedRecordField(summaryProduct.name, summaryProduct.nameBn, lang, 'product')}
             </h3>
             <span className="text-xs text-[var(--text-muted)]">
               {lang === 'bn' ? 'একক' : 'Unit'}: {getUnitDisplayLabel(summaryProduct.unit, lang)}
@@ -1447,6 +1907,33 @@ export const SalesView: React.FC<Props> = ({
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {[...monthSales].reverse().map((s) => {
                   const prod = ledger.products.find((p) => p.id === s.productId);
+                  const savedCust = savedCustomerByKey.get(s.customerName.trim().toLowerCase());
+                  const dispCustomer = resolveLocalizedRecordField(
+                    s.customerName,
+                    s.customerNameBn || savedCust?.nameBn,
+                    lang,
+                    'person'
+                  );
+                  const dispCustomerBn = resolveLocalizedRecordField(
+                    s.customerName,
+                    s.customerNameBn || savedCust?.nameBn,
+                    'bn',
+                    'person'
+                  );
+                  const dispCustomerEn = resolveLocalizedRecordField(
+                    s.customerName,
+                    s.customerNameBn || savedCust?.nameBn,
+                    'en',
+                    'person'
+                  );
+                  const dispEntity = s.customerEntity
+                    ? resolveLocalizedRecordField(
+                        s.customerEntity,
+                        s.customerEntityBn || savedCust?.entityNameBn,
+                        lang,
+                        'business'
+                      )
+                    : '';
                   return (
                     <tr key={s.id} className="hover:bg-[var(--bg-subtle)]/40">
                       <td className="py-2.5 px-4 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(s.date, lang)}</td>
@@ -1456,16 +1943,16 @@ export const SalesView: React.FC<Props> = ({
                           onClick={() => setProfileCustomerName(s.customerName)}
                           className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
                         >
-                          {localizeLedgerText(s.customerName, lang, 'person')}
+                          {dispCustomer}
                         </button>
-                        {s.customerEntity && (
+                        {dispEntity && (
                           <div className="text-xs text-[var(--text-muted)]">
-                            {localizeLedgerText(s.customerEntity, lang, 'business')}
+                            {dispEntity}
                           </div>
                         )}
                       </td>
                       <td className="py-2.5 px-4">
-                        {prod ? localizeLedgerText(prod.name, lang, 'product') : '—'}
+                        {prod ? resolveLocalizedRecordField(prod.name, prod.nameBn, lang, 'product') : '—'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">
                         {formatNumber(s.quantity, lang)} {prod?.unit ? getUnitDisplayLabel(prod.unit, lang) : ''}
@@ -1489,8 +1976,8 @@ export const SalesView: React.FC<Props> = ({
                           onClick={() => handleDownloadRowPdf(s.id)}
                           aria-label={
                             lang === 'bn'
-                              ? `${localizeLedgerText(s.customerName, 'bn', 'person')}-এর বিক্রয় ইনভয়েস পিডিএফ ডাউনলোড`
-                              : `Download PDF invoice for sale to ${localizeLedgerText(s.customerName, 'en', 'person')}`
+                              ? `${dispCustomerBn}-এর বিক্রয় ইনভয়েস পিডিএফ ডাউনলোড`
+                              : `Download PDF invoice for sale to ${dispCustomerEn}`
                           }
                           title={t('downloadPdf', lang)}
                           className="p-2 text-[var(--accent-ink)] hover:text-[var(--accent)] disabled:opacity-50 cursor-pointer"
@@ -1502,8 +1989,8 @@ export const SalesView: React.FC<Props> = ({
                           onClick={() => handleEdit(s)}
                           aria-label={
                             lang === 'bn'
-                              ? `${localizeLedgerText(s.customerName, 'bn', 'person')}-এর বিক্রয় সম্পাদনা`
-                              : `Edit sale to ${localizeLedgerText(s.customerName, 'en', 'person')}`
+                              ? `${dispCustomerBn}-এর বিক্রয় সম্পাদনা`
+                              : `Edit sale to ${dispCustomerEn}`
                           }
                           className="p-2 text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
                         >
@@ -1514,8 +2001,8 @@ export const SalesView: React.FC<Props> = ({
                           onClick={() => onDeleteSale(s.id)}
                           aria-label={
                             lang === 'bn'
-                              ? `${localizeLedgerText(s.customerName, 'bn', 'person')}-এর বিক্রয় মুছুন`
-                              : `Delete sale to ${localizeLedgerText(s.customerName, 'en', 'person')}`
+                              ? `${dispCustomerBn}-এর বিক্রয় মুছুন`
+                              : `Delete sale to ${dispCustomerEn}`
                           }
                           className="p-2 text-red-600 hover:text-red-800 cursor-pointer"
                         >
@@ -1593,13 +2080,9 @@ export const SalesView: React.FC<Props> = ({
             void handleDownloadConsolidatedInvoice(livePreviewInvoice, {
               invoiceNumber: previewState.invoiceNumber,
               revisionCount: previewState.revisionCount,
-              signaturePosition: opts?.signaturePosition,
               logoScale: opts?.logoScale,
               signatureScale: opts?.signatureScale,
             });
-          }}
-          onChangeSignaturePosition={(pos: SignaturePosition) => {
-            onUpdateProfilePatch?.({ signaturePosition: pos });
           }}
           onChangeLogoScale={
             onUpdateProfilePatch
@@ -1621,6 +2104,20 @@ export const SalesView: React.FC<Props> = ({
                   onUpdateProfilePatch({ signaturePngDataUrl: dataUrl });
                 }
               : undefined
+          }
+          onUpdateBusinessProfile={onUpdateProfilePatch}
+          onUpdateInvoiceNumber={
+            onUpdateInvoiceNumber
+              ? (gKey, nextNo) => {
+                  onUpdateInvoiceNumber(gKey, nextNo);
+                  setPreviewState((prev) =>
+                    prev ? { ...prev, invoiceNumber: nextNo } : prev
+                  );
+                }
+              : undefined
+          }
+          onSaveInlineInvoiceEdit={(edit) =>
+            handleSaveInlineInvoiceEdit(livePreviewInvoice, edit)
           }
           onClose={() => setPreviewState(null)}
         />

@@ -18,7 +18,7 @@ import {
 import type { Language, LedgerData, PartyStatus } from '../types/ledger';
 import type { ComputedLedgerState } from '../utils/accounting';
 import { toBanglaDigits } from '../utils/banglaInput';
-import { localizeLedgerText } from '../utils/bilingualEngine';
+import { localizeLedgerText, resolveLocalizedRecordField } from '../utils/bilingualEngine';
 import { formatMonthLabel, getDhakaMonthKey } from '../utils/dateDhaka';
 import { formatBDT, formatNumber } from '../utils/i18n';
 import { normalizePartyKey } from '../utils/invoice';
@@ -177,10 +177,13 @@ export const PartiesDirectoryView: React.FC<Props> = ({
       if (!q) return true;
       const haystack = [
         rec.name,
+        rec.nameBn || '',
         rec.entityName || '',
+        rec.entityNameBn || '',
         rec.phone || '',
         rec.email || '',
         rec.address || '',
+        rec.addressBn || '',
         rec.category || '',
         rec.notes || '',
       ]
@@ -247,12 +250,17 @@ export const PartiesDirectoryView: React.FC<Props> = ({
                     onClick={() => setLedgerParty({ role: rec.role, name: rec.name })}
                     className="text-sm font-bold text-[var(--text-primary)] hover:text-[var(--accent-ink)] hover:underline truncate cursor-pointer text-left"
                   >
-                    {localizeLedgerText(rec.name, lang, 'person')}
+                    {resolveLocalizedRecordField(
+                      rec.name,
+                      rec.nameBn,
+                      lang,
+                      rec.role === 'supplier' && rec.sourceType === 'factory' ? 'business' : 'person'
+                    )}
                   </button>
                 </div>
                 {rec.entityName && (
                   <p className="text-[11px] text-[var(--text-muted)] truncate">
-                    {localizeLedgerText(rec.entityName, lang, 'business')}
+                    {resolveLocalizedRecordField(rec.entityName, rec.entityNameBn, lang, 'business')}
                   </p>
                 )}
               </div>
@@ -279,7 +287,11 @@ export const PartiesDirectoryView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => setEditingModal({ mode: 'edit', party: rec })}
-                  aria-label={lang === 'bn' ? `${rec.name} এডিট করুন` : `Edit ${rec.name}`}
+                  aria-label={
+                    lang === 'bn'
+                      ? `${resolveLocalizedRecordField(rec.name, rec.nameBn, lang, 'person')} এডিট করুন`
+                      : `Edit ${resolveLocalizedRecordField(rec.name, rec.nameBn, lang, 'person')}`
+                  }
                   className="min-w-[32px] min-h-[32px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] text-[var(--text-secondary)] hover:text-[var(--accent-ink)] flex items-center justify-center cursor-pointer"
                 >
                   <Pencil className="w-3.5 h-3.5" />
@@ -538,12 +550,24 @@ export const PartiesDirectoryView: React.FC<Props> = ({
                             }
                             className="text-left font-bold text-[var(--text-primary)] hover:text-[var(--accent-ink)] hover:underline cursor-pointer"
                           >
-                            {localizeLedgerText(rec.name, lang, 'person')}
+                            {resolveLocalizedRecordField(
+                              rec.name,
+                              rec.nameBn,
+                              lang,
+                              rec.role === 'supplier' && rec.sourceType === 'factory' ? 'business' : 'person'
+                            )}
                           </button>
                           {rec.entityName && (
                             <span className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)]">
                               <Building2 className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                              <span>{localizeLedgerText(rec.entityName, lang, 'business')}</span>
+                              <span>
+                                {resolveLocalizedRecordField(
+                                  rec.entityName,
+                                  rec.entityNameBn,
+                                  lang,
+                                  'business'
+                                )}
+                              </span>
                             </span>
                           )}
                           {(rec.category || rec.notes) && (
@@ -619,7 +643,14 @@ export const PartiesDirectoryView: React.FC<Props> = ({
                         {rec.address && (
                           <div className="flex items-start gap-1.5 text-[11px] text-[var(--text-muted)]">
                             <MapPin className="w-3 h-3 shrink-0 mt-0.5" />
-                            <span>{localizeLedgerText(rec.address, lang, 'address')}</span>
+                            <span>
+                              {resolveLocalizedRecordField(
+                                rec.address,
+                                rec.addressBn,
+                                lang,
+                                'address'
+                              )}
+                            </span>
                           </div>
                         )}
                         {!rec.phone && !rec.email && !rec.address && (

@@ -5,10 +5,16 @@ import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { round2 } from '../utils/accounting';
 import {
   BANGLA_ONLY_WARNING,
+  containsEnglishLetters,
   isStrictBanglaTextValid,
   normalizeBanglaNFC,
 } from '../utils/banglaInput';
-import { localizeLedgerText, registerBilingualPair } from '../utils/bilingualEngine';
+import {
+  containsBanglaChars,
+  localizeLedgerText,
+  registerBilingualPair,
+  resolveLocalizedRecordField,
+} from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { buildProductSearchItems } from '../utils/fuzzySearch';
 import {
@@ -18,6 +24,7 @@ import {
   getPartyDisplayLabel,
   t,
 } from '../utils/i18n';
+import { normalizePartyKey } from '../utils/invoice';
 import {
   buildInventoryClusters,
   getGroupDisplayLabel,
@@ -36,6 +43,7 @@ import { DismissibleOverlay } from './DismissibleOverlay';
 import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
 import { PartyProfileModal } from './PartyProfileModal';
+import { PreRecordBanglaPreview } from './PreRecordBanglaPreview';
 import { UnitSelector } from './UnitSelector';
 import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { WordAutocompleteInput } from './WordAutocompleteInput';
@@ -83,6 +91,7 @@ export const InventoryView: React.FC<Props> = ({
 
   // Opening balance modal form state
   const [openGoodName, setOpenGoodName] = useState('');
+  const [openGoodNameBn, setOpenGoodNameBn] = useState<string | undefined>(undefined);
   const [openUnit, setOpenUnit] = useState<UnitType>('Piece');
   const [openQty, setOpenQty] = useState('');
   const [openTotalCost, setOpenTotalCost] = useState('');
@@ -223,14 +232,30 @@ export const InventoryView: React.FC<Props> = ({
       const target = normalizedGoodName.toLowerCase();
       return [
         p.name,
+        p.nameBn || '',
         localizeLedgerText(p.name, 'en', 'product'),
         localizeLedgerText(p.name, 'bn', 'product'),
       ].some((cand) => normalizeBanglaNFC(cand.trim()).toLowerCase() === target);
     });
+    const resolvedOpenBn =
+      lang === 'en'
+        ? normalizeBanglaNFC(
+            (openGoodNameBn || localizeLedgerText(normalizedGoodName, 'bn', 'product')).trim()
+          )
+        : normalizedGoodName;
+    if (
+      lang === 'en' &&
+      containsEnglishLetters(normalizedGoodName) &&
+      resolvedOpenBn &&
+      containsBanglaChars(resolvedOpenBn)
+    ) {
+      registerBilingualPair(normalizedGoodName, resolvedOpenBn);
+    }
     const now = new Date().toISOString();
     const product: Product = existingProd || {
       id: `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: normalizedGoodName,
+      ...(resolvedOpenBn ? { nameBn: resolvedOpenBn } : {}),
       unit: normalizedUnit,
       createdAt: now,
     };
@@ -246,6 +271,7 @@ export const InventoryView: React.FC<Props> = ({
     onAddOpeningInventory(product, opening);
     setSelectedProductId(product.id);
     setOpenGoodName('');
+    setOpenGoodNameBn(undefined);
     setOpenUnit('Piece');
     setOpenQty('');
     setOpenTotalCost('');
@@ -256,7 +282,7 @@ export const InventoryView: React.FC<Props> = ({
   const openEditModal = (product: Product) => {
     const existingOpen = ledger.openingInventory.find((o) => o.productId === product.id);
     setEditingProduct(product);
-    setEditName(localizeLedgerText(product.name, lang, 'product'));
+    setEditName(resolveLocalizedRecordField(product.name, product.nameBn, lang, 'product'));
     setEditUnit(
       isPresetUnit(product.unit)
         ? product.unit
@@ -337,8 +363,9 @@ export const InventoryView: React.FC<Props> = ({
           p.id !== editingProduct.id &&
           [
             p.name,
-            localizeLedgerText(p.name, 'en', 'product'),
-            localizeLedgerText(p.name, 'bn', 'product'),
+            p.nameBn || '',
+            resolveLocalizedRecordField(p.name, p.nameBn, 'en', 'product'),
+            resolveLocalizedRecordField(p.name, p.nameBn, 'bn', 'product'),
           ].some((cand) => normalizeBanglaNFC(cand.trim()).toLowerCase() === trimmedName.toLowerCase())
       )
     ) {
@@ -353,8 +380,24 @@ export const InventoryView: React.FC<Props> = ({
       return;
     }
 
-    if (editingProduct.name !== trimmedName) {
-      registerBilingualPair(editingProduct.name, trimmedName);
+    const preserveEnName =
+      lang === 'bn' &&
+      containsBanglaChars(trimmedName) &&
+      containsEnglishLetters(editingProduct.name);
+    const nextPrimaryName = preserveEnName ? editingProduct.name : trimmedName;
+    const nextNameBn =
+      lang === 'bn' && containsBanglaChars(trimmedName)
+        ? trimmedName
+        : lang === 'en'
+        ? editingProduct.nameBn || localizeLedgerText(trimmedName, 'bn', 'product')
+        : editingProduct.nameBn;
+
+    if (
+      containsEnglishLetters(nextPrimaryName) &&
+      nextNameBn &&
+      containsBanglaChars(nextNameBn)
+    ) {
+      registerBilingualPair(nextPrimaryName, nextNameBn);
     }
 
     let updatedOpening: OpeningInventoryItem | null = null;
@@ -383,7 +426,8 @@ export const InventoryView: React.FC<Props> = ({
     onEditProduct(
       {
         ...editingProduct,
-        name: trimmedName,
+        name: nextPrimaryName,
+        ...(nextNameBn ? { nameBn: nextNameBn } : {}),
         unit: trimmedUnit,
       },
       updatedOpening
@@ -459,44 +503,92 @@ export const InventoryView: React.FC<Props> = ({
   const partyDirectory = useMemo(() => {
     const supMap = new Map<
       string,
-      { name: string; entityName?: string; phone?: string; sourceType?: SupplySourceType }
+      {
+        name: string;
+        nameBn?: string;
+        entityName?: string;
+        entityNameBn?: string;
+        phone?: string;
+        sourceType?: SupplySourceType;
+      }
     >();
     for (const s of ledger.savedSuppliers || []) {
-      const k = s.name.trim().toLowerCase();
+      const k = normalizePartyKey(s.name);
       if (k) {
         supMap.set(k, {
           name: s.name,
+          nameBn: s.nameBn,
           entityName: s.entityName,
+          entityNameBn: s.entityNameBn,
           phone: s.phone,
           sourceType: s.sourceType,
         });
       }
     }
     for (const p of ledger.purchases) {
-      const k = p.supplierName.trim().toLowerCase();
-      if (k && !supMap.has(k)) {
+      const k = normalizePartyKey(p.supplierName);
+      if (!k) continue;
+      const prev = supMap.get(k);
+      if (!prev) {
         supMap.set(k, {
           name: p.supplierName,
+          nameBn: p.supplierNameBn,
           entityName: p.supplierEntity,
+          entityNameBn: p.supplierEntityBn,
           phone: p.phone,
           sourceType: p.supplySourceType,
         });
+      } else {
+        if (!prev.nameBn && p.supplierNameBn) prev.nameBn = p.supplierNameBn;
+        if (!prev.entityNameBn && p.supplierEntityBn) prev.entityNameBn = p.supplierEntityBn;
       }
     }
 
-    const custMap = new Map<string, { name: string; entityName?: string; phone?: string }>();
+    const custMap = new Map<
+      string,
+      {
+        name: string;
+        nameBn?: string;
+        entityName?: string;
+        entityNameBn?: string;
+        phone?: string;
+      }
+    >();
     for (const c of ledger.savedCustomers || []) {
-      const k = c.name.trim().toLowerCase();
+      const k = normalizePartyKey(c.name);
       if (k) {
-        custMap.set(k, { name: c.name, entityName: c.entityName, phone: c.phone });
+        custMap.set(k, {
+          name: c.name,
+          nameBn: c.nameBn,
+          entityName: c.entityName,
+          entityNameBn: c.entityNameBn,
+          phone: c.phone,
+        });
+      }
+    }
+    const saleCustomerBn = new Map<string, { nameBn?: string; entityNameBn?: string }>();
+    for (const s of ledger.sales) {
+      const k = normalizePartyKey(s.customerName);
+      if (!k) continue;
+      const cur = saleCustomerBn.get(k) || {};
+      if (!cur.nameBn && s.customerNameBn) cur.nameBn = s.customerNameBn;
+      if (!cur.entityNameBn && s.customerEntityBn) cur.entityNameBn = s.customerEntityBn;
+      saleCustomerBn.set(k, cur);
+      const saved = custMap.get(k);
+      if (saved) {
+        if (!saved.nameBn && s.customerNameBn) saved.nameBn = s.customerNameBn;
+        if (!saved.entityNameBn && s.customerEntityBn) saved.entityNameBn = s.customerEntityBn;
       }
     }
 
     return {
       suppliers: Array.from(supMap.values()),
       savedCustomers: Array.from(custMap.values()),
+      supMap,
+      custMap,
+      saleCustomerBn,
     };
-  }, [ledger.savedSuppliers, ledger.purchases, ledger.savedCustomers]);
+  }, [ledger.savedSuppliers, ledger.purchases, ledger.savedCustomers, ledger.sales]);
 
   const deletingStats = deletingProduct
     ? {
@@ -681,7 +773,7 @@ export const InventoryView: React.FC<Props> = ({
                             }}
                             className="text-left font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] underline-offset-2 hover:underline cursor-pointer"
                           >
-                            {localizeLedgerText(p.name, lang, 'product')}
+                            {resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')}
                           </button>
                         </td>
                         <td className="py-2.5 px-4 text-[var(--text-secondary)]">
@@ -706,7 +798,7 @@ export const InventoryView: React.FC<Props> = ({
                               e.stopPropagation();
                               openEditModal(p);
                             }}
-                            aria-label={`${lang === 'bn' ? 'সম্পাদনা' : 'Edit'} ${localizeLedgerText(p.name, lang, 'product')}`}
+                            aria-label={`${lang === 'bn' ? 'সম্পাদনা' : 'Edit'} ${resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')}`}
                             className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                           >
                             <Edit2 className="w-4 h-4" />
@@ -717,7 +809,7 @@ export const InventoryView: React.FC<Props> = ({
                               e.stopPropagation();
                               setDeletingProduct(p);
                             }}
-                            aria-label={`${lang === 'bn' ? 'মুছুন' : 'Delete'} ${localizeLedgerText(p.name, lang, 'product')}`}
+                            aria-label={`${lang === 'bn' ? 'মুছুন' : 'Delete'} ${resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')}`}
                             className="p-2 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -827,7 +919,7 @@ export const InventoryView: React.FC<Props> = ({
             <div className="flex items-center gap-2">
               <History className="w-4 h-4 text-[var(--accent-ink)]" />
               <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                {t('movementHistory', lang)} · {localizeLedgerText(selectedProduct.name, lang, 'product')} ({getUnitDisplayLabel(selectedProduct.unit, lang)})
+                {t('movementHistory', lang)} · {resolveLocalizedRecordField(selectedProduct.name, selectedProduct.nameBn, lang, 'product')} ({getUnitDisplayLabel(selectedProduct.unit, lang)})
               </h3>
             </div>
           </div>
@@ -870,7 +962,14 @@ export const InventoryView: React.FC<Props> = ({
                               }
                               className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
                             >
-                              {getPartyDisplayLabel(m.partyName, lang)}
+                              {resolveLocalizedRecordField(
+                                m.partyName,
+                                m.type === 'purchase'
+                                  ? partyDirectory.supMap.get(normalizePartyKey(m.partyName))?.nameBn
+                                  : partyDirectory.saleCustomerBn.get(normalizePartyKey(m.partyName))?.nameBn,
+                                lang,
+                                'person'
+                              )}
                             </button>
                             {m.type === 'purchase' &&
                               (m.supplySourceType === 'factory' ? (
@@ -950,9 +1049,9 @@ export const InventoryView: React.FC<Props> = ({
                       className="text-left text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer inline-flex items-center gap-1.5"
                     >
                       <span>
-                        {localizeLedgerText(sup.name, lang, 'person')}
+                        {resolveLocalizedRecordField(sup.name, sup.nameBn, lang, 'person')}
                         {sup.entityName
-                          ? ` (${localizeLedgerText(sup.entityName, lang, 'business')})`
+                          ? ` (${resolveLocalizedRecordField(sup.entityName, sup.entityNameBn, lang, 'business')})`
                           : ''}
                       </span>
                       {sup.sourceType === 'factory' && (
@@ -985,9 +1084,9 @@ export const InventoryView: React.FC<Props> = ({
                       onClick={() => setProfileParty({ role: 'customer', name: cust.name })}
                       className="text-left text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
                     >
-                      {localizeLedgerText(cust.name, lang, 'person')}
+                      {resolveLocalizedRecordField(cust.name, cust.nameBn, lang, 'person')}
                       {cust.entityName
-                        ? ` (${localizeLedgerText(cust.entityName, lang, 'business')})`
+                        ? ` (${resolveLocalizedRecordField(cust.entityName, cust.entityNameBn, lang, 'business')})`
                         : ''}
                     </button>
                   ))}
@@ -1031,11 +1130,25 @@ export const InventoryView: React.FC<Props> = ({
                   required
                   corpusWords={productCorpusWords}
                   value={openGoodName}
-                  onChangeValue={setOpenGoodName}
+                  onChangeValue={(v) => {
+                    setOpenGoodName(v);
+                    setOpenGoodNameBn(undefined);
+                  }}
                   lang={lang}
                   onWarningChange={(w) => setOpenWarnings((p) => ({ ...p, name: w }))}
                   placeholder={lang === 'bn' ? 'যেমন: মিনিকেট চাল' : 'e.g. Drill Machine / Miniket Rice'}
                   className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('open-good-name', openError?.fieldId)}`}
+                  belowInput={
+                    <PreRecordBanglaPreview
+                      visible={lang === 'en'}
+                      lang={lang}
+                      englishValue={openGoodName}
+                      domainHint="product"
+                      customBn={openGoodNameBn}
+                      onChangeCustomBn={setOpenGoodNameBn}
+                      testId="open-good-bn-preview"
+                    />
+                  }
                 />
               </div>
 
@@ -1239,8 +1352,8 @@ export const InventoryView: React.FC<Props> = ({
             </div>
             <p className="text-sm text-[var(--text-primary)]">
               {lang === 'bn'
-                ? `আপনি কি নিশ্চিতভাবে "${localizeLedgerText(deletingProduct.name, 'bn', 'product')}" (${getUnitDisplayLabel(deletingProduct.unit, lang)}) মুছে ফেলতে চান?`
-                : `Are you sure you want to delete "${localizeLedgerText(deletingProduct.name, 'en', 'product')}" (${deletingProduct.unit})?`}
+                ? `আপনি কি নিশ্চিতভাবে "${resolveLocalizedRecordField(deletingProduct.name, deletingProduct.nameBn, 'bn', 'product')}" (${getUnitDisplayLabel(deletingProduct.unit, lang)}) মুছে ফেলতে চান?`
+                : `Are you sure you want to delete "${resolveLocalizedRecordField(deletingProduct.name, deletingProduct.nameBn, 'en', 'product')}" (${deletingProduct.unit})?`}
             </p>
             {(deletingStats.purchasesCount > 0 || deletingStats.salesCount > 0) && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">

@@ -340,4 +340,55 @@ test('Detects order edits via contentHash and marks regenerated invoice as Revis
   assert.equal(secondGen.changed, true);
 });
 
+test('Propagates locked *Bn fields for product, party name, entity, and address to consolidated invoices', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.products = [
+    {
+      id: 'prod_bn_1',
+      name: 'Teak Frame',
+      nameBn: 'বিশেষ সেগুন ফ্রেম',
+      unit: 'Piece',
+      createdAt: '2026-12-01T00:00:00Z',
+    },
+  ];
+  ledger.savedCustomers = [
+    {
+      id: 'cust_bn_1',
+      role: 'customer',
+      name: 'Nadia Traders',
+      nameBn: 'নাদিয়া ট্রেডার্স (কাস্টম)',
+      entityName: 'Nadia Ent',
+      entityNameBn: 'নাদিয়া এন্টারপ্রাইজ লি.',
+      address: 'Keraniganj, Dhaka',
+      addressBn: 'কোনাখোলা, কেরানীগঞ্জ, ঢাকা',
+      updatedAt: '2026-12-01T09:00:00Z',
+    },
+  ];
+  ledger.sales = [
+    {
+      id: 'sal_bn_1',
+      customerName: 'Nadia Traders',
+      customerNameBn: 'নাদিয়া ট্রেডার্স (কাস্টম)',
+      customerEntity: 'Nadia Ent',
+      customerEntityBn: 'নাদিয়া এন্টারপ্রাইজ লি.',
+      customerAddress: 'Keraniganj, Dhaka',
+      customerAddressBn: 'কোনাখোলা, কেরানীগঞ্জ, ঢাকা',
+      date: '2026-12-05',
+      productId: 'prod_bn_1',
+      quantity: 2,
+      totalPrice: 4000,
+      payments: { cash: 4000, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-12-05T09:00:00Z',
+      updatedAt: '2026-12-05T09:00:00Z',
+    },
+  ];
+
+  const inv = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  assert.equal(inv.partyNameBn, 'নাদিয়া ট্রেডার্স (কাস্টম)');
+  assert.equal(inv.partyEntityBn, 'নাদিয়া এন্টারপ্রাইজ লি.');
+  assert.equal(inv.partyAddressBn, 'কোনাখোলা, কেরানীগঞ্জ, ঢাকা');
+  assert.equal(inv.items[0]?.productNameBn, 'বিশেষ সেগুন ফ্রেম');
+});
+
+
 

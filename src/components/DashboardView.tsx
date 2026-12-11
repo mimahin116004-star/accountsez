@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Boxes,
+  Building2,
   ChevronRight,
   Clock,
   FileText,
@@ -21,7 +22,7 @@ import {
   groupReceivablesByPartyDate,
   MonthSnapshot,
 } from '../utils/accounting';
-import { localizeLedgerText } from '../utils/bilingualEngine';
+import { resolveBusinessEntityInfo, resolveLocalizedRecordField } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
 import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
@@ -59,6 +60,41 @@ export const DashboardView: React.FC<Props> = ({
   const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
   const { payablesSummary, receivablesSummary, payables, receivables } = ledgerState;
   const dt = monthSnapshot.dailyTarget;
+
+  const entityInfo = React.useMemo(
+    () =>
+      ledger?.profile
+        ? resolveBusinessEntityInfo(ledger.profile, lang)
+        : resolveBusinessEntityInfo({ businessName, phone: '' }, lang),
+    [ledger?.profile, businessName, lang]
+  );
+
+  const partyNameBnLookup = React.useMemo(() => {
+    const custMap = new Map<string, string>();
+    const supMap = new Map<string, string>();
+    for (const c of ledger?.savedCustomers || []) {
+      if (c.nameBn) custMap.set(c.name.trim().toLowerCase(), c.nameBn);
+    }
+    for (const s of ledger?.sales || []) {
+      if (s.customerNameBn && !custMap.has(s.customerName.trim().toLowerCase())) {
+        custMap.set(s.customerName.trim().toLowerCase(), s.customerNameBn);
+      }
+    }
+    for (const sup of ledger?.savedSuppliers || []) {
+      if (sup.nameBn) supMap.set(sup.name.trim().toLowerCase(), sup.nameBn);
+    }
+    for (const p of ledger?.purchases || []) {
+      if (p.supplierNameBn && !supMap.has(p.supplierName.trim().toLowerCase())) {
+        supMap.set(p.supplierName.trim().toLowerCase(), p.supplierNameBn);
+      }
+    }
+    return { custMap, supMap };
+  }, [ledger?.savedCustomers, ledger?.savedSuppliers, ledger?.sales, ledger?.purchases]);
+
+  const formatReminderPartyName = (rawName: string, role: 'customer' | 'supplier', targetLang: Language) => {
+    const bnMap = role === 'customer' ? partyNameBnLookup.custMap : partyNameBnLookup.supMap;
+    return resolveLocalizedRecordField(rawName, bnMap.get(rawName.trim().toLowerCase()), targetLang, 'person');
+  };
 
   const groupedPayables = React.useMemo(() => groupPayablesByPartyDate(payables), [payables]);
   const groupedReceivables = React.useMemo(
@@ -144,11 +180,11 @@ export const DashboardView: React.FC<Props> = ({
             <span className="truncate font-medium">
               {topUrgentPayable.isOverdue
                 ? lang === 'bn'
-                  ? `মেয়াদোত্তীর্ণ দেনা: ${localizeLedgerText(topUrgentPayable.partyName, 'bn', 'person')}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${formatDateDDMMYYYY(topUrgentPayable.dueDate, lang)})`
-                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${localizeLedgerText(topUrgentPayable.partyName, 'en', 'person')} (due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)})`
+                  ? `মেয়াদোত্তীর্ণ দেনা: ${formatReminderPartyName(topUrgentPayable.partyName, 'supplier', 'bn')}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)} (${formatDateDDMMYYYY(topUrgentPayable.dueDate, lang)})`
+                  : `Overdue Payable: Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${formatReminderPartyName(topUrgentPayable.partyName, 'supplier', 'en')} (due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)})`
                 : lang === 'bn'
-                ? `পেমেন্ট রিমাইন্ডার (${formatDateDDMMYYYY(topUrgentPayable.dueDate, lang)}): ${localizeLedgerText(topUrgentPayable.partyName, 'bn', 'person')}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
-                : `Payable Reminder (Due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${localizeLedgerText(topUrgentPayable.partyName, 'en', 'person')}`}
+                ? `পেমেন্ট রিমাইন্ডার (${formatDateDDMMYYYY(topUrgentPayable.dueDate, lang)}): ${formatReminderPartyName(topUrgentPayable.partyName, 'supplier', 'bn')}-কে ${formatBDT(topUrgentPayable.outstandingAmount, lang)}`
+                : `Payable Reminder (Due ${formatDateDDMMYYYY(topUrgentPayable.dueDate)}): Pay ${formatBDT(topUrgentPayable.outstandingAmount, 'en')} to ${formatReminderPartyName(topUrgentPayable.partyName, 'supplier', 'en')}`}
               {urgentPayables.length > 1
                 ? lang === 'bn'
                   ? ` (+আরও ${formatNumber(urgentPayables.length - 1, lang)}টি)`
@@ -168,17 +204,44 @@ export const DashboardView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Context Header + Quick Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-[var(--text-muted)]">
-            {localizeLedgerText(businessName, lang, 'business')} · {formatMonthLabel(monthSnapshot.monthKey, lang)}
-            {monthSnapshot.isArchived ? ` · ${lang === 'bn' ? 'আর্কাইভ' : 'Archived'}` : ''}
-          </p>
-          <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight">
-            {lang === 'bn' ? 'ব্যবসার বর্তমান অবস্থা' : 'Monthly Business Overview'}
-          </h2>
-          <PageHeaderBrush />
+      {/* Entity Own Business Header + Quick Actions */}
+      <div className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <CardBrushAccents corners="tr" tone="subtle" />
+        <div className="relative z-10 flex items-center gap-3.5 min-w-0">
+          {entityInfo.logoPngDataUrl ? (
+            <img
+              data-testid="dashboard-entity-logo"
+              src={entityInfo.logoPngDataUrl}
+              alt={entityInfo.businessName}
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-contain border border-[var(--border-hairline)] bg-white p-1 shadow-xs shrink-0"
+            />
+          ) : (
+            <div
+              data-testid="dashboard-entity-logo-fallback"
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)] flex items-center justify-center shrink-0"
+            >
+              <Building2 className="w-7 h-7" />
+            </div>
+          )}
+          <div className="min-w-0">
+            <h2
+              data-testid="dashboard-entity-name"
+              className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] tracking-tight truncate"
+            >
+              {entityInfo.businessName}
+            </h2>
+            <PageHeaderBrush />
+            <p className="mt-0.5 text-xs font-medium text-[var(--text-secondary)]">
+              {lang === 'bn' ? 'ব্যবসার বর্তমান অবস্থা' : 'Monthly Business Overview'} ·{' '}
+              {formatMonthLabel(monthSnapshot.monthKey, lang)}
+              {monthSnapshot.isArchived ? ` · ${lang === 'bn' ? 'আর্কাইভ' : 'Archived'}` : ''}
+            </p>
+            {(entityInfo.address || entityInfo.phone) && (
+              <p className="mt-0.5 text-[11px] text-[var(--text-muted)] truncate">
+                {[entityInfo.address, entityInfo.phone].filter(Boolean).join(' · ')}
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -652,8 +715,8 @@ export const DashboardView: React.FC<Props> = ({
                       <Clock className="w-4 h-4 text-amber-700 shrink-0" />
                       <span className="truncate">
                         {lang === 'bn'
-                          ? `৩ দিনের মধ্যে দেয়: ${localizeLedgerText(p.partyName, 'bn', 'person')}-কে ${formatBDT(p.outstandingAmount, lang)} পরিশোধ করুন।`
-                          : `3 Days to Go: Pay Tk ${formatNumber(p.outstandingAmount, 'en')} to ${localizeLedgerText(p.partyName, 'en', 'person')}.`}
+                          ? `৩ দিনের মধ্যে দেয়: ${formatReminderPartyName(p.partyName, 'supplier', 'bn')}-কে ${formatBDT(p.outstandingAmount, lang)} পরিশোধ করুন।`
+                          : `3 Days to Go: Pay Tk ${formatNumber(p.outstandingAmount, 'en')} to ${formatReminderPartyName(p.partyName, 'supplier', 'en')}.`}
                       </span>
                     </button>
                     <div className="flex items-center gap-2 shrink-0">
@@ -689,8 +752,8 @@ export const DashboardView: React.FC<Props> = ({
                       <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
                       <span className="truncate">
                         {lang === 'bn'
-                          ? `৩ দিনের মধ্যে প্রাপ্য: ${localizeLedgerText(r.partyName, 'bn', 'person')}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
-                          : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${localizeLedgerText(r.partyName, 'en', 'person')}.`}
+                          ? `৩ দিনের মধ্যে প্রাপ্য: ${formatReminderPartyName(r.partyName, 'customer', 'bn')}-এর কাছ থেকে ${formatBDT(r.outstandingAmount, lang)} আদায় করুন।`
+                          : `3 Days to Go: Receive Tk ${formatNumber(r.outstandingAmount, 'en')} from ${formatReminderPartyName(r.partyName, 'customer', 'en')}.`}
                       </span>
                     </button>
                     <div className="flex items-center gap-2 shrink-0">
@@ -725,8 +788,8 @@ export const DashboardView: React.FC<Props> = ({
                       <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
                       <span className="truncate">
                         {lang === 'bn'
-                          ? `মেয়াদোত্তীর্ণ দেনা: ${localizeLedgerText(p.partyName, 'bn', 'person')} · ${formatBDT(p.outstandingAmount, lang)}`
-                          : `Overdue Payable: ${localizeLedgerText(p.partyName, 'en', 'person')} · Tk ${formatNumber(p.outstandingAmount, 'en')}`}
+                          ? `মেয়াদোত্তীর্ণ দেনা: ${formatReminderPartyName(p.partyName, 'supplier', 'bn')} · ${formatBDT(p.outstandingAmount, lang)}`
+                          : `Overdue Payable: ${formatReminderPartyName(p.partyName, 'supplier', 'en')} · Tk ${formatNumber(p.outstandingAmount, 'en')}`}
                       </span>
                     </button>
                     <div className="flex items-center gap-2 shrink-0">
@@ -766,8 +829,8 @@ export const DashboardView: React.FC<Props> = ({
                         </span>
                         <span>
                           {lang === 'bn'
-                            ? `পাওনা: ${localizeLedgerText(r.partyName, 'bn', 'person')} · ${formatBDT(r.outstandingAmount, lang)}`
-                            : `Receivable: ${localizeLedgerText(r.partyName, 'en', 'person')} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
+                            ? `পাওনা: ${formatReminderPartyName(r.partyName, 'customer', 'bn')} · ${formatBDT(r.outstandingAmount, lang)}`
+                            : `Receivable: ${formatReminderPartyName(r.partyName, 'customer', 'en')} · Tk ${formatNumber(r.outstandingAmount, 'en')}`}
                         </span>
                       </span>
                     </button>

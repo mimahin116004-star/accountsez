@@ -166,3 +166,44 @@ test('buildPartyDirectory tracks factories, ranks factories alongside suppliers,
   assert.equal(updatedPur.supplySourceType, 'factory');
 });
 
+test('applyGlobalPartyUpdate propagates explicit Bangla *Bn fields across saved parties, ledger transactions, and directory', () => {
+  const ledger = createDemoLedger(new Date('2026-12-10T10:00:00Z'));
+  const updated = applyGlobalPartyUpdate(
+    ledger,
+    {
+      role: 'customer',
+      originalName: 'Nadia Traders',
+      name: 'Nadia Traders',
+      nameBn: 'নাদিয়া ট্রেডার্স (হালনাগাদ)',
+      entityName: 'Nadia Trading Corp',
+      entityNameBn: 'নাদিয়া ট্রেডিং কর্পোরেশন',
+      address: 'Keraniganj, Dhaka',
+      addressBn: 'নতুন বাজার, কেরানীগঞ্জ',
+      status: 'active',
+    },
+    'biz_default'
+  );
+
+  const saved = updated.savedCustomers?.find((c) => c.name === 'Nadia Traders');
+  assert.equal(saved?.nameBn, 'নাদিয়া ট্রেডার্স (হালনাগাদ)');
+  assert.equal(saved?.entityNameBn, 'নাদিয়া ট্রেডিং কর্পোরেশন');
+  assert.equal(saved?.addressBn, 'নতুন বাজার, কেরানীগঞ্জ');
+
+  const sale = updated.sales.find((s) => s.id === 'sal-2');
+  assert.equal(sale?.customerName, 'Nadia Traders');
+  assert.equal(sale?.customerNameBn, 'নাদিয়া ট্রেডার্স (হালনাগাদ)');
+  assert.equal(sale?.customerEntityBn, 'নাদিয়া ট্রেডিং কর্পোরেশন');
+  assert.equal(sale?.customerAddressBn, 'নতুন বাজার, কেরানীগঞ্জ');
+
+  const dir = buildPartyDirectory(updated, {
+    period: 'monthly',
+    monthKey: '2026-12',
+    roleFilter: 'customer',
+  });
+  const entry = dir.find((r) => r.name === 'Nadia Traders');
+  assert.equal(entry?.nameBn, 'নাদিয়া ট্রেডার্স (হালনাগাদ)');
+  assert.equal(entry?.entityNameBn, 'নাদিয়া ট্রেডিং কর্পোরেশন');
+  assert.equal(entry?.addressBn, 'নতুন বাজার, কেরানীগঞ্জ');
+});
+
+

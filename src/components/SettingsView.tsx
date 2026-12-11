@@ -35,6 +35,7 @@ import type {
 } from '../types/ledger';
 import {
   BANGLA_ONLY_WARNING,
+  containsEnglishLetters,
   isStrictBanglaTextValid,
   isValidFlexibleEmail,
   normalizeBanglaNFC,
@@ -51,7 +52,12 @@ import {
   scrollAndFocusField,
 } from '../utils/formErrorHelper';
 import { LOCAL_OFFLINE_TOKEN, localUpdateCredentials } from '../utils/localAuthFallback';
-import { localizeLedgerText, syncCustomDictionaryEntries } from '../utils/bilingualEngine';
+import {
+  containsBanglaChars,
+  localizeLedgerText,
+  registerBilingualPair,
+  syncCustomDictionaryEntries,
+} from '../utils/bilingualEngine';
 import { t } from '../utils/i18n';
 import { processImageUpload } from '../utils/imageAssets';
 import {
@@ -106,12 +112,14 @@ export const SettingsView: React.FC<Props> = ({
   onUserEmailUpdated,
 }) => {
   const [businessName, setBusinessName] = useState(() =>
-    localizeLedgerText(ledger.profile.businessName, lang, 'business')
+    lang === 'bn' ? ledger.profile.businessNameBn || '' : ledger.profile.businessName || ''
   );
-  const [phone, setPhone] = useState(ledger.profile.phone);
+  const [phone, setPhone] = useState(() =>
+    lang === 'bn' ? toBanglaDigits(ledger.profile.phone) : ledger.profile.phone
+  );
   const [email, setEmail] = useState(ledger.profile.email || '');
   const [address, setAddress] = useState(() =>
-    ledger.profile.address ? localizeLedgerText(ledger.profile.address, lang, 'address') : ''
+    lang === 'bn' ? ledger.profile.addressBn || '' : ledger.profile.address || ''
   );
   const [language, setLanguage] = useState<Language>(ledger.profile.language);
   const [theme, setTheme] = useState<ThemeId>(ledger.profile.theme);
@@ -220,20 +228,29 @@ export const SettingsView: React.FC<Props> = ({
     setLanguage(ledger.profile.language);
   }, [ledger.profile.language]);
 
-  // Keep business profile fields synchronized if language or saved profile reloads
+  // Keep business profile fields synchronized if language or saved profile reloads.
+  // In Bangla mode, show previously saved Bangla name/address or keep blank for user entry.
   useEffect(() => {
-    setBusinessName(localizeLedgerText(ledger.profile.businessName, lang, 'business'));
-    setEmail(ledger.profile.email || '');
-    setAddress(
-      ledger.profile.address ? localizeLedgerText(ledger.profile.address, lang, 'address') : ''
+    setBusinessName(
+      lang === 'bn' ? ledger.profile.businessNameBn || '' : ledger.profile.businessName || ''
     );
+    setPhone(lang === 'bn' ? toBanglaDigits(ledger.profile.phone) : ledger.profile.phone);
+    setEmail(ledger.profile.email || '');
+    setAddress(lang === 'bn' ? ledger.profile.addressBn || '' : ledger.profile.address || '');
     setLogoPngDataUrl(ledger.profile.logoPngDataUrl);
     setSignaturePngDataUrl(ledger.profile.signaturePngDataUrl);
     setCustomPairs(ledger.profile.customBilingualPairs || []);
+    setBizNameWarning(false);
+    setPhoneWarning(false);
+    setAddressWarning(false);
+    setProfileError(null);
   }, [
     ledger.profile.businessName,
+    ledger.profile.businessNameBn,
+    ledger.profile.phone,
     ledger.profile.email,
     ledger.profile.address,
+    ledger.profile.addressBn,
     ledger.profile.logoPngDataUrl,
     ledger.profile.signaturePngDataUrl,
     ledger.profile.customBilingualPairs,
@@ -449,7 +466,8 @@ export const SettingsView: React.FC<Props> = ({
     const cleanEmail = normalizeBanglaNFC(email.trim());
     const cleanAddress = normalizeBanglaNFC(address.trim());
 
-    if (!cleanBiz) {
+    const hasExistingEnglishBiz = Boolean(ledger.profile.businessName?.trim());
+    if (!cleanBiz && (lang === 'en' || !hasExistingEnglishBiz)) {
       reportProfileError({
         fieldId: 'settings-biz-name',
         message: lang === 'bn' ? 'ব্যবসা বা প্রতিষ্ঠানের নাম লিখুন।' : 'Business / Entity Name is required.',
@@ -461,7 +479,7 @@ export const SettingsView: React.FC<Props> = ({
       return;
     }
 
-    if (lang === 'bn' && (bizNameWarning || !isStrictBanglaTextValid(cleanBiz))) {
+    if (lang === 'bn' && cleanBiz && (bizNameWarning || !isStrictBanglaTextValid(cleanBiz))) {
       reportProfileError({
         fieldId: 'settings-biz-name',
         message: BANGLA_ONLY_WARNING,
@@ -518,13 +536,41 @@ export const SettingsView: React.FC<Props> = ({
       return;
     }
 
+    const nextBizNameEn =
+      lang === 'en' ? cleanBiz : ledger.profile.businessName.trim() || cleanBiz;
+    const nextBizNameBn =
+      lang === 'bn' ? cleanBiz || undefined : ledger.profile.businessNameBn?.trim() || undefined;
+    const nextAddressEn =
+      lang === 'en' ? cleanAddress || undefined : ledger.profile.address?.trim() || undefined;
+    const nextAddressBn =
+      lang === 'bn' ? cleanAddress || undefined : ledger.profile.addressBn?.trim() || undefined;
+
+    if (
+      nextBizNameEn &&
+      nextBizNameBn &&
+      containsEnglishLetters(nextBizNameEn) &&
+      containsBanglaChars(nextBizNameBn)
+    ) {
+      registerBilingualPair(nextBizNameEn, nextBizNameBn);
+    }
+    if (
+      nextAddressEn &&
+      nextAddressBn &&
+      containsEnglishLetters(nextAddressEn) &&
+      containsBanglaChars(nextAddressBn)
+    ) {
+      registerBilingualPair(nextAddressEn, nextAddressBn);
+    }
+
     syncCustomDictionaryEntries(customPairs);
     onUpdateProfile({
       ...ledger.profile,
-      businessName: cleanBiz,
+      businessName: nextBizNameEn,
+      businessNameBn: nextBizNameBn,
       phone: cleanPhone,
       email: cleanEmail || undefined,
-      address: cleanAddress || undefined,
+      address: nextAddressEn,
+      addressBn: nextAddressBn,
       logoPngDataUrl: logoPngDataUrl || undefined,
       signaturePngDataUrl: signaturePngDataUrl || undefined,
       customBilingualPairs: customPairs.length > 0 ? customPairs : undefined,
@@ -807,8 +853,11 @@ export const SettingsView: React.FC<Props> = ({
   const previewBasePx = getFontSizeBasePx(fontSize);
   const previewScale = previewBasePx / 16;
   const previewFontStack = getFontStyleStack(fontStyle);
-  const sampleBizNameEn = businessName.trim() || 'Accounts EZ Shop';
-  const sampleBizNameBn = businessName.trim() || 'একাউন্টস ইজি শপ';
+  const sampleBizNameEn =
+    (lang === 'en' ? businessName.trim() : ledger.profile.businessName.trim()) || 'Accounts EZ Shop';
+  const sampleBizNameBn =
+    (lang === 'bn' ? businessName.trim() : (ledger.profile.businessNameBn || '').trim()) ||
+    'একাউন্টস ইজি শপ';
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -851,8 +900,9 @@ export const SettingsView: React.FC<Props> = ({
             </label>
             <BanglaTextInput
               id="settings-biz-name"
+              data-testid="settings-biz-name"
               type="text"
-              required
+              required={lang === 'en' || !ledger.profile.businessName?.trim()}
               lang={lang}
               domainHint="business"
               value={businessName}
@@ -861,8 +911,18 @@ export const SettingsView: React.FC<Props> = ({
                 markProfileDirty();
               }}
               onWarningChange={setBizNameWarning}
+              placeholder={
+                lang === 'bn'
+                  ? 'বাংলায় আপনার প্রতিষ্ঠানের নাম লিখুন...'
+                  : 'e.g. Bismillah Timber & Hardware'
+              }
               className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settings-biz-name', profileError?.fieldId)}`}
             />
+            {lang === 'bn' && !businessName.trim() && ledger.profile.businessName?.trim() && (
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                ইংরেজি নাম: {ledger.profile.businessName} · বাংলা ইনভয়েসের জন্য আপনার পছন্দের বাংলা নাম লিখে সংরক্ষণ করুন।
+              </p>
+            )}
           </div>
           <div>
             <label
@@ -920,6 +980,7 @@ export const SettingsView: React.FC<Props> = ({
             </label>
             <BanglaTextInput
               id="settings-biz-address"
+              data-testid="settings-biz-address"
               type="text"
               lang={lang}
               domainHint="address"
@@ -931,7 +992,7 @@ export const SettingsView: React.FC<Props> = ({
               onWarningChange={setAddressWarning}
               placeholder={
                 lang === 'bn'
-                  ? 'যেমন: ৪২ চকবাজার রোড, ঢাকা'
+                  ? 'বাংলায় ঠিকানা লিখুন (যেমন: ৪২ চকবাজার রোড, ঢাকা)'
                   : 'e.g. 42 Chawk Bazaar Road, Dhaka'
               }
               className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('settings-biz-address', profileError?.fieldId)}`}

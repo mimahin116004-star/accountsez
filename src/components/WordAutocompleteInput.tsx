@@ -33,6 +33,7 @@ export interface WordAutocompleteInputProps {
   onWarningChange?: (hasWarning: boolean) => void;
   className?: string;
   threshold?: number;
+  belowInput?: React.ReactNode;
 }
 
 /**
@@ -56,6 +57,7 @@ export const WordAutocompleteInput: React.FC<WordAutocompleteInputProps> = ({
   onWarningChange,
   className = '',
   threshold = 0.4,
+  belowInput,
 }) => {
   const generatedId = useId();
   const inputId = id || `word-autocomplete-${generatedId}`;
@@ -329,6 +331,7 @@ export const WordAutocompleteInput: React.FC<WordAutocompleteInputProps> = ({
     if (isComposingRef.current) {
       isComposingRef.current = false;
     }
+    setIsOpen(false);
     if (isBangla && displayedValue) {
       const normalized = normalizeBanglaNFC(displayedValue);
       if (normalized !== displayedValue) {
@@ -376,6 +379,8 @@ export const WordAutocompleteInput: React.FC<WordAutocompleteInputProps> = ({
           isBangla && hasWarning ? 'border-red-500 focus:ring-red-500/20' : ''
         }`}
       />
+
+      {belowInput}
 
       {showWordMenu && (
         <ul

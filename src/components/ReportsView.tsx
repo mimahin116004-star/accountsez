@@ -1,6 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, Download, Eye, FileDown, Printer, X } from 'lucide-react';
-import type { Language, LedgerData } from '../types/ledger';
+import {
+  Archive,
+  Check,
+  Download,
+  Eye,
+  FileDown,
+  Printer,
+  Trash2,
+  Upload,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { BusinessProfile, Language, LedgerData } from '../types/ledger';
 import {
   ComputedLedgerState,
   getAccountBalance,
@@ -22,6 +34,15 @@ import {
   getSettlementStatusLabel,
   t,
 } from '../utils/i18n';
+import {
+  clampPdfZoom,
+  DEFAULT_PDF_ZOOM,
+  MAX_PDF_ZOOM,
+  MIN_PDF_ZOOM,
+  PDF_ZOOM_STEP,
+  processImageUpload,
+} from '../utils/imageAssets';
+import { resolvePdfThemePalette } from '../utils/themeStudio';
 import { getUnitDisplayLabel } from '../utils/units';
 import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
@@ -34,20 +55,52 @@ interface Props {
   ledgerState: ComputedLedgerState;
   selectedMonth: string;
   lang: Language;
+  onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
+  onQuickUpdateSale?: (
+    saleId: string,
+    patch: {
+      customerName?: string;
+      customerNameBn?: string;
+      quantity?: number;
+      totalPrice?: number;
+    }
+  ) => void;
+  onQuickUpdatePurchase?: (
+    purchaseId: string,
+    patch: {
+      supplierName?: string;
+      supplierNameBn?: string;
+      quantity?: number;
+      totalPrice?: number;
+    }
+  ) => void;
 }
 
 type ReportMode = 'individual' | 'multi' | 'full12' | 'custom';
+type ReportPreviewEditTarget =
+  | { kind: 'business' }
+  | { kind: 'period' }
+  | { kind: 'footer' }
+  | { kind: 'sale'; id: string }
+  | { kind: 'purchase'; id: string }
+  | null;
 
 export const ReportsView: React.FC<Props> = ({
   ledger,
   ledgerState,
   selectedMonth,
   lang,
+  onUpdateProfilePatch,
+  onQuickUpdateSale,
+  onQuickUpdatePurchase,
 }) => {
   const ordered = ledgerState.orderedMonthKeys;
   const reportRef = useRef<HTMLDivElement | null>(null);
   const pdfViewportRef = useRef<HTMLDivElement | null>(null);
   const pdfSheetRef = useRef<HTMLDivElement | null>(null);
+  const pinchDistRef = useRef<number | null>(null);
+  const pinchZoomRef = useRef<number>(DEFAULT_PDF_ZOOM);
+
   const [mode, setMode] = useState<ReportMode>('individual');
   const [startMonth, setStartMonth] = useState(ordered[0] || selectedMonth);
   const [endMonth, setEndMonth] = useState(selectedMonth);
@@ -57,10 +110,41 @@ export const ReportsView: React.FC<Props> = ({
   const [pdfMessage, setPdfMessage] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewScale, setPreviewScale] = useState(1);
+  const [pdfZoomFactor, setPdfZoomFactor] = useState(DEFAULT_PDF_ZOOM);
   const [previewHeight, setPreviewHeight] = useState(1123);
+  const [previewEdit, setPreviewEdit] = useState<ReportPreviewEditTarget>(null);
+  const [bizDraft, setBizDraft] = useState({ name: '', phone: '', address: '' });
+  const [rowDraft, setRowDraft] = useState({ party: '', quantity: '', totalPrice: '' });
+  const [footerDraft, setFooterDraft] = useState('');
+  const [previewUploadErr, setPreviewUploadErr] = useState('');
   const secNum = (n: string) => (lang === 'bn' ? toBanglaDigits(n) : n);
 
   const entityInfo = resolveBusinessEntityInfo(ledger.profile, lang);
+  const pdfPalette = useMemo(
+    () => resolvePdfThemePalette(ledger.profile),
+    [
+      ledger.profile.theme,
+      ledger.profile.themeMode,
+      ledger.profile.themeGradient,
+      ledger.profile.customTheme,
+    ]
+  );
+  const theadRowStyle: React.CSSProperties = useMemo(
+    () => ({
+      backgroundColor: pdfPalette.accent,
+      ...(pdfPalette.headerGradient ? { backgroundImage: pdfPalette.headerGradient } : {}),
+      color: '#FFFFFF',
+    }),
+    [pdfPalette]
+  );
+  const tfootRowStyle: React.CSSProperties = useMemo(
+    () => ({
+      backgroundColor: pdfPalette.accentSoft,
+      color: pdfPalette.accentInk,
+      borderColor: pdfPalette.border,
+    }),
+    [pdfPalette]
+  );
   const productById = useMemo(
     () => new Map(ledger.products.map((p) => [p.id, p])),
     [ledger.products]
@@ -108,7 +192,69 @@ export const ReportsView: React.FC<Props> = ({
       ro?.disconnect();
       window.removeEventListener('resize', updateMetrics);
     };
-  }, [previewOpen, lang, mode, selectedMonth, startMonth, endMonth, customStartDate, customEndDate]);
+  }, [
+    previewOpen,
+    lang,
+    mode,
+    selectedMonth,
+    startMonth,
+    endMonth,
+    customStartDate,
+    customEndDate,
+    previewEdit,
+    ledger.profile.logoPngDataUrl,
+  ]);
+
+  // Scoped PDF-only wheel & pinch zoom inside Reports PDF Preview viewport
+  useEffect(() => {
+    if (!previewOpen) return;
+    const vp = pdfViewportRef.current;
+    if (!vp) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setPdfZoomFactor((prev) => clampPdfZoom(prev + delta));
+    };
+
+    const getTouchDist = (touches: TouchList) =>
+      Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        pinchDistRef.current = getTouchDist(e.touches);
+        pinchZoomRef.current = pdfZoomFactor;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchDistRef.current) {
+        e.preventDefault();
+        const curDist = getTouchDist(e.touches);
+        if (curDist > 0) {
+          setPdfZoomFactor(clampPdfZoom(pinchZoomRef.current * (curDist / pinchDistRef.current)));
+        }
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) pinchDistRef.current = null;
+    };
+
+    vp.addEventListener('wheel', handleWheel, { passive: false });
+    vp.addEventListener('touchstart', handleTouchStart, { passive: true });
+    vp.addEventListener('touchmove', handleTouchMove, { passive: false });
+    vp.addEventListener('touchend', handleTouchEnd);
+
+    return () => {
+      vp.removeEventListener('wheel', handleWheel);
+      vp.removeEventListener('touchstart', handleTouchStart);
+      vp.removeEventListener('touchmove', handleTouchMove);
+      vp.removeEventListener('touchend', handleTouchEnd);
+    };
+  }, [previewOpen, pdfZoomFactor]);
 
   const mfsAccounts = ledger.profile.mfsAccounts;
   const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
@@ -535,10 +681,14 @@ export const ReportsView: React.FC<Props> = ({
       {/* Printable A4 Report Document */}
       <div
         ref={reportRef}
-        className="print-container rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:p-8 space-y-6"
+        className="print-container rounded-2xl border bg-white text-slate-900 p-6 sm:p-8 space-y-6"
+        style={{ borderColor: pdfPalette.border }}
       >
         {/* Report Header */}
-        <div className="border-b-2 border-[var(--text-primary)] pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div
+          className="border-b-2 pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3"
+          style={{ borderColor: pdfPalette.accent }}
+        >
           <div className="flex items-center gap-3">
             {entityInfo.logoPngDataUrl ? (
               <img
@@ -550,10 +700,10 @@ export const ReportsView: React.FC<Props> = ({
               <AccountsEZWordmarkLogo height={42} alt={t('appName', lang)} />
             )}
             <div>
-              <h1 className="text-2xl font-bold text-[var(--text-primary)]">
+              <h1 className="text-2xl font-bold text-slate-900">
                 {entityInfo.businessName || t('appName', lang)}
               </h1>
-              <p className="text-xs text-[var(--text-secondary)]">
+              <p className="text-xs text-slate-600">
                 {lang === 'bn' ? toBanglaDigits(entityInfo.phone) : entityInfo.phone}
                 {entityInfo.address ? ` · ${entityInfo.address}` : ''} ·{' '}
                 {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
@@ -565,39 +715,45 @@ export const ReportsView: React.FC<Props> = ({
             </div>
           </div>
           <div className="text-left sm:text-right text-xs">
-            <div className="font-semibold text-[var(--text-primary)]">{reportData.periodLabel}</div>
-            <div className="text-[var(--text-muted)]">
+            <div className="font-semibold" style={{ color: pdfPalette.accentInk }}>
+              {reportData.periodLabel}
+            </div>
+            <div className="text-slate-500">
               {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {formatDateDDMMYYYY(ledgerState.asOfDate, lang)}
             </div>
           </div>
         </div>
 
         {/* Sections 11, 12, 13: Executive Profit & Cash Summary */}
-        <div className="print-section grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl bg-[var(--bg-subtle)]/60 border border-[var(--border-hairline)]">
+        <div
+          className="print-section grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl border"
+          style={{
+            backgroundColor: pdfPalette.subtleBg,
+            borderColor: pdfPalette.border,
+          }}
+        >
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">{secNum('11')}. {t('totalGrossProfit', lang)}</div>
-            <div className="text-base font-bold font-mono-num">{formatBDT(reportData.grossProfit, lang)}</div>
+            <div className="text-[11px] text-slate-500">{secNum('11')}. {t('totalGrossProfit', lang)}</div>
+            <div className="text-base font-bold font-mono-num text-slate-900">{formatBDT(reportData.grossProfit, lang)}</div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">{secNum('10')}. {lang === 'bn' ? 'পরিচালন ব্যয়' : 'Operating Expenses'}</div>
-            <div className="text-base font-bold font-mono-num">{formatBDT(reportData.operatingExpenses, lang)}</div>
+            <div className="text-[11px] text-slate-500">{secNum('10')}. {lang === 'bn' ? 'পরিচালন ব্যয়' : 'Operating Expenses'}</div>
+            <div className="text-base font-bold font-mono-num text-slate-900">{formatBDT(reportData.operatingExpenses, lang)}</div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">{secNum('12')}. {t('accrualNetProfit', lang)}</div>
+            <div className="text-[11px] text-slate-500">{secNum('12')}. {t('accrualNetProfit', lang)}</div>
             <div
-              className={`text-base font-bold font-mono-num ${
-                reportData.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'
-              }`}
+              className="text-base font-bold font-mono-num"
+              style={{ color: reportData.netProfit >= 0 ? pdfPalette.accentInk : '#B91C1C' }}
             >
               {formatBDT(reportData.netProfit, lang)}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-[var(--text-muted)]">{secNum('13')}. {t('cashOperatingSurplus', lang)}</div>
+            <div className="text-[11px] text-slate-500">{secNum('13')}. {t('cashOperatingSurplus', lang)}</div>
             <div
-              className={`text-base font-bold font-mono-num ${
-                reportData.cashSurplus >= 0 ? 'text-emerald-700' : 'text-red-700'
-              }`}
+              className="text-base font-bold font-mono-num"
+              style={{ color: reportData.cashSurplus >= 0 ? pdfPalette.accentInk : '#B91C1C' }}
             >
               {formatBDT(reportData.cashSurplus, lang)}
             </div>
@@ -606,13 +762,16 @@ export const ReportsView: React.FC<Props> = ({
 
         {/* 1. Monthly Sales Report */}
         <section className="print-section space-y-2">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+          <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
             {secNum('01')}. {lang === 'bn' ? 'বিক্রয় প্রতিবেদন' : 'Sales Report'}
           </h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table
+              className="w-full text-left border-collapse text-xs border"
+              style={{ borderColor: pdfPalette.border }}
+            >
               <thead>
-                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                <tr style={theadRowStyle}>
                   <th className="py-1.5 px-2">{t('date', lang)}</th>
                   <th className="py-1.5 px-2">{t('customerName', lang)}</th>
                   <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
@@ -658,7 +817,7 @@ export const ReportsView: React.FC<Props> = ({
                 )}
               </tbody>
               <tfoot>
-                <tr className="font-bold border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40">
+                <tr className="font-bold border-t" style={tfootRowStyle}>
                   <td colSpan={4} className="py-1.5 px-2">{lang === 'bn' ? 'মোট বিক্রয়' : 'Total Sales'}</td>
                   <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(reportData.totalSales, lang)}</td>
                   <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(reportData.totalCOGS, lang)}</td>
@@ -671,13 +830,16 @@ export const ReportsView: React.FC<Props> = ({
 
         {/* 2. Monthly Purchase Report */}
         <section className="print-section space-y-2">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+          <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
             {secNum('02')}. {lang === 'bn' ? 'ক্রয় প্রতিবেদন' : 'Purchase Report'}
           </h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table
+              className="w-full text-left border-collapse text-xs border"
+              style={{ borderColor: pdfPalette.border }}
+            >
               <thead>
-                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                <tr style={theadRowStyle}>
                   <th className="py-1.5 px-2">{t('date', lang)}</th>
                   <th className="py-1.5 px-2">{t('supplierName', lang)}</th>
                   <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
@@ -721,7 +883,7 @@ export const ReportsView: React.FC<Props> = ({
                 )}
               </tbody>
               <tfoot>
-                <tr className="font-bold border-t border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40">
+                <tr className="font-bold border-t" style={tfootRowStyle}>
                   <td colSpan={5} className="py-1.5 px-2">{lang === 'bn' ? 'মোট ক্রয়' : 'Total Purchases'}</td>
                   <td className="py-1.5 px-2 text-right font-mono-num">{formatBDT(reportData.totalPurchases, lang)}</td>
                 </tr>
@@ -732,13 +894,16 @@ export const ReportsView: React.FC<Props> = ({
 
         {/* 3. Inventory Opening and Closing Report */}
         <section className="print-section space-y-2">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+          <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
             {secNum('03')}. {lang === 'bn' ? 'মজুদ পণ্যের প্রারম্ভিক ও সমাপনী প্রতিবেদন' : 'Inventory Opening and Closing Report'}
           </h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table
+              className="w-full text-left border-collapse text-xs border"
+              style={{ borderColor: pdfPalette.border }}
+            >
               <thead>
-                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                <tr style={theadRowStyle}>
                   <th className="py-1.5 px-2">{lang === 'bn' ? 'পণ্য' : 'Product'}</th>
                   <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'প্রারম্ভিক পরিমাণ' : 'Opening Qty'}</th>
                   <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'প্রারম্ভিক মূল্য' : 'Opening Value'}</th>
@@ -778,13 +943,16 @@ export const ReportsView: React.FC<Props> = ({
 
         {/* 4. Inventory Movement Report */}
         <section className="print-section space-y-2">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+          <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
             {secNum('04')}. {lang === 'bn' ? 'মজুদ পণ্য চলাচল প্রতিবেদন' : 'Inventory Movement Report'}
           </h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table
+              className="w-full text-left border-collapse text-xs border"
+              style={{ borderColor: pdfPalette.border }}
+            >
               <thead>
-                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                <tr style={theadRowStyle}>
                   <th className="py-1.5 px-2">{t('date', lang)}</th>
                   <th className="py-1.5 px-2">{lang === 'bn' ? 'পণ্য' : 'Product'}</th>
                   <th className="py-1.5 px-2">{lang === 'bn' ? 'ধরন' : 'Type'}</th>
@@ -832,14 +1000,17 @@ export const ReportsView: React.FC<Props> = ({
 
         {/* 5, 6, 7. Cash, Bank, bKash and Other MFS Balance Reports */}
         <section className="print-section space-y-2">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+          <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
             {secNum('05–07')}. {lang === 'bn' ? 'নগদ, ব্যাংক, বিকাশ ও অন্যান্য এমএফএস ব্যালেন্স প্রতিবেদন' : 'Cash, Bank, bKash & Other MFS Balance Reports'}
           </h3>
           {reportData.firstSnap && reportData.lastSnap && (
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+              <table
+                className="w-full text-left border-collapse text-xs border"
+                style={{ borderColor: pdfPalette.border }}
+              >
                 <thead>
-                  <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                  <tr style={theadRowStyle}>
                     <th className="py-1.5 px-2">{lang === 'bn' ? 'অ্যাকাউন্ট' : 'Account'}</th>
                     <th className="py-1.5 px-2 text-right">{t('openingBalances', lang)}</th>
                     <th className="py-1.5 px-2 text-right">{t('closingBalances', lang)}</th>
@@ -871,7 +1042,7 @@ export const ReportsView: React.FC<Props> = ({
                   ))}
                 </tbody>
                 <tfoot>
-                  <tr className="font-bold bg-[var(--bg-subtle)]/40 border-t border-[var(--border-hairline)]">
+                  <tr className="font-bold border-t" style={tfootRowStyle}>
                     <td className="py-1.5 px-2">{lang === 'bn' ? 'সর্বমোট ব্যালেন্স' : 'Total Liquid Balance'}</td>
                     <td className="py-1.5 px-2 text-right font-mono-num">
                       {formatBDT(sumAllAccountBalances(reportData.firstSnap.openingBalances, otherMfsIds), lang)}
@@ -889,12 +1060,15 @@ export const ReportsView: React.FC<Props> = ({
         {/* 8 & 9. Accounts Payable & Accounts Receivable Reports */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <section className="print-section space-y-2">
-            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
               {secNum('08')}. {t('payablesCard', lang)}
             </h3>
-            <table className="w-full text-left border-collapse text-xs">
+            <table
+              className="w-full text-left border-collapse text-xs border"
+              style={{ borderColor: pdfPalette.border }}
+            >
               <thead>
-                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                <tr style={theadRowStyle}>
                   <th className="py-1.5 px-2">{t('supplierName', lang)}</th>
                   <th className="py-1.5 px-2 text-right">{t('outstanding', lang)}</th>
                   <th className="py-1.5 px-2">{lang === 'bn' ? 'অবস্থা' : 'Status'}</th>
@@ -917,7 +1091,7 @@ export const ReportsView: React.FC<Props> = ({
                 ))}
               </tbody>
               <tfoot>
-                <tr className="font-bold border-t border-[var(--border-hairline)]">
+                <tr className="font-bold border-t" style={tfootRowStyle}>
                   <td className="py-1.5 px-2">{lang === 'bn' ? 'মোট দেনা' : 'Total Outstanding'}</td>
                   <td className="py-1.5 px-2 text-right font-mono-num">
                     {formatBDT(ledgerState.payablesSummary.totalOutstanding, lang)}
@@ -929,12 +1103,15 @@ export const ReportsView: React.FC<Props> = ({
           </section>
 
           <section className="print-section space-y-2">
-            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+            <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
               {secNum('09')}. {t('receivablesCard', lang)}
             </h3>
-            <table className="w-full text-left border-collapse text-xs">
+            <table
+              className="w-full text-left border-collapse text-xs border"
+              style={{ borderColor: pdfPalette.border }}
+            >
               <thead>
-                <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+                <tr style={theadRowStyle}>
                   <th className="py-1.5 px-2">{t('customerName', lang)}</th>
                   <th className="py-1.5 px-2 text-right">{t('outstanding', lang)}</th>
                   <th className="py-1.5 px-2">{lang === 'bn' ? 'অবস্থা' : 'Status'}</th>
@@ -957,7 +1134,7 @@ export const ReportsView: React.FC<Props> = ({
                 ))}
               </tbody>
               <tfoot>
-                <tr className="font-bold border-t border-[var(--border-hairline)]">
+                <tr className="font-bold border-t" style={tfootRowStyle}>
                   <td className="py-1.5 px-2">{lang === 'bn' ? 'মোট পাওনা' : 'Total Outstanding'}</td>
                   <td className="py-1.5 px-2 text-right font-mono-num">
                     {formatBDT(ledgerState.receivablesSummary.totalOutstanding, lang)}
@@ -971,12 +1148,15 @@ export const ReportsView: React.FC<Props> = ({
 
         {/* 10 & 14. Operating Expenses + Daily Profit Target Summary */}
         <section className="print-section space-y-2">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+          <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
             {secNum('10')}. {lang === 'bn' ? 'মাসিক পরিচালন ব্যয়' : 'Monthly Operating Expenses'}
           </h3>
-          <table className="w-full text-left border-collapse text-xs">
+          <table
+            className="w-full text-left border-collapse text-xs border"
+            style={{ borderColor: pdfPalette.border }}
+          >
             <thead>
-              <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+              <tr style={theadRowStyle}>
                 <th className="py-1.5 px-2">{lang === 'bn' ? 'মাস' : 'Month'}</th>
                 <th className="py-1.5 px-2">{lang === 'bn' ? 'খাত' : 'Category'}</th>
                 <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'স্বীকৃত পরিমাণ' : 'Recognized Amount'}</th>
@@ -1004,12 +1184,15 @@ export const ReportsView: React.FC<Props> = ({
         </section>
 
         <section className="print-section space-y-2">
-          <h3 className="text-sm font-bold text-[var(--text-primary)]">
+          <h3 className="text-sm font-bold" style={{ color: pdfPalette.accentInk }}>
             {secNum('14')}. {lang === 'bn' ? 'দৈনিক মুনাফার লক্ষ্য ও অর্জন সারসংক্ষেপ' : 'Daily Profit Target and Achievement Summary'}
           </h3>
-          <table className="w-full text-left border-collapse text-xs">
+          <table
+            className="w-full text-left border-collapse text-xs border"
+            style={{ borderColor: pdfPalette.border }}
+          >
             <thead>
-              <tr className="bg-[var(--bg-subtle)] border-b border-[var(--border-hairline)]">
+              <tr style={theadRowStyle}>
                 <th className="py-1.5 px-2">{lang === 'bn' ? 'মাস' : 'Month'}</th>
                 <th className="py-1.5 px-2 text-right">{lang === 'bn' ? 'কর্মদিবস' : 'Working Days'}</th>
                 <th className="py-1.5 px-2 text-right">{t('monthlyBaseTarget', lang)}</th>
@@ -1033,7 +1216,10 @@ export const ReportsView: React.FC<Props> = ({
           </table>
         </section>
 
-        <footer className="pt-4 border-t border-[var(--border-hairline)] flex justify-between text-[11px] text-[var(--text-muted)]">
+        <footer
+          className="pt-4 border-t flex justify-between text-[11px] text-slate-500"
+          style={{ borderColor: pdfPalette.border }}
+        >
           <span>
             {entityInfo.businessName || t('appName', lang)}
           </span>
@@ -1042,304 +1228,835 @@ export const ReportsView: React.FC<Props> = ({
       </div>
 
       {/* Fit-to-Screen A4 Report PDF Preview Modal (Mobile & Desktop) */}
-      {previewOpen && (
-        <DismissibleOverlay
-          onClose={() => setPreviewOpen(false)}
-          ariaLabelledBy="reports-pdf-preview-title"
-          overlayClassName="!p-2 sm:!p-4"
-        >
-          <div
-            data-testid="reports-pdf-preview-modal"
-            className="w-full max-w-4xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl overflow-hidden flex flex-col max-h-[94vh] sm:max-h-[92vh]"
-          >
-            <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <h3
-                  id="reports-pdf-preview-title"
-                  className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate"
-                >
-                  {lang === 'bn' ? 'রিপোর্ট পিডিএফ প্রিভিউ' : 'Report PDF Preview'}
-                </h3>
-                <span className="text-xs px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-ink)] font-semibold truncate">
-                  {reportData.periodLabel}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={exportingPdf}
-                  onClick={handleSavePdf}
-                  className="min-h-[36px] px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  <FileDown className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'পিডিএফ ডাউনলোড' : 'Save PDF'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="reports-pdf-preview-close-btn"
-                  onClick={() => setPreviewOpen(false)}
-                  aria-label={lang === 'bn' ? 'প্রিভিউ বন্ধ করুন' : 'Close report preview'}
-                  className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+      {previewOpen && (() => {
+        const effectiveScale = Math.round(previewScale * pdfZoomFactor * 1000) / 1000;
+        const defaultReportFooter =
+          lang === 'bn' ? 'একাউন্টস ইজি · আর্থিক প্রতিবেদন' : 'Accounts EZ · Financial Statement';
+        const reportFooterText =
+          (lang === 'bn' ? ledger.profile.reportFooterNoteBn : ledger.profile.reportFooterNote)?.trim() ||
+          defaultReportFooter;
 
+        const handlePreviewLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file || !onUpdateProfilePatch) return;
+          setPreviewUploadErr('');
+          const res = await processImageUpload(file, { maxWidth: 420, maxHeight: 180 });
+          if (!res.ok) {
+            setPreviewUploadErr(lang === 'bn' ? res.errorBn : res.errorEn);
+            return;
+          }
+          onUpdateProfilePatch({ logoPngDataUrl: res.dataUrl });
+        };
+
+        const openBizEdit = () => {
+          setBizDraft({
+            name: entityInfo.businessName || '',
+            phone: entityInfo.phone || '',
+            address: entityInfo.address || '',
+          });
+          setPreviewEdit({ kind: 'business' });
+        };
+
+        const saveBizEdit = () => {
+          if (!onUpdateProfilePatch) {
+            setPreviewEdit(null);
+            return;
+          }
+          const cleanName = bizDraft.name.trim();
+          if (!cleanName) return;
+          onUpdateProfilePatch(
+            lang === 'bn'
+              ? {
+                  businessNameBn: cleanName,
+                  phone: bizDraft.phone.trim(),
+                  addressBn: bizDraft.address.trim() || undefined,
+                }
+              : {
+                  businessName: cleanName,
+                  phone: bizDraft.phone.trim(),
+                  address: bizDraft.address.trim() || undefined,
+                }
+          );
+          setPreviewEdit(null);
+        };
+
+        const saveRowEdit = (kind: 'sale' | 'purchase', id: string) => {
+          const qty = round2(Number(rowDraft.quantity) || 0);
+          const total = round2(Number(rowDraft.totalPrice) || 0);
+          const party = rowDraft.party.trim();
+          if (!party || qty <= 0 || total <= 0) return;
+          if (kind === 'sale' && onQuickUpdateSale) {
+            onQuickUpdateSale(id, {
+              ...(lang === 'bn' ? { customerNameBn: party } : { customerName: party }),
+              quantity: qty,
+              totalPrice: total,
+            });
+          } else if (kind === 'purchase' && onQuickUpdatePurchase) {
+            onQuickUpdatePurchase(id, {
+              ...(lang === 'bn' ? { supplierNameBn: party } : { supplierName: party }),
+              quantity: qty,
+              totalPrice: total,
+            });
+          }
+          setPreviewEdit(null);
+        };
+
+        const saveFooterEdit = () => {
+          if (onUpdateProfilePatch) {
+            const clean = footerDraft.trim();
+            onUpdateProfilePatch(
+              lang === 'bn'
+                ? { reportFooterNoteBn: clean || undefined }
+                : { reportFooterNote: clean || undefined }
+            );
+          }
+          setPreviewEdit(null);
+        };
+
+        return (
+          <DismissibleOverlay
+            onClose={() => {
+              setPreviewEdit(null);
+              setPreviewOpen(false);
+            }}
+            ariaLabelledBy="reports-pdf-preview-title"
+            overlayClassName="!p-2 sm:!p-4"
+          >
             <div
-              ref={pdfViewportRef}
-              data-testid="reports-pdf-preview-viewport"
-              className="flex-1 overflow-y-auto overflow-x-hidden bg-slate-100/90 p-2 sm:p-6 flex justify-center items-start"
+              data-testid="reports-pdf-preview-modal"
+              className="w-full max-w-4xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl overflow-hidden flex flex-col max-h-[94vh] sm:max-h-[92vh]"
             >
               <div
-                className="aez-invoice-scale-box shrink-0"
-                style={{
-                  width: `${Math.round(794 * previewScale)}px`,
-                  height: `${Math.round(previewHeight * previewScale)}px`,
-                }}
+                data-testid="reports-pdf-preview-toolbar"
+                className="px-4 sm:px-5 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2 shrink-0"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3
+                    id="reports-pdf-preview-title"
+                    className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate"
+                  >
+                    {lang === 'bn' ? 'রিপোর্ট পিডিএফ প্রিভিউ' : 'Report PDF Preview'}
+                  </h3>
+                  <span className="text-xs px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-ink)] font-semibold truncate">
+                    {reportData.periodLabel}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  {/* PDF-Only Zoom Controls */}
+                  <div
+                    data-testid="reports-pdf-zoom-controls"
+                    className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 p-0.5"
+                  >
+                    <button
+                      type="button"
+                      data-testid="reports-pdf-zoom-out"
+                      onClick={() => setPdfZoomFactor((z) => clampPdfZoom(z - PDF_ZOOM_STEP))}
+                      disabled={pdfZoomFactor <= MIN_PDF_ZOOM}
+                      aria-label={lang === 'bn' ? 'পিডিএফ জুম আউট' : 'Zoom Out PDF'}
+                      className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="reports-pdf-zoom-reset"
+                      onClick={() => setPdfZoomFactor(DEFAULT_PDF_ZOOM)}
+                      className="px-2 min-h-[30px] text-[11px] font-mono-num font-bold text-[var(--text-primary)] hover:bg-[var(--bg-surface)] rounded cursor-pointer"
+                    >
+                      {formatNumber(Math.round(pdfZoomFactor * 100), lang)}%
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="reports-pdf-zoom-in"
+                      onClick={() => setPdfZoomFactor((z) => clampPdfZoom(z + PDF_ZOOM_STEP))}
+                      disabled={pdfZoomFactor >= MAX_PDF_ZOOM}
+                      aria-label={lang === 'bn' ? 'পিডিএফ জুম ইন' : 'Zoom In PDF'}
+                      className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={exportingPdf}
+                    onClick={handleSavePdf}
+                    className="min-h-[36px] px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'পিডিএফ ডাউনলোড' : 'Save PDF'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrint}
+                    className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'প্রিন্ট' : 'Print'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="reports-pdf-preview-close-btn"
+                    onClick={() => {
+                      setPreviewEdit(null);
+                      setPreviewOpen(false);
+                    }}
+                    aria-label={lang === 'bn' ? 'প্রিভিউ বন্ধ করুন' : 'Close report preview'}
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="px-4 sm:px-5 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-[11px] text-[var(--text-muted)] shrink-0">
+                <span>
+                  {lang === 'bn'
+                    ? 'শিরোনাম, সময়কাল, লেনদেন সারি বা ফুটারে ক্লিক করে সরাসরি সম্পাদনা করুন'
+                    : 'Click header, period, any transaction row, or footer on the sheet to edit inline'}
+                </span>
+                {previewUploadErr && <span className="text-red-700 font-medium">{previewUploadErr}</span>}
+              </div>
+
+              <div
+                ref={pdfViewportRef}
+                data-testid="reports-pdf-preview-viewport"
+                style={{ touchAction: 'pan-x pan-y' }}
+                className="flex-1 overflow-auto bg-slate-100/90 p-2 sm:p-6"
               >
                 <div
-                  ref={pdfSheetRef}
-                  data-testid="reports-pdf-preview-sheet"
-                  className="w-[794px] min-h-[1060px] bg-white text-slate-900 border border-slate-200 shadow-lg p-10 space-y-5"
+                  data-testid="reports-pdf-scale-box"
+                  className="aez-invoice-scale-box shrink-0 mx-auto"
                   style={{
-                    transform: `scale(${previewScale})`,
-                    transformOrigin: 'top left',
+                    width: `${Math.round(794 * effectiveScale)}px`,
+                    height: `${Math.round(previewHeight * effectiveScale)}px`,
                   }}
                 >
-                  <div className="border-b-2 border-slate-900 pb-4 flex justify-between items-end gap-4">
-                    <div className="flex items-center gap-3">
-                      {entityInfo.logoPngDataUrl ? (
-                        <img
-                          src={entityInfo.logoPngDataUrl}
-                          alt={entityInfo.businessName || t('appName', lang)}
-                          className="h-11 max-w-[110px] object-contain shrink-0"
-                        />
-                      ) : (
-                        <AccountsEZWordmarkLogo height={42} alt={t('appName', lang)} />
-                      )}
+                  <div
+                    ref={pdfSheetRef}
+                    data-testid="reports-pdf-preview-sheet"
+                    className="w-[794px] min-h-[1060px] bg-white text-slate-900 border shadow-lg p-10 space-y-5"
+                    style={{
+                      borderColor: pdfPalette.border,
+                      transform: `scale(${effectiveScale})`,
+                      transformOrigin: 'top left',
+                    }}
+                  >
+                    {/* Header: Business Info + Period Selector (Both Click-to-Edit) */}
+                    <div
+                      className="border-b-2 pb-4 flex justify-between items-end gap-4"
+                      style={{ borderColor: pdfPalette.accent }}
+                    >
+                      <div
+                        data-testid="reports-preview-section-business"
+                        onClick={() => {
+                          if (previewEdit?.kind !== 'business') openBizEdit();
+                        }}
+                        className="flex items-center gap-3 p-1.5 -m-1.5 rounded-lg cursor-pointer hover:ring-2 hover:ring-[var(--accent)]/40"
+                      >
+                        {entityInfo.logoPngDataUrl ? (
+                          <img
+                            src={entityInfo.logoPngDataUrl}
+                            alt={entityInfo.businessName || t('appName', lang)}
+                            className="h-11 max-w-[110px] object-contain shrink-0"
+                          />
+                        ) : (
+                          <AccountsEZWordmarkLogo height={42} alt={t('appName', lang)} />
+                        )}
+                        {previewEdit?.kind === 'business' ? (
+                          <div className="space-y-1.5 text-xs min-w-[260px]" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="text"
+                              data-testid="reports-inline-biz-name"
+                              value={bizDraft.name}
+                              onChange={(e) => setBizDraft((p) => ({ ...p, name: e.target.value }))}
+                              className="w-full px-2 py-1 rounded border border-slate-300 font-bold text-sm"
+                            />
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                type="text"
+                                value={bizDraft.phone}
+                                onChange={(e) => setBizDraft((p) => ({ ...p, phone: e.target.value }))}
+                                placeholder={lang === 'bn' ? 'মোবাইল' : 'Phone'}
+                                className="w-full px-2 py-1 rounded border border-slate-300 text-xs"
+                              />
+                              <input
+                                type="text"
+                                value={bizDraft.address}
+                                onChange={(e) => setBizDraft((p) => ({ ...p, address: e.target.value }))}
+                                placeholder={lang === 'bn' ? 'ঠিকানা' : 'Address'}
+                                className="w-full px-2 py-1 rounded border border-slate-300 text-xs"
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+                              <div className="flex items-center gap-1">
+                                <label className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-[10px] font-semibold cursor-pointer inline-flex items-center gap-1">
+                                  <Upload className="w-2.5 h-2.5" />
+                                  <span>{lang === 'bn' ? 'লোগো' : 'Logo'}</span>
+                                  <input type="file" accept="image/*" onChange={handlePreviewLogoUpload} className="sr-only" />
+                                </label>
+                                {entityInfo.logoPngDataUrl && onUpdateProfilePatch && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onUpdateProfilePatch({ logoPngDataUrl: undefined })}
+                                    className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] text-red-700 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-2.5 h-2.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewEdit(null)}
+                                  className="px-2 py-0.5 rounded border border-slate-300 text-[11px] font-semibold text-slate-600 cursor-pointer"
+                                >
+                                  {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid="reports-inline-biz-save"
+                                  onClick={saveBizEdit}
+                                  className="px-2 py-0.5 rounded text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                                  style={{ backgroundColor: pdfPalette.accent }}
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>{lang === 'bn' ? 'সংরক্ষণ' : 'Save'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div>
+                            <div className="text-xl font-bold text-slate-900">
+                              {entityInfo.businessName || t('appName', lang)}
+                            </div>
+                            <div className="text-xs text-slate-600">
+                              {lang === 'bn' ? toBanglaDigits(entityInfo.phone) : entityInfo.phone}
+                              {entityInfo.address ? ` · ${entityInfo.address}` : ''} ·{' '}
+                              {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div
+                        data-testid="reports-preview-section-period"
+                        onClick={() => {
+                          if (previewEdit?.kind !== 'period') setPreviewEdit({ kind: 'period' });
+                        }}
+                        className="text-right text-xs shrink-0 p-1.5 -m-1.5 rounded-lg cursor-pointer hover:ring-2 hover:ring-[var(--accent)]/40"
+                      >
+                        {previewEdit?.kind === 'period' ? (
+                          <div
+                            className="space-y-1.5 bg-white p-2 rounded border border-slate-200 shadow-sm text-left min-w-[210px]"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <select
+                              data-testid="reports-inline-mode-select"
+                              value={mode}
+                              onChange={(e) => setMode(e.target.value as ReportMode)}
+                              className="w-full px-2 py-1 rounded border border-slate-300 text-xs font-semibold bg-white"
+                            >
+                              <option value="individual">{t('individualMonth', lang)}</option>
+                              <option value="multi">{t('multipleMonths', lang)}</option>
+                              <option value="full12">{t('full12Months', lang)}</option>
+                              <option value="custom">{t('customRange', lang)}</option>
+                            </select>
+                            {mode === 'multi' && (
+                              <div className="grid grid-cols-2 gap-1">
+                                <select
+                                  value={startMonth}
+                                  onChange={(e) => setStartMonth(e.target.value)}
+                                  className="px-1.5 py-1 rounded border border-slate-300 text-[11px]"
+                                >
+                                  {ordered.map((mk) => (
+                                    <option key={mk} value={mk}>
+                                      {formatMonthLabel(mk, lang)}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={endMonth}
+                                  onChange={(e) => setEndMonth(e.target.value)}
+                                  className="px-1.5 py-1 rounded border border-slate-300 text-[11px]"
+                                >
+                                  {ordered.map((mk) => (
+                                    <option key={mk} value={mk}>
+                                      {formatMonthLabel(mk, lang)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                            {mode === 'custom' && (
+                              <div className="grid grid-cols-2 gap-1">
+                                <input
+                                  type="date"
+                                  value={customStartDate}
+                                  onChange={(e) => setCustomStartDate(e.target.value)}
+                                  className="px-1.5 py-1 rounded border border-slate-300 text-[11px]"
+                                />
+                                <input
+                                  type="date"
+                                  value={customEndDate}
+                                  onChange={(e) => setCustomEndDate(e.target.value)}
+                                  className="px-1.5 py-1 rounded border border-slate-300 text-[11px]"
+                                />
+                              </div>
+                            )}
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewEdit(null)}
+                                className="px-2 py-0.5 rounded text-[11px] font-semibold text-white cursor-pointer"
+                                style={{ backgroundColor: pdfPalette.accent }}
+                              >
+                                {lang === 'bn' ? 'সম্পন্ন' : 'Done'}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="font-semibold" style={{ color: pdfPalette.accentInk }}>
+                              {reportData.periodLabel}
+                            </div>
+                            <div className="text-slate-500">
+                              {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {formatDateDDMMYYYY(ledgerState.asOfDate, lang)}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className="grid grid-cols-4 gap-3 p-3.5 rounded-xl border text-xs"
+                      style={{
+                        backgroundColor: pdfPalette.subtleBg,
+                        borderColor: pdfPalette.border,
+                      }}
+                    >
                       <div>
-                        <div className="text-xl font-bold text-slate-900">
-                          {entityInfo.businessName || t('appName', lang)}
+                        <div className="text-[10px] text-slate-500">{secNum('11')}. {t('totalGrossProfit', lang)}</div>
+                        <div className="text-sm font-bold font-mono-num">{formatBDT(reportData.grossProfit, lang)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500">{secNum('10')}. {lang === 'bn' ? 'পরিচালন ব্যয়' : 'Operating Expenses'}</div>
+                        <div className="text-sm font-bold font-mono-num">{formatBDT(reportData.operatingExpenses, lang)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500">{secNum('12')}. {t('accrualNetProfit', lang)}</div>
+                        <div
+                          className="text-sm font-bold font-mono-num"
+                          style={{ color: reportData.netProfit >= 0 ? pdfPalette.accentInk : '#B91C1C' }}
+                        >
+                          {formatBDT(reportData.netProfit, lang)}
                         </div>
-                        <div className="text-xs text-slate-600">
-                          {lang === 'bn' ? toBanglaDigits(entityInfo.phone) : entityInfo.phone}
-                          {entityInfo.address ? ` · ${entityInfo.address}` : ''} ·{' '}
-                          {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500">{secNum('13')}. {t('cashOperatingSurplus', lang)}</div>
+                        <div
+                          className="text-sm font-bold font-mono-num"
+                          style={{ color: reportData.cashSurplus >= 0 ? pdfPalette.accentInk : '#B91C1C' }}
+                        >
+                          {formatBDT(reportData.cashSurplus, lang)}
                         </div>
                       </div>
                     </div>
-                    <div className="text-right text-xs shrink-0">
-                      <div className="font-semibold text-slate-900">{reportData.periodLabel}</div>
-                      <div className="text-slate-500">
-                        {lang === 'bn' ? 'প্রস্তুতের তারিখ' : 'Generated'}: {formatDateDDMMYYYY(ledgerState.asOfDate, lang)}
-                      </div>
-                    </div>
-                  </div>
 
-                  <div className="grid grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-                    <div>
-                      <div className="text-[10px] text-slate-500">{secNum('11')}. {t('totalGrossProfit', lang)}</div>
-                      <div className="text-sm font-bold font-mono-num">{formatBDT(reportData.grossProfit, lang)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">{secNum('10')}. {lang === 'bn' ? 'পরিচালন ব্যয়' : 'Operating Expenses'}</div>
-                      <div className="text-sm font-bold font-mono-num">{formatBDT(reportData.operatingExpenses, lang)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">{secNum('12')}. {t('accrualNetProfit', lang)}</div>
-                      <div className={`text-sm font-bold font-mono-num ${reportData.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                        {formatBDT(reportData.netProfit, lang)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[10px] text-slate-500">{secNum('13')}. {t('cashOperatingSurplus', lang)}</div>
-                      <div className={`text-sm font-bold font-mono-num ${reportData.cashSurplus >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                        {formatBDT(reportData.cashSurplus, lang)}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-bold text-slate-900">
-                      {secNum('01')}. {lang === 'bn' ? 'বিক্রয় প্রতিবেদন' : 'Sales Report'}
-                    </h4>
-                    <table className="w-full text-left border-collapse text-[11px] border border-slate-200">
-                      <thead>
-                        <tr className="bg-slate-100 border-b border-slate-200">
-                          <th className="py-1.5 px-2">{t('date', lang)}</th>
-                          <th className="py-1.5 px-2">{t('customerName', lang)}</th>
-                          <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
-                          <th className="py-1.5 px-2 text-right">{t('quantity', lang)}</th>
-                          <th className="py-1.5 px-2 text-right">{t('totalSellingPrice', lang)}</th>
-                          <th className="py-1.5 px-2 text-right">{t('totalGrossProfit', lang)}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {reportData.sales.length === 0 ? (
-                          <tr>
-                            <td colSpan={6} className="py-2.5 px-2 text-center text-slate-500">
-                              {lang === 'bn' ? 'কোনো বিক্রয় নেই' : 'No sales in this period'}
-                            </td>
-                          </tr>
-                        ) : (
-                          reportData.sales.slice(0, 15).map((s) => {
-                            const p = productById.get(s.productId);
-                            const custBn =
-                              s.customerNameBn ||
-                              savedCustomerBnMap.get(s.customerName.trim().toLowerCase());
-                            return (
-                              <tr key={s.id}>
-                                <td className="py-1 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(s.date, lang)}</td>
-                                <td className="py-1 px-2">{resolveLocalizedRecordField(s.customerName, custBn, lang, 'person')}</td>
-                                <td className="py-1 px-2">{p ? resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product') : '—'}</td>
-                                <td className="py-1 px-2 text-right font-mono-num">
-                                  {formatNumber(s.quantity, lang)} {getUnitDisplayLabel(p?.unit || '', lang)}
-                                </td>
-                                <td className="py-1 px-2 text-right font-mono-num">{formatBDT(s.totalPrice, lang)}</td>
-                                <td className="py-1 px-2 text-right font-mono-num">{formatBDT(s.grossProfit, lang)}</td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-bold text-slate-900">
-                      {secNum('02')}. {lang === 'bn' ? 'ক্রয় প্রতিবেদন' : 'Purchase Report'}
-                    </h4>
-                    <table className="w-full text-left border-collapse text-[11px] border border-slate-200">
-                      <thead>
-                        <tr className="bg-slate-100 border-b border-slate-200">
-                          <th className="py-1.5 px-2">{t('date', lang)}</th>
-                          <th className="py-1.5 px-2">{t('supplierName', lang)}</th>
-                          <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
-                          <th className="py-1.5 px-2 text-right">{t('quantity', lang)}</th>
-                          <th className="py-1.5 px-2 text-right">{t('totalPurchasePrice', lang)}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {reportData.purchases.length === 0 ? (
-                          <tr>
-                            <td colSpan={5} className="py-2.5 px-2 text-center text-slate-500">
-                              {lang === 'bn' ? 'কোনো ক্রয় নেই' : 'No purchases in this period'}
-                            </td>
-                          </tr>
-                        ) : (
-                          reportData.purchases.slice(0, 15).map((p) => {
-                            const pr = productById.get(p.productId);
-                            const supBn =
-                              p.supplierNameBn ||
-                              savedSupplierBnMap.get(p.supplierName.trim().toLowerCase());
-                            return (
-                              <tr key={p.id}>
-                                <td className="py-1 px-2 font-mono-num whitespace-nowrap">{formatDateDDMMYYYY(p.date, lang)}</td>
-                                <td className="py-1 px-2">{resolveLocalizedRecordField(p.supplierName, supBn, lang, 'person')}</td>
-                                <td className="py-1 px-2">{pr ? resolveLocalizedRecordField(pr.name, pr.nameBn, lang, 'product') : '—'}</td>
-                                <td className="py-1 px-2 text-right font-mono-num">
-                                  {formatNumber(p.quantity, lang)} {getUnitDisplayLabel(pr?.unit || '', lang)}
-                                </td>
-                                <td className="py-1 px-2 text-right font-mono-num">{formatBDT(p.totalPrice, lang)}</td>
-                              </tr>
-                            );
-                          })
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <h4 className="text-xs font-bold text-slate-900">
-                        {secNum('08')}. {t('payablesCard', lang)}
+                      <h4 className="text-xs font-bold" style={{ color: pdfPalette.accentInk }}>
+                        {secNum('01')}. {lang === 'bn' ? 'বিক্রয় প্রতিবেদন' : 'Sales Report'}
                       </h4>
-                      <table className="w-full text-left border-collapse text-[11px] border border-slate-200">
+                      <table
+                        className="w-full text-left border-collapse text-[11px] border"
+                        style={{ borderColor: pdfPalette.border }}
+                      >
                         <thead>
-                          <tr className="bg-slate-100 border-b border-slate-200">
-                            <th className="py-1 px-2">{t('supplierName', lang)}</th>
-                            <th className="py-1 px-2 text-right">{t('outstanding', lang)}</th>
+                          <tr data-testid="reports-preview-table-header" style={theadRowStyle}>
+                            <th className="py-1.5 px-2">{t('date', lang)}</th>
+                            <th className="py-1.5 px-2">{t('customerName', lang)}</th>
+                            <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
+                            <th className="py-1.5 px-2 text-right">{t('quantity', lang)}</th>
+                            <th className="py-1.5 px-2 text-right">{t('totalSellingPrice', lang)}</th>
+                            <th className="py-1.5 px-2 text-right">{t('totalGrossProfit', lang)}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200">
-                          {ledgerState.payables.slice(0, 6).map((p) => (
-                            <tr key={p.purchaseId}>
-                              <td className="py-1 px-2">
-                                {resolveLocalizedRecordField(
-                                  p.supplierName,
-                                  savedSupplierBnMap.get(p.supplierName.trim().toLowerCase()),
-                                  lang,
-                                  'person'
-                                )}
+                          {reportData.sales.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} className="py-2.5 px-2 text-center text-slate-500">
+                                {lang === 'bn' ? 'কোনো বিক্রয় নেই' : 'No sales in this period'}
                               </td>
-                              <td className="py-1 px-2 text-right font-mono-num">{formatBDT(p.outstandingAmount, lang)}</td>
                             </tr>
-                          ))}
+                          ) : (
+                            reportData.sales.slice(0, 15).map((s) => {
+                              const p = productById.get(s.productId);
+                              const custBn =
+                                s.customerNameBn ||
+                                savedCustomerBnMap.get(s.customerName.trim().toLowerCase());
+                              const displayCust = resolveLocalizedRecordField(
+                                s.customerName,
+                                custBn,
+                                lang,
+                                'person'
+                              );
+                              const editingThisSale =
+                                previewEdit?.kind === 'sale' && previewEdit.id === s.id;
+                              return (
+                                <tr
+                                  key={s.id}
+                                  onClick={() => {
+                                    if (!editingThisSale && onQuickUpdateSale) {
+                                      setRowDraft({
+                                        party: displayCust,
+                                        quantity: String(s.quantity),
+                                        totalPrice: String(s.totalPrice),
+                                      });
+                                      setPreviewEdit({ kind: 'sale', id: s.id });
+                                    }
+                                  }}
+                                  className={onQuickUpdateSale ? 'cursor-pointer hover:bg-slate-50' : ''}
+                                >
+                                  <td className="py-1 px-2 font-mono-num whitespace-nowrap">
+                                    {formatDateDDMMYYYY(s.date, lang)}
+                                  </td>
+                                  {editingThisSale ? (
+                                    <>
+                                      <td className="py-1 px-1.5" onClick={(e) => e.stopPropagation()}>
+                                        <input
+                                          type="text"
+                                          value={rowDraft.party}
+                                          onChange={(e) =>
+                                            setRowDraft((d) => ({ ...d, party: e.target.value }))
+                                          }
+                                          className="w-full px-1.5 py-0.5 rounded border border-slate-300 text-[11px]"
+                                        />
+                                      </td>
+                                      <td className="py-1 px-2">
+                                        {p ? resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product') : '—'}
+                                      </td>
+                                      <td className="py-1 px-1.5 text-right" onClick={(e) => e.stopPropagation()}>
+                                        <input
+                                          type="number"
+                                          step="any"
+                                          min="0.01"
+                                          value={rowDraft.quantity}
+                                          onChange={(e) =>
+                                            setRowDraft((d) => ({ ...d, quantity: e.target.value }))
+                                          }
+                                          className="w-16 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] text-right"
+                                        />
+                                      </td>
+                                      <td className="py-1 px-1.5 text-right" onClick={(e) => e.stopPropagation()}>
+                                        <input
+                                          type="number"
+                                          step="any"
+                                          min="0.01"
+                                          value={rowDraft.totalPrice}
+                                          onChange={(e) =>
+                                            setRowDraft((d) => ({ ...d, totalPrice: e.target.value }))
+                                          }
+                                          className="w-20 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] text-right font-bold"
+                                        />
+                                      </td>
+                                      <td className="py-1 px-1.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                        <button
+                                          type="button"
+                                          onClick={() => saveRowEdit('sale', s.id)}
+                                          className="px-1.5 py-0.5 rounded text-[10px] font-bold text-white mr-1 cursor-pointer"
+                                          style={{ backgroundColor: pdfPalette.accent }}
+                                        >
+                                          ✓
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setPreviewEdit(null)}
+                                          className="px-1.5 py-0.5 rounded border border-slate-300 text-[10px] text-slate-600 cursor-pointer"
+                                        >
+                                          ✕
+                                        </button>
+                                      </td>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <td className="py-1 px-2">{displayCust}</td>
+                                      <td className="py-1 px-2">
+                                        {p ? resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product') : '—'}
+                                      </td>
+                                      <td className="py-1 px-2 text-right font-mono-num">
+                                        {formatNumber(s.quantity, lang)} {getUnitDisplayLabel(p?.unit || '', lang)}
+                                      </td>
+                                      <td className="py-1 px-2 text-right font-mono-num">{formatBDT(s.totalPrice, lang)}</td>
+                                      <td className="py-1 px-2 text-right font-mono-num">{formatBDT(s.grossProfit, lang)}</td>
+                                    </>
+                                  )}
+                                </tr>
+                              );
+                            })
+                          )}
                         </tbody>
-                        <tfoot>
-                          <tr className="font-bold bg-slate-50 border-t border-slate-200">
-                            <td className="py-1 px-2">{lang === 'bn' ? 'মোট দেনা' : 'Total Outstanding'}</td>
-                            <td className="py-1 px-2 text-right font-mono-num">{formatBDT(ledgerState.payablesSummary.totalOutstanding, lang)}</td>
-                          </tr>
-                        </tfoot>
                       </table>
                     </div>
 
                     <div className="space-y-1.5">
-                      <h4 className="text-xs font-bold text-slate-900">
-                        {secNum('09')}. {t('receivablesCard', lang)}
+                      <h4 className="text-xs font-bold" style={{ color: pdfPalette.accentInk }}>
+                        {secNum('02')}. {lang === 'bn' ? 'ক্রয় প্রতিবেদন' : 'Purchase Report'}
                       </h4>
-                      <table className="w-full text-left border-collapse text-[11px] border border-slate-200">
+                      <table
+                        className="w-full text-left border-collapse text-[11px] border"
+                        style={{ borderColor: pdfPalette.border }}
+                      >
                         <thead>
-                          <tr className="bg-slate-100 border-b border-slate-200">
-                            <th className="py-1 px-2">{t('customerName', lang)}</th>
-                            <th className="py-1 px-2 text-right">{t('outstanding', lang)}</th>
+                          <tr style={theadRowStyle}>
+                            <th className="py-1.5 px-2">{t('date', lang)}</th>
+                            <th className="py-1.5 px-2">{t('supplierName', lang)}</th>
+                            <th className="py-1.5 px-2">{t('goodsName', lang)}</th>
+                            <th className="py-1.5 px-2 text-right">{t('quantity', lang)}</th>
+                            <th className="py-1.5 px-2 text-right">{t('totalPurchasePrice', lang)}</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200">
-                          {ledgerState.receivables.slice(0, 6).map((r) => (
-                            <tr key={r.saleId}>
-                              <td className="py-1 px-2">
-                                {resolveLocalizedRecordField(
-                                  r.customerName,
-                                  savedCustomerBnMap.get(r.customerName.trim().toLowerCase()),
-                                  lang,
-                                  'person'
-                                )}
+                          {reportData.purchases.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="py-2.5 px-2 text-center text-slate-500">
+                                {lang === 'bn' ? 'কোনো ক্রয় নেই' : 'No purchases in this period'}
                               </td>
-                              <td className="py-1 px-2 text-right font-mono-num">{formatBDT(r.outstandingAmount, lang)}</td>
                             </tr>
-                          ))}
+                          ) : (
+                            reportData.purchases.slice(0, 15).map((p) => {
+                              const pr = productById.get(p.productId);
+                              const supBn =
+                                p.supplierNameBn ||
+                                savedSupplierBnMap.get(p.supplierName.trim().toLowerCase());
+                              const displaySup = resolveLocalizedRecordField(
+                                p.supplierName,
+                                supBn,
+                                lang,
+                                'person'
+                              );
+                              const editingThisPur =
+                                previewEdit?.kind === 'purchase' && previewEdit.id === p.id;
+                              return (
+                                <tr
+                                  key={p.id}
+                                  onClick={() => {
+                                    if (!editingThisPur && onQuickUpdatePurchase) {
+                                      setRowDraft({
+                                        party: displaySup,
+                                        quantity: String(p.quantity),
+                                        totalPrice: String(p.totalPrice),
+                                      });
+                                      setPreviewEdit({ kind: 'purchase', id: p.id });
+                                    }
+                                  }}
+                                  className={onQuickUpdatePurchase ? 'cursor-pointer hover:bg-slate-50' : ''}
+                                >
+                                  <td className="py-1 px-2 font-mono-num whitespace-nowrap">
+                                    {formatDateDDMMYYYY(p.date, lang)}
+                                  </td>
+                                  {editingThisPur ? (
+                                    <>
+                                      <td className="py-1 px-1.5" onClick={(e) => e.stopPropagation()}>
+                                        <input
+                                          type="text"
+                                          value={rowDraft.party}
+                                          onChange={(e) =>
+                                            setRowDraft((d) => ({ ...d, party: e.target.value }))
+                                          }
+                                          className="w-full px-1.5 py-0.5 rounded border border-slate-300 text-[11px]"
+                                        />
+                                      </td>
+                                      <td className="py-1 px-2">
+                                        {pr ? resolveLocalizedRecordField(pr.name, pr.nameBn, lang, 'product') : '—'}
+                                      </td>
+                                      <td className="py-1 px-1.5 text-right" onClick={(e) => e.stopPropagation()}>
+                                        <input
+                                          type="number"
+                                          step="any"
+                                          min="0.01"
+                                          value={rowDraft.quantity}
+                                          onChange={(e) =>
+                                            setRowDraft((d) => ({ ...d, quantity: e.target.value }))
+                                          }
+                                          className="w-16 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] text-right"
+                                        />
+                                      </td>
+                                      <td className="py-1 px-1.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                                        <input
+                                          type="number"
+                                          step="any"
+                                          min="0.01"
+                                          value={rowDraft.totalPrice}
+                                          onChange={(e) =>
+                                            setRowDraft((d) => ({ ...d, totalPrice: e.target.value }))
+                                          }
+                                          className="w-20 px-1.5 py-0.5 rounded border border-slate-300 text-[11px] text-right font-bold mr-1"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => saveRowEdit('purchase', p.id)}
+                                          className="px-1.5 py-0.5 rounded text-[10px] font-bold text-white mr-1 cursor-pointer"
+                                          style={{ backgroundColor: pdfPalette.accent }}
+                                        >
+                                          ✓
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setPreviewEdit(null)}
+                                          className="px-1.5 py-0.5 rounded border border-slate-300 text-[10px] text-slate-600 cursor-pointer"
+                                        >
+                                          ✕
+                                        </button>
+                                      </td>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <td className="py-1 px-2">{displaySup}</td>
+                                      <td className="py-1 px-2">
+                                        {pr ? resolveLocalizedRecordField(pr.name, pr.nameBn, lang, 'product') : '—'}
+                                      </td>
+                                      <td className="py-1 px-2 text-right font-mono-num">
+                                        {formatNumber(p.quantity, lang)} {getUnitDisplayLabel(pr?.unit || '', lang)}
+                                      </td>
+                                      <td className="py-1 px-2 text-right font-mono-num">{formatBDT(p.totalPrice, lang)}</td>
+                                    </>
+                                  )}
+                                </tr>
+                              );
+                            })
+                          )}
                         </tbody>
-                        <tfoot>
-                          <tr className="font-bold bg-slate-50 border-t border-slate-200">
-                            <td className="py-1 px-2">{lang === 'bn' ? 'মোট পাওনা' : 'Total Outstanding'}</td>
-                            <td className="py-1 px-2 text-right font-mono-num">{formatBDT(ledgerState.receivablesSummary.totalOutstanding, lang)}</td>
-                          </tr>
-                        </tfoot>
                       </table>
                     </div>
-                  </div>
 
-                  <footer className="pt-4 border-t border-slate-200 flex justify-between text-[11px] text-slate-500">
-                    <span>{entityInfo.businessName || t('appName', lang)}</span>
-                    <span>{lang === 'bn' ? 'একাউন্টস ইজি · আর্থিক প্রতিবেদন' : 'Accounts EZ · Financial Statement'}</span>
-                  </footer>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <h4 className="text-xs font-bold" style={{ color: pdfPalette.accentInk }}>
+                          {secNum('08')}. {t('payablesCard', lang)}
+                        </h4>
+                        <table
+                          className="w-full text-left border-collapse text-[11px] border"
+                          style={{ borderColor: pdfPalette.border }}
+                        >
+                          <thead>
+                            <tr style={theadRowStyle}>
+                              <th className="py-1 px-2">{t('supplierName', lang)}</th>
+                              <th className="py-1 px-2 text-right">{t('outstanding', lang)}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {ledgerState.payables.slice(0, 6).map((p) => (
+                              <tr key={p.purchaseId}>
+                                <td className="py-1 px-2">
+                                  {resolveLocalizedRecordField(
+                                    p.supplierName,
+                                    savedSupplierBnMap.get(p.supplierName.trim().toLowerCase()),
+                                    lang,
+                                    'person'
+                                  )}
+                                </td>
+                                <td className="py-1 px-2 text-right font-mono-num">{formatBDT(p.outstandingAmount, lang)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot>
+                            <tr className="font-bold border-t" style={tfootRowStyle}>
+                              <td className="py-1 px-2">{lang === 'bn' ? 'মোট দেনা' : 'Total Outstanding'}</td>
+                              <td className="py-1 px-2 text-right font-mono-num">{formatBDT(ledgerState.payablesSummary.totalOutstanding, lang)}</td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <h4 className="text-xs font-bold" style={{ color: pdfPalette.accentInk }}>
+                          {secNum('09')}. {t('receivablesCard', lang)}
+                        </h4>
+                        <table
+                          className="w-full text-left border-collapse text-[11px] border"
+                          style={{ borderColor: pdfPalette.border }}
+                        >
+                          <thead>
+                            <tr style={theadRowStyle}>
+                              <th className="py-1 px-2">{t('customerName', lang)}</th>
+                              <th className="py-1 px-2 text-right">{t('outstanding', lang)}</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {ledgerState.receivables.slice(0, 6).map((r) => (
+                              <tr key={r.saleId}>
+                                <td className="py-1 px-2">
+                                  {resolveLocalizedRecordField(
+                                    r.customerName,
+                                    savedCustomerBnMap.get(r.customerName.trim().toLowerCase()),
+                                    lang,
+                                    'person'
+                                  )}
+                                </td>
+                                <td className="py-1 px-2 text-right font-mono-num">{formatBDT(r.outstandingAmount, lang)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot>
+                            <tr className="font-bold border-t" style={tfootRowStyle}>
+                              <td className="py-1 px-2">{lang === 'bn' ? 'মোট পাওনা' : 'Total Outstanding'}</td>
+                              <td className="py-1 px-2 text-right font-mono-num">{formatBDT(ledgerState.receivablesSummary.totalOutstanding, lang)}</td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </div>
+
+                    <footer
+                      data-testid="reports-preview-section-footer"
+                      onClick={() => {
+                        if (previewEdit?.kind !== 'footer') {
+                          setFooterDraft(reportFooterText);
+                          setPreviewEdit({ kind: 'footer' });
+                        }
+                      }}
+                      className="pt-4 border-t flex justify-between items-center text-[11px] text-slate-500 p-1 -m-1 rounded-lg cursor-pointer hover:ring-2 hover:ring-[var(--accent)]/40"
+                      style={{ borderColor: pdfPalette.border }}
+                    >
+                      <span>{entityInfo.businessName || t('appName', lang)}</span>
+                      {previewEdit?.kind === 'footer' ? (
+                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="text"
+                            data-testid="reports-inline-footer-input"
+                            value={footerDraft}
+                            onChange={(e) => setFooterDraft(e.target.value)}
+                            className="px-2 py-0.5 rounded border border-slate-300 text-xs text-slate-800 w-56"
+                          />
+                          <button
+                            type="button"
+                            onClick={saveFooterEdit}
+                            className="px-2 py-0.5 rounded text-[11px] font-semibold text-white cursor-pointer"
+                            style={{ backgroundColor: pdfPalette.accent }}
+                          >
+                            {lang === 'bn' ? 'সংরক্ষণ' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewEdit(null)}
+                            className="px-2 py-0.5 rounded border border-slate-300 text-[11px] text-slate-600 cursor-pointer"
+                          >
+                            {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                          </button>
+                        </div>
+                      ) : (
+                        <span style={{ color: pdfPalette.accentInk }}>{reportFooterText}</span>
+                      )}
+                    </footer>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </DismissibleOverlay>
-      )}
+          </DismissibleOverlay>
+        );
+      })()}
     </div>
   );
 };

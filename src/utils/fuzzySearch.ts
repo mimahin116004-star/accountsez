@@ -1,7 +1,7 @@
 import Fuse, { type IFuseOptions } from 'fuse.js';
 import type { Language, Product } from '../types/ledger.ts';
 import { normalizeBanglaNFC } from './banglaInput.ts';
-import { localizeLedgerText } from './bilingualEngine.ts';
+import { localizeLedgerText, resolveLocalizedRecordField } from './bilingualEngine.ts';
 
 export interface FuzzySearchItem {
   id: string;
@@ -47,15 +47,15 @@ export function buildProductSearchItems(
   return products.map((p) => {
     const stock = getStock(p.id);
     const code = deriveProductCode(p as Product & { sku?: string; code?: string });
-    const localizedName = localizeLedgerText(p.name, lang, 'product');
-    const enAlias = localizeLedgerText(p.name, 'en', 'product');
-    const bnAlias = localizeLedgerText(p.name, 'bn', 'product');
+    const localizedName = resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product');
+    const enAlias = resolveLocalizedRecordField(p.name, p.nameBn, 'en', 'product');
+    const bnAlias = resolveLocalizedRecordField(p.name, p.nameBn, 'bn', 'product');
     return {
       id: p.id,
       name: normalizeBanglaNFC(localizedName),
       code: normalizeBanglaNFC(code),
       searchCode: normalizeBanglaNFC(`${code} ${p.id}`),
-      searchAliases: normalizeBanglaNFC(`${p.name} ${enAlias} ${bnAlias}`),
+      searchAliases: normalizeBanglaNFC(`${p.name} ${p.nameBn || ''} ${enAlias} ${bnAlias}`),
       unit: normalizeBanglaNFC(p.unit),
       stockQty: stock?.quantity ?? 0,
       unitPrice: stock?.avgCost ?? 0,

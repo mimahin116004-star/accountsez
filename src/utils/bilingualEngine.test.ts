@@ -8,6 +8,8 @@ import {
   getCustomDictionaryEntries,
   localizeLedgerText,
   registerBilingualPair,
+  resolveBusinessEntityInfo,
+  resolveLocalizedRecordField,
   suggestBanglaConversion,
   syncCustomDictionaryEntries,
 } from './bilingualEngine.ts';
@@ -196,4 +198,60 @@ test('translates factory and industrial terms naturally between English and Bang
   );
   assert.equal(localizeLedgerText('Mild Steel Rod', 'bn', 'product'), 'মাইল্ড স্টিল রড');
 });
+
+test('resolveLocalizedRecordField locks explicit Bangla overrides while keeping English intact', () => {
+  // Auto-translates when no explicit Bangla override was saved
+  assert.equal(resolveLocalizedRecordField('Shagun Door', undefined, 'bn', 'product'), 'সেগুন দরজা');
+
+  // Custom pre-record edited Bangla overrides auto-translation permanently
+  assert.equal(
+    resolveLocalizedRecordField('Shagun Door', 'বিশেষ সেগুন পাল্লা', 'bn', 'product'),
+    'বিশেষ সেগুন পাল্লা'
+  );
+  // English mode preserves original English string cleanly
+  assert.equal(
+    resolveLocalizedRecordField('Shagun Door', 'বিশেষ সেগুন পাল্লা', 'en', 'product'),
+    'Shagun Door'
+  );
+
+  // Bangla digits conversion works on explicit values containing ASCII numerals
+  assert.equal(
+    resolveLocalizedRecordField('Plot 5 Dhaka', 'প্লট 5 ঢাকা', 'bn', 'address'),
+    'প্লট ৫ ঢাকা'
+  );
+});
+
+test('resolveBusinessEntityInfo resolves Settings entity info cleanly in EN and BN', () => {
+  const withoutBn = {
+    businessName: 'Delta Wood Works',
+    businessNameBn: '',
+    address: 'Keraniganj, Dhaka',
+    addressBn: '',
+    phone: '01711-223344',
+    email: 'info@deltawood.example',
+    logoPngDataUrl: 'data:image/png;base64,AAA',
+  };
+  const enView = resolveBusinessEntityInfo(withoutBn, 'en');
+  assert.equal(enView.businessName, 'Delta Wood Works');
+  assert.equal(enView.address, 'Keraniganj, Dhaka');
+  assert.equal(enView.phone, '01711-223344');
+
+  const bnFallback = resolveBusinessEntityInfo(withoutBn, 'bn');
+  assert.equal(bnFallback.address, 'কেরানীগঞ্জ, ঢাকা');
+  assert.equal(bnFallback.phone, '০১৭১১-২২৩৩৪৪');
+
+  const withSavedBn = {
+    ...withoutBn,
+    businessNameBn: 'ডেল্টা উড ওয়ার্কস (কারখানা)'.normalize('NFC'),
+    addressBn: 'কোনাখোলা, কেরানীগঞ্জ',
+  };
+  const bnCustom = resolveBusinessEntityInfo(withSavedBn, 'bn');
+  assert.equal(bnCustom.businessName, 'ডেল্টা উড ওয়ার্কস (কারখানা)'.normalize('NFC'));
+  assert.equal(bnCustom.address, 'কোনাখোলা, কেরানীগঞ্জ');
+
+  const enStillIntact = resolveBusinessEntityInfo(withSavedBn, 'en');
+  assert.equal(enStillIntact.businessName, 'Delta Wood Works');
+  assert.equal(enStillIntact.address, 'Keraniganj, Dhaka');
+});
+
 

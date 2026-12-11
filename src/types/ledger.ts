@@ -263,6 +263,14 @@ export interface BusinessProfile {
   signaturePngDataUrl?: string;
   signaturePosition?: SignaturePosition;
   signatureScale?: number;
+  authorizedSignatureLabel?: string;
+  authorizedSignatureLabelBn?: string;
+  counterpartySignatureLabel?: string;
+  counterpartySignatureLabelBn?: string;
+  invoiceFooterNote?: string;
+  invoiceFooterNoteBn?: string;
+  reportFooterNote?: string;
+  reportFooterNoteBn?: string;
   customBilingualPairs?: CustomBilingualPair[];
   mfsAccounts: MfsAccount[];
   language: Language;

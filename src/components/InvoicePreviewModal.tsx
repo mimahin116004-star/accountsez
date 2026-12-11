@@ -1,6 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Edit2, FileDown, Move, Printer, RotateCcw, Upload, X } from 'lucide-react';
-import type { BusinessProfile, Language, SignaturePosition } from '../types/ledger';
+import {
+  Check,
+  Edit2,
+  FileDown,
+  Printer,
+  Trash2,
+  Upload,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type {
+  BusinessProfile,
+  Language,
+  PartyAddressType,
+  PaymentAllocation,
+} from '../types/ledger';
+import { emptyPaymentAllocation, round2, sumPaymentAllocation } from '../utils/accounting';
 import { toBanglaDigits } from '../utils/banglaInput';
 import {
   resolveBusinessEntityInfo,
@@ -10,18 +26,59 @@ import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from '../utils/i18n';
 import {
   clampImageScale,
-  clampSignaturePosition,
+  clampPdfZoom,
   DEFAULT_IMAGE_SCALE,
-  DEFAULT_SIGNATURE_POSITION,
+  DEFAULT_PDF_ZOOM,
   getScaledLogoDimensions,
-  getScaledSignatureDimensions,
+  getUnifiedSignatureSlotDimensions,
   MAX_IMAGE_SCALE,
+  MAX_PDF_ZOOM,
   MIN_IMAGE_SCALE,
+  MIN_PDF_ZOOM,
+  PDF_ZOOM_STEP,
   processImageUpload,
 } from '../utils/imageAssets';
 import type { ConsolidatedInvoice } from '../utils/invoice';
+import { resolvePdfThemePalette } from '../utils/themeStudio';
 import { getUnitDisplayLabel } from '../utils/units';
 import { DismissibleOverlay } from './DismissibleOverlay';
+
+export interface InlineInvoiceItemPatch {
+  transactionId: string;
+  productId: string;
+  productName: string;
+  productUnit: string;
+  quantity: number;
+  totalPrice: number;
+}
+
+export interface InlineInvoiceEditPayload {
+  date?: string;
+  party?: {
+    name: string;
+    entityName?: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    addressType?: PartyAddressType;
+  };
+  items?: InlineInvoiceItemPatch[];
+  payments?: {
+    allocation: PaymentAllocation;
+    expectedDate?: string;
+  };
+}
+
+type EditSection =
+  | 'business'
+  | 'meta'
+  | 'party'
+  | 'items'
+  | 'payments'
+  | 'counterpartySig'
+  | 'authorizedSig'
+  | 'footer'
+  | null;
 
 interface Props {
   invoice: ConsolidatedInvoice;
@@ -32,14 +89,17 @@ interface Props {
   downloading?: boolean;
   onEditOrder: (invoice: ConsolidatedInvoice) => void;
   onDownloadPdf: (options?: {
-    signaturePosition: SignaturePosition;
     logoScale: number;
     signatureScale: number;
   }) => void;
-  onChangeSignaturePosition: (pos: SignaturePosition) => void;
   onChangeLogoScale?: (scale: number) => void;
   onChangeSignatureScale?: (scale: number) => void;
   onUploadSignaturePng?: (dataUrl: string) => void;
+  onUpdateBusinessProfile?: (patch: Partial<BusinessProfile>) => void;
+  onUpdateInvoiceNumber?: (groupKey: string, nextInvoiceNumber: string) => void;
+  onSaveInlineInvoiceEdit?: (
+    payload: InlineInvoiceEditPayload
+  ) => { ok: boolean; error?: string };
   onClose: () => void;
 }
 
@@ -78,10 +138,12 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   downloading = false,
   onEditOrder,
   onDownloadPdf,
-  onChangeSignaturePosition,
   onChangeLogoScale,
   onChangeSignatureScale,
   onUploadSignaturePng,
+  onUpdateBusinessProfile,
+  onUpdateInvoiceNumber,
+  onSaveInlineInvoiceEdit,
   onClose,
 }) => {
   const isBn = lang === 'bn';
@@ -90,29 +152,66 @@ export const InvoicePreviewModal: React.FC<Props> = ({
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef<{
-    pointerId: number;
-    offsetXPx: number;
-    offsetYPx: number;
-  } | null>(null);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(DEFAULT_PDF_ZOOM);
 
-  const [sheetScale, setSheetScale] = useState(1);
+  const [fitScale, setFitScale] = useState(1);
+  const [zoomFactor, setZoomFactor] = useState(DEFAULT_PDF_ZOOM);
   const [sheetHeight, setSheetHeight] = useState(A4_SHEET_MIN_HEIGHT_PX);
-  const [sigPos, setSigPos] = useState<SignaturePosition>(() =>
-    clampSignaturePosition(businessProfile.signaturePosition)
-  );
   const [logoScale, setLogoScale] = useState<number>(() =>
     clampImageScale(businessProfile.logoScale)
   );
   const [signatureScale, setSignatureScale] = useState<number>(() =>
     clampImageScale(businessProfile.signatureScale)
   );
-  const [isDraggingSig, setIsDraggingSig] = useState(false);
   const [uploadErr, setUploadErr] = useState('');
+  const [inlineErr, setInlineErr] = useState('');
+  const [activeEdit, setActiveEdit] = useState<EditSection>(null);
 
-  useEffect(() => {
-    setSigPos(clampSignaturePosition(businessProfile.signaturePosition));
-  }, [businessProfile.signaturePosition]);
+  // Draft states for inline editing any PDF component
+  const [bizDraft, setBizDraft] = useState({
+    name: '',
+    address: '',
+    phone: '',
+    email: '',
+  });
+  const [metaDraft, setMetaDraft] = useState({
+    invoiceNumber: '',
+    date: '',
+  });
+  const [partyDraft, setPartyDraft] = useState({
+    name: '',
+    entityName: '',
+    phone: '',
+    email: '',
+    address: '',
+    addressType: 'entity' as PartyAddressType,
+  });
+  const [itemsDraft, setItemsDraft] = useState<
+    Array<{
+      transactionId: string;
+      productId: string;
+      productName: string;
+      productUnit: string;
+      quantity: string;
+      totalPrice: string;
+    }>
+  >([]);
+  const [payDraft, setPayDraft] = useState<{
+    cash: string;
+    bank: string;
+    bkash: string;
+    otherMfs: Record<string, string>;
+    expectedDate: string;
+  }>({
+    cash: '0',
+    bank: '0',
+    bkash: '0',
+    otherMfs: {},
+    expectedDate: '',
+  });
+  const [sigCaptionDraft, setSigCaptionDraft] = useState('');
+  const [footerDraft, setFooterDraft] = useState('');
 
   useEffect(() => {
     setLogoScale(clampImageScale(businessProfile.logoScale));
@@ -132,7 +231,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
           parseFloat(cs.paddingLeft || '0') + parseFloat(cs.paddingRight || '0');
         const availWidth = Math.max(240, vp.clientWidth - padX - 4);
         const nextScale = Math.min(1, Math.max(0.28, availWidth / A4_SHEET_WIDTH_PX));
-        setSheetScale(nextScale);
+        setFitScale(nextScale);
       }
       if (sheet) {
         const measuredH = Math.max(A4_SHEET_MIN_HEIGHT_PX, sheet.scrollHeight);
@@ -152,7 +251,70 @@ export const InvoicePreviewModal: React.FC<Props> = ({
       ro?.disconnect();
       window.removeEventListener('resize', updateMetrics);
     };
-  }, [invoice, lang, logoScale, signatureScale, businessProfile.logoPngDataUrl]);
+  }, [
+    invoice,
+    lang,
+    logoScale,
+    signatureScale,
+    businessProfile.logoPngDataUrl,
+    activeEdit,
+  ]);
+
+  // Scoped PDF-only wheel & two-finger pinch zoom inside viewportRef
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setZoomFactor((prev) => clampPdfZoom(prev + delta));
+    };
+
+    const getTouchDist = (touches: TouchList) => {
+      const dx = touches[0].clientX - touches[1].clientX;
+      const dy = touches[0].clientY - touches[1].clientY;
+      return Math.hypot(dx, dy);
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        pinchStartDistRef.current = getTouchDist(e.touches);
+        pinchStartZoomRef.current = zoomFactor;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDistRef.current) {
+        e.preventDefault();
+        const curDist = getTouchDist(e.touches);
+        if (curDist > 0) {
+          const ratio = curDist / pinchStartDistRef.current;
+          setZoomFactor(clampPdfZoom(pinchStartZoomRef.current * ratio));
+        }
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDistRef.current = null;
+      }
+    };
+
+    vp.addEventListener('wheel', handleWheel, { passive: false });
+    vp.addEventListener('touchstart', handleTouchStart, { passive: true });
+    vp.addEventListener('touchmove', handleTouchMove, { passive: false });
+    vp.addEventListener('touchend', handleTouchEnd);
+
+    return () => {
+      vp.removeEventListener('wheel', handleWheel);
+      vp.removeEventListener('touchstart', handleTouchStart);
+      vp.removeEventListener('touchmove', handleTouchMove);
+      vp.removeEventListener('touchend', handleTouchEnd);
+    };
+  }, [zoomFactor]);
 
   useEffect(() => {
     const cleanupPrint = () => {
@@ -166,66 +328,12 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   }, []);
 
   const handlePrint = () => {
+    setActiveEdit(null);
     document.body.classList.add('aez-printing-invoice');
     window.print();
     window.setTimeout(() => {
       document.body.classList.remove('aez-printing-invoice');
     }, 800);
-  };
-
-  const handleSigPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    const sheet = sheetRef.current;
-    if (!sheet) return;
-    const rect = sheet.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-
-    const elRect = e.currentTarget.getBoundingClientRect();
-    const curCenterX = elRect.left + elRect.width / 2;
-    const curCenterY = elRect.top + elRect.height / 2;
-
-    draggingRef.current = {
-      pointerId: e.pointerId,
-      offsetXPx: e.clientX - curCenterX,
-      offsetYPx: e.clientY - curCenterY,
-    };
-    setIsDraggingSig(true);
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore on synthetic events
-    }
-  };
-
-  const handleSigPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = draggingRef.current;
-    const sheet = sheetRef.current;
-    if (!drag || !sheet) return;
-    e.stopPropagation();
-    const rect = sheet.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-
-    const targetCenterX = e.clientX - drag.offsetXPx;
-    const targetCenterY = e.clientY - drag.offsetYPx;
-    const nextPos = clampSignaturePosition({
-      xPct: ((targetCenterX - rect.left) / rect.width) * 100,
-      yPct: ((targetCenterY - rect.top) / rect.height) * 100,
-    });
-    setSigPos(nextPos);
-  };
-
-  const handleSigPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = draggingRef.current;
-    if (!drag) return;
-    e.stopPropagation();
-    draggingRef.current = null;
-    setIsDraggingSig(false);
-    try {
-      e.currentTarget.releasePointerCapture(drag.pointerId);
-    } catch {
-      // ignore
-    }
-    onChangeSignaturePosition(sigPos);
   };
 
   const handleQuickSigUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -241,10 +349,17 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     onUploadSignaturePng(res.dataUrl);
   };
 
-  const handleResetSigPosition = () => {
-    const resetPos = { ...DEFAULT_SIGNATURE_POSITION };
-    setSigPos(resetPos);
-    onChangeSignaturePosition(resetPos);
+  const handleQuickLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUpdateBusinessProfile) return;
+    setUploadErr('');
+    const res = await processImageUpload(file, { maxWidth: 420, maxHeight: 180 });
+    if (!res.ok) {
+      setUploadErr(isBn ? res.errorBn : res.errorEn);
+      return;
+    }
+    onUpdateBusinessProfile({ logoPngDataUrl: res.dataUrl });
   };
 
   const commitLogoScale = (next: number) => {
@@ -259,12 +374,11 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     onChangeSignatureScale?.(clamped);
   };
 
+  const effectiveScale = Math.round(fitScale * zoomFactor * 1000) / 1000;
   const logoDims = getScaledLogoDimensions(logoScale);
-  const sigDims = getScaledSignatureDimensions(signatureScale);
-  const isDockedSig =
-    Math.abs(sigPos.xPct - DEFAULT_SIGNATURE_POSITION.xPct) < 1 &&
-    Math.abs(sigPos.yPct - DEFAULT_SIGNATURE_POSITION.yPct) < 1;
+  const unifiedSigDims = getUnifiedSignatureSlotDimensions(signatureScale);
 
+  const pdfPalette = resolvePdfThemePalette(businessProfile);
   const entityInfo = resolveBusinessEntityInfo(businessProfile, lang);
   const businessName =
     entityInfo.businessName || (isBn ? 'ব্যবসায়িক হিসাব খাতা' : 'Business Ledger');
@@ -328,6 +442,29 @@ export const InvoicePreviewModal: React.FC<Props> = ({
       : invoice.partyPhone
     : '';
 
+  const defaultCounterpartyLabel = isBn
+    ? isSale
+      ? 'ক্রেতার স্বাক্ষর'
+      : 'সরবরাহকারীর স্বাক্ষর'
+    : isSale
+    ? 'Customer Signature'
+    : 'Supplier Signature';
+  const counterpartySigLabel =
+    (isBn
+      ? businessProfile.counterpartySignatureLabelBn
+      : businessProfile.counterpartySignatureLabel)?.trim() || defaultCounterpartyLabel;
+
+  const defaultAuthorizedLabel = isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature';
+  const authorizedSigLabel =
+    (isBn
+      ? businessProfile.authorizedSignatureLabelBn
+      : businessProfile.authorizedSignatureLabel)?.trim() || defaultAuthorizedLabel;
+
+  const defaultFooterNote = isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ';
+  const footerNoteText =
+    (isBn ? businessProfile.invoiceFooterNoteBn : businessProfile.invoiceFooterNote)?.trim() ||
+    defaultFooterNote;
+
   const partyRows: Array<{ label: string; value: string }> = [
     { label: partyNameLabel, value: displayPartyName },
   ];
@@ -390,6 +527,8 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   const ps = invoice.paymentSummary;
   const verb = isBn ? (isSale ? 'গ্রহণ' : 'প্রদান') : isSale ? 'Received' : 'Paid';
   const mfsAccounts = businessProfile.mfsAccounts || [];
+  const enabledOtherMfs = mfsAccounts.filter((m) => m.enabled && m.id !== 'bkash');
+  const otherMfsIds = enabledOtherMfs.map((m) => m.id);
   const paymentRows: Array<{
     label: string;
     value: string;
@@ -452,6 +591,324 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     });
   }
 
+  // Inline section launchers
+  const openSectionEditor = (section: EditSection) => {
+    setInlineErr('');
+    if (section === 'business') {
+      setBizDraft({
+        name: businessName,
+        address: businessAddress || '',
+        phone: businessPhone || '',
+        email: businessEmail || '',
+      });
+    } else if (section === 'meta') {
+      setMetaDraft({
+        invoiceNumber,
+        date: invoice.date,
+      });
+    } else if (section === 'party') {
+      setPartyDraft({
+        name: displayPartyName,
+        entityName: displayPartyEntity,
+        phone: invoice.partyPhone || '',
+        email: invoice.partyEmail || '',
+        address: displayPartyAddress,
+        addressType: invoice.partyAddressType || 'entity',
+      });
+    } else if (section === 'items') {
+      setItemsDraft(
+        invoice.items.map((item) => ({
+          transactionId: item.transactionId,
+          productId: item.productId,
+          productName:
+            item.productName === 'Item'
+              ? isBn
+                ? 'পণ্য'
+                : 'Item'
+              : resolveLocalizedRecordField(
+                  item.productName,
+                  item.productNameBn,
+                  lang,
+                  'product'
+                ),
+          productUnit: item.unit,
+          quantity: String(item.quantity),
+          totalPrice: String(item.totalPrice),
+        }))
+      );
+    } else if (section === 'payments') {
+      const mfsStr: Record<string, string> = {};
+      for (const m of enabledOtherMfs) {
+        mfsStr[m.id] = String(ps.otherMfs[m.id] || 0);
+      }
+      setPayDraft({
+        cash: String(ps.cash || 0),
+        bank: String(ps.bank || 0),
+        bkash: String(ps.bkash || 0),
+        otherMfs: mfsStr,
+        expectedDate: ps.expectedDates[0] || '',
+      });
+    } else if (section === 'counterpartySig') {
+      setSigCaptionDraft(counterpartySigLabel);
+    } else if (section === 'authorizedSig') {
+      setSigCaptionDraft(authorizedSigLabel);
+    } else if (section === 'footer') {
+      setFooterDraft(footerNoteText);
+    }
+    setActiveEdit(section);
+  };
+
+  const saveBusinessEdit = () => {
+    if (!onUpdateBusinessProfile) {
+      setActiveEdit(null);
+      return;
+    }
+    const cleanName = bizDraft.name.trim();
+    if (!cleanName) {
+      setInlineErr(isBn ? 'প্রতিষ্ঠানের নাম খালি রাখা যাবে না।' : 'Business name cannot be empty.');
+      return;
+    }
+    const patch: Partial<BusinessProfile> = {
+      phone: bizDraft.phone.trim(),
+      email: bizDraft.email.trim() || undefined,
+    };
+    if (isBn) {
+      patch.businessNameBn = cleanName;
+      patch.addressBn = bizDraft.address.trim() || undefined;
+    } else {
+      patch.businessName = cleanName;
+      patch.address = bizDraft.address.trim() || undefined;
+    }
+    onUpdateBusinessProfile(patch);
+    setActiveEdit(null);
+    setInlineErr('');
+  };
+
+  const saveMetaEdit = () => {
+    const cleanNo = metaDraft.invoiceNumber.trim();
+    if (!cleanNo) {
+      setInlineErr(isBn ? 'ইনভয়েস নম্বর খালি রাখা যাবে না।' : 'Invoice number cannot be empty.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(metaDraft.date)) {
+      setInlineErr(isBn ? 'সঠিক তারিখ নির্বাচন করুন।' : 'Please enter a valid date.');
+      return;
+    }
+    if (cleanNo !== invoiceNumber) {
+      onUpdateInvoiceNumber?.(invoice.groupKey, cleanNo);
+    }
+    if (metaDraft.date !== invoice.date && onSaveInlineInvoiceEdit) {
+      const res = onSaveInlineInvoiceEdit({ date: metaDraft.date });
+      if (!res.ok) {
+        setInlineErr(res.error || (isBn ? 'সংরক্ষণ ব্যর্থ হয়েছে।' : 'Failed to update date.'));
+        return;
+      }
+    }
+    setActiveEdit(null);
+    setInlineErr('');
+  };
+
+  const savePartyEdit = () => {
+    if (!onSaveInlineInvoiceEdit) {
+      setActiveEdit(null);
+      return;
+    }
+    const cleanName = partyDraft.name.trim();
+    if (!cleanName) {
+      setInlineErr(
+        isBn
+          ? isSale
+            ? 'ক্রেতার নাম দিন।'
+            : 'সরবরাহকারীর নাম দিন।'
+          : isSale
+          ? 'Customer name is required.'
+          : 'Supplier name is required.'
+      );
+      return;
+    }
+    const res = onSaveInlineInvoiceEdit({
+      party: {
+        name: cleanName,
+        entityName: partyDraft.entityName.trim() || undefined,
+        phone: partyDraft.phone.trim() || undefined,
+        email: partyDraft.email.trim() || undefined,
+        address: partyDraft.address.trim() || undefined,
+        addressType: partyDraft.address.trim() ? partyDraft.addressType : undefined,
+      },
+    });
+    if (!res.ok) {
+      setInlineErr(res.error || (isBn ? 'সংরক্ষণ ব্যর্থ হয়েছে।' : 'Failed to save party details.'));
+      return;
+    }
+    setActiveEdit(null);
+    setInlineErr('');
+  };
+
+  const saveItemsEdit = () => {
+    if (!onSaveInlineInvoiceEdit) {
+      setActiveEdit(null);
+      return;
+    }
+    const patches: InlineInvoiceItemPatch[] = [];
+    for (const row of itemsDraft) {
+      const qty = Number(row.quantity);
+      const total = Number(row.totalPrice);
+      const name = row.productName.trim();
+      if (!name) {
+        setInlineErr(isBn ? 'পণ্যের নাম লিখুন।' : 'Product name cannot be empty.');
+        return;
+      }
+      if (!Number.isFinite(qty) || qty <= 0) {
+        setInlineErr(isBn ? 'পরিমাণ ০-এর বেশি হতে হবে।' : 'Quantity must be greater than zero.');
+        return;
+      }
+      if (!Number.isFinite(total) || total <= 0) {
+        setInlineErr(isBn ? 'মোট মূল্য ০-এর বেশি হতে হবে।' : 'Total price must be greater than zero.');
+        return;
+      }
+      patches.push({
+        transactionId: row.transactionId,
+        productId: row.productId,
+        productName: name,
+        productUnit: row.productUnit,
+        quantity: round2(qty),
+        totalPrice: round2(total),
+      });
+    }
+    const res = onSaveInlineInvoiceEdit({ items: patches });
+    if (!res.ok) {
+      setInlineErr(res.error || (isBn ? 'সংরক্ষণ ব্যর্থ হয়েছে।' : 'Failed to update items.'));
+      return;
+    }
+    setActiveEdit(null);
+    setInlineErr('');
+  };
+
+  const payDraftNumeric = (() => {
+    const alloc: PaymentAllocation = emptyPaymentAllocation(mfsAccounts);
+    alloc.cash = Math.max(0, round2(Number(payDraft.cash) || 0));
+    alloc.bank = Math.max(0, round2(Number(payDraft.bank) || 0));
+    alloc.bkash = Math.max(0, round2(Number(payDraft.bkash) || 0));
+    for (const m of enabledOtherMfs) {
+      alloc.otherMfs[m.id] = Math.max(0, round2(Number(payDraft.otherMfs[m.id]) || 0));
+    }
+    const immediate = round2(
+      alloc.cash +
+        alloc.bank +
+        alloc.bkash +
+        Object.values(alloc.otherMfs).reduce((s, v) => s + v, 0)
+    );
+    alloc.credit = Math.max(0, round2(invoice.grandTotal - immediate));
+    return { alloc, immediate };
+  })();
+
+  const savePaymentsEdit = () => {
+    if (!onSaveInlineInvoiceEdit) {
+      setActiveEdit(null);
+      return;
+    }
+    if (payDraftNumeric.immediate > invoice.grandTotal + 0.01) {
+      setInlineErr(
+        isBn
+          ? 'তাৎক্ষণিক পেমেন্টের যোগফল সর্বমোট বিলের বেশি হতে পারবে না।'
+          : 'Total paid channels cannot exceed the Grand Total.'
+      );
+      return;
+    }
+    const totalAlloc = sumPaymentAllocation(payDraftNumeric.alloc, otherMfsIds);
+    if (Math.abs(totalAlloc - invoice.grandTotal) > 0.02) {
+      setInlineErr(
+        isBn ? 'পেমেন্ট বিভাজন সর্বমোট বিলের সমান হতে হবে।' : 'Payment allocation must match Grand Total.'
+      );
+      return;
+    }
+    const res = onSaveInlineInvoiceEdit({
+      payments: {
+        allocation: payDraftNumeric.alloc,
+        expectedDate:
+          payDraftNumeric.alloc.credit > 0 && payDraft.expectedDate
+            ? payDraft.expectedDate
+            : undefined,
+      },
+    });
+    if (!res.ok) {
+      setInlineErr(res.error || (isBn ? 'পেমেন্ট সংরক্ষণ ব্যর্থ হয়েছে।' : 'Failed to update payment.'));
+      return;
+    }
+    setActiveEdit(null);
+    setInlineErr('');
+  };
+
+  const saveSigCaptionEdit = (which: 'counterpartySig' | 'authorizedSig') => {
+    if (!onUpdateBusinessProfile) {
+      setActiveEdit(null);
+      return;
+    }
+    const trimmed = sigCaptionDraft.trim();
+    if (which === 'counterpartySig') {
+      onUpdateBusinessProfile(
+        isBn
+          ? { counterpartySignatureLabelBn: trimmed || undefined }
+          : { counterpartySignatureLabel: trimmed || undefined }
+      );
+    } else {
+      onUpdateBusinessProfile(
+        isBn
+          ? { authorizedSignatureLabelBn: trimmed || undefined }
+          : { authorizedSignatureLabel: trimmed || undefined }
+      );
+    }
+    setActiveEdit(null);
+  };
+
+  const saveFooterEdit = () => {
+    if (!onUpdateBusinessProfile) {
+      setActiveEdit(null);
+      return;
+    }
+    const trimmed = footerDraft.trim();
+    onUpdateBusinessProfile(
+      isBn
+        ? { invoiceFooterNoteBn: trimmed || undefined }
+        : { invoiceFooterNote: trimmed || undefined }
+    );
+    setActiveEdit(null);
+  };
+
+  const sectionInteractiveClass = (section: Exclude<EditSection, null>) =>
+    activeEdit === section
+      ? 'ring-2 ring-[var(--accent)] rounded-lg'
+      : 'cursor-pointer rounded-lg transition-shadow hover:ring-2 hover:ring-[var(--accent)]/40';
+
+  const inlineBar = (onSave: () => void, extraAction?: React.ReactNode) => (
+    <div
+      className="no-print mt-2 flex flex-wrap items-center justify-end gap-1.5"
+      onClick={(e) => e.stopPropagation()}
+    >
+      {extraAction}
+      <button
+        type="button"
+        onClick={() => {
+          setActiveEdit(null);
+          setInlineErr('');
+        }}
+        className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-600 cursor-pointer"
+      >
+        {isBn ? 'বাতিল' : 'Cancel'}
+      </button>
+      <button
+        type="button"
+        data-testid="invoice-inline-save-btn"
+        onClick={onSave}
+        className="px-2.5 py-1 rounded text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+        style={{ backgroundColor: pdfPalette.accent }}
+      >
+        <Check className="w-3 h-3" />
+        <span>{isBn ? 'সংরক্ষণ' : 'Save'}</span>
+      </button>
+    </div>
+  );
+
   return (
     <DismissibleOverlay
       onClose={onClose}
@@ -462,8 +919,11 @@ export const InvoicePreviewModal: React.FC<Props> = ({
         data-testid="invoice-preview-modal"
         className="aez-invoice-modal-frame w-full max-w-4xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl overflow-hidden flex flex-col max-h-[94vh] sm:max-h-[92vh]"
       >
-        {/* Modal Action Toolbar */}
-        <div className="aez-invoice-toolbar px-4 sm:px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2.5">
+        {/* Modal Action Toolbar (Unaffected by PDF-Only Zoom) */}
+        <div
+          data-testid="invoice-preview-toolbar"
+          className="aez-invoice-toolbar px-4 sm:px-5 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2.5 shrink-0"
+        >
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <h3
               id="invoice-preview-title"
@@ -484,7 +944,45 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* PDF-Only Zoom Controls */}
+            <div
+              data-testid="pdf-zoom-controls"
+              className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 p-0.5"
+            >
+              <button
+                type="button"
+                data-testid="pdf-zoom-out"
+                onClick={() => setZoomFactor((z) => clampPdfZoom(z - PDF_ZOOM_STEP))}
+                disabled={zoomFactor <= MIN_PDF_ZOOM}
+                title={isBn ? 'পিডিএফ জুম আউট' : 'Zoom Out PDF'}
+                aria-label={isBn ? 'পিডিএফ জুম আউট' : 'Zoom Out PDF'}
+                className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="pdf-zoom-reset"
+                onClick={() => setZoomFactor(DEFAULT_PDF_ZOOM)}
+                title={isBn ? 'স্ক্রিনে ফিট করুন (১০০%)' : 'Reset PDF zoom to Fit (100%)'}
+                className="px-2 min-h-[30px] text-[11px] font-mono-num font-bold text-[var(--text-primary)] hover:bg-[var(--bg-surface)] rounded cursor-pointer"
+              >
+                {formatNumber(Math.round(zoomFactor * 100), lang)}%
+              </button>
+              <button
+                type="button"
+                data-testid="pdf-zoom-in"
+                onClick={() => setZoomFactor((z) => clampPdfZoom(z + PDF_ZOOM_STEP))}
+                disabled={zoomFactor >= MAX_PDF_ZOOM}
+                title={isBn ? 'পিডিএফ জুম ইন' : 'Zoom In PDF'}
+                aria-label={isBn ? 'পিডিএফ জুম ইন' : 'Zoom In PDF'}
+                className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
             <button
               type="button"
               data-testid="invoice-preview-edit-btn"
@@ -517,18 +1015,6 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               </label>
             )}
 
-            {businessProfile.signaturePngDataUrl && (
-              <button
-                type="button"
-                onClick={handleResetSigPosition}
-                title={isBn ? 'স্বাক্ষরের অবস্থান রিসেট' : 'Reset signature position'}
-                className="min-h-[36px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-medium text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{isBn ? 'অবস্থান রিসেট' : 'Reset Sig'}</span>
-              </button>
-            )}
-
             <button
               type="button"
               data-testid="invoice-preview-print-btn"
@@ -545,7 +1031,6 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               disabled={downloading}
               onClick={() =>
                 onDownloadPdf({
-                  signaturePosition: sigPos,
                   logoScale,
                   signatureScale,
                 })
@@ -576,11 +1061,12 @@ export const InvoicePreviewModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {(businessProfile.logoPngDataUrl || businessProfile.signaturePngDataUrl) && (
-          <div
-            data-testid="invoice-size-controls"
-            className="aez-invoice-toolbar px-4 sm:px-5 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 flex flex-wrap items-center gap-4 text-xs"
-          >
+        {/* Size Controls & Click-to-Edit Hint Bar */}
+        <div
+          data-testid="invoice-size-controls"
+          className="aez-invoice-toolbar px-4 sm:px-5 py-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0"
+        >
+          <div className="flex flex-wrap items-center gap-4">
             {businessProfile.logoPngDataUrl && (
               <div className="flex items-center gap-2">
                 <label
@@ -625,49 +1111,52 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               </div>
             )}
 
-            {businessProfile.signaturePngDataUrl && (
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="invoice-signature-size-slider"
-                  className="font-semibold text-[var(--text-secondary)] whitespace-nowrap"
-                >
-                  {isBn ? 'স্বাক্ষরের আকার' : 'Signature Size'}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => commitSignatureScale(signatureScale - 10)}
-                  aria-label={isBn ? 'স্বাক্ষর ছোট করুন' : 'Decrease signature size'}
-                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
-                >
-                  −
-                </button>
-                <input
-                  id="invoice-signature-size-slider"
-                  data-testid="invoice-signature-size-slider"
-                  type="range"
-                  min={MIN_IMAGE_SCALE}
-                  max={MAX_IMAGE_SCALE}
-                  step={5}
-                  value={signatureScale}
-                  onChange={(e) => setSignatureScale(clampImageScale(e.target.value))}
-                  onPointerUp={() => onChangeSignatureScale?.(signatureScale)}
-                  onKeyUp={() => onChangeSignatureScale?.(signatureScale)}
-                  onBlur={() => onChangeSignatureScale?.(signatureScale)}
-                  className="w-24 sm:w-28 accent-[var(--accent)] cursor-pointer"
-                />
-                <button
-                  type="button"
-                  onClick={() => commitSignatureScale(signatureScale + 10)}
-                  aria-label={isBn ? 'স্বাক্ষর বড় করুন' : 'Increase signature size'}
-                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
-                >
-                  +
-                </button>
-                <span className="font-mono-num font-semibold text-[var(--text-primary)] w-10">
-                  {formatNumber(signatureScale, lang)}%
-                </span>
-              </div>
-            )}
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="invoice-signature-size-slider"
+                className="font-semibold text-[var(--text-secondary)] whitespace-nowrap"
+              >
+                {isBn ? 'উভয় স্বাক্ষরের আকার' : 'Both Signatures Size'}
+              </label>
+              <button
+                type="button"
+                data-testid="invoice-signature-size-dec"
+                onClick={() => commitSignatureScale(signatureScale - 10)}
+                aria-label={isBn ? 'স্বাক্ষর ছোট করুন' : 'Decrease signature size'}
+                className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+              >
+                −
+              </button>
+              <input
+                id="invoice-signature-size-slider"
+                data-testid="invoice-signature-size-slider"
+                type="range"
+                min={MIN_IMAGE_SCALE}
+                max={MAX_IMAGE_SCALE}
+                step={5}
+                value={signatureScale}
+                onChange={(e) => setSignatureScale(clampImageScale(e.target.value))}
+                onPointerUp={() => onChangeSignatureScale?.(signatureScale)}
+                onKeyUp={() => onChangeSignatureScale?.(signatureScale)}
+                onBlur={() => onChangeSignatureScale?.(signatureScale)}
+                className="w-24 sm:w-28 accent-[var(--accent)] cursor-pointer"
+              />
+              <button
+                type="button"
+                data-testid="invoice-signature-size-inc"
+                onClick={() => commitSignatureScale(signatureScale + 10)}
+                aria-label={isBn ? 'স্বাক্ষর বড় করুন' : 'Increase signature size'}
+                className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+              >
+                +
+              </button>
+              <span
+                data-testid="invoice-signature-size-value"
+                className="font-mono-num font-semibold text-[var(--text-primary)] w-10"
+              >
+                {formatNumber(signatureScale, lang)}%
+              </span>
+            </div>
 
             {(logoScale !== DEFAULT_IMAGE_SCALE || signatureScale !== DEFAULT_IMAGE_SCALE) && (
               <button
@@ -683,45 +1172,55 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               </button>
             )}
           </div>
-        )}
 
-        {uploadErr && (
-          <div className="aez-invoice-toolbar px-5 py-2 bg-red-50 border-b border-red-200 text-xs font-medium text-red-800">
-            {uploadErr}
+          <span className="text-[11px] text-[var(--text-muted)]">
+            {isBn
+              ? 'যেকোনো অংশে ক্লিক করে সরাসরি সম্পাদনা করুন'
+              : 'Click any section below to edit inline'}
+          </span>
+        </div>
+
+        {(uploadErr || inlineErr) && (
+          <div className="aez-invoice-toolbar px-5 py-2 bg-red-50 border-b border-red-200 text-xs font-medium text-red-800 shrink-0">
+            {uploadErr || inlineErr}
           </div>
         )}
 
-        {/* Scrollable Paper Viewport (Full A4 Sheet Scaled to Fit Mobile & Desktop Screens) */}
+        {/* Scrollable Paper Viewport (Zooms ONLY the PDF Sheet inside the window) */}
         <div
           ref={viewportRef}
           data-testid="invoice-preview-viewport"
-          className="flex-1 overflow-y-auto overflow-x-hidden bg-slate-100/90 p-2 sm:p-6 flex justify-center items-start"
+          style={{ touchAction: 'pan-x pan-y' }}
+          className="flex-1 overflow-auto bg-slate-100/90 p-2 sm:p-6"
         >
           <div
-            className="aez-invoice-scale-box shrink-0"
+            data-testid="invoice-preview-scale-box"
+            className="aez-invoice-scale-box shrink-0 mx-auto"
             style={{
-              width: `${Math.round(A4_SHEET_WIDTH_PX * sheetScale)}px`,
-              height: `${Math.round(sheetHeight * sheetScale)}px`,
+              width: `${Math.round(A4_SHEET_WIDTH_PX * effectiveScale)}px`,
+              height: `${Math.round(sheetHeight * effectiveScale)}px`,
             }}
           >
             <div
               ref={sheetRef}
               data-testid="invoice-preview-sheet"
-              className="aez-invoice-print-sheet relative w-[794px] min-h-[1060px] bg-white text-slate-900 border border-slate-200 shadow-lg px-11 pt-9 pb-12 flex flex-col justify-between select-text"
+              className="aez-invoice-print-sheet relative w-[794px] min-h-[1060px] bg-white text-slate-900 border border-slate-200 shadow-lg px-11 pt-9 pb-10 flex flex-col justify-between select-text"
               style={{
                 fontFamily: "'Plus Jakarta Sans', 'Hind Siliguri', system-ui, sans-serif",
-                transform: `scale(${sheetScale})`,
+                transform: `scale(${effectiveScale})`,
                 transformOrigin: 'top left',
               }}
             >
-              {/* Top-Right Understated Brand Credit */}
+              {/* Top-Right Understated Brand Credit (Clickable -> edits footer/brand) */}
               <div
                 data-testid="invoice-top-right-credit"
-                className="flex justify-end mb-3"
+                onClick={() => openSectionEditor('footer')}
+                className="flex justify-end mb-3 cursor-pointer"
+                title={isBn ? 'ফুটার নোট সম্পাদনা করতে ক্লিক করুন' : 'Click to edit invoice footer note'}
               >
                 <div className="text-[11px] text-slate-500 font-medium tracking-tight inline-flex items-baseline gap-1">
                   <span>{isBn ? 'প্রস্তুতকারক' : 'Prepared by'}</span>
-                  <span className="text-[#0D6E30] whitespace-nowrap">
+                  <span className="whitespace-nowrap" style={{ color: pdfPalette.accentInk }}>
                     <span className="aez-credit-accounts text-[12.5px]">Accounts</span>{' '}
                     <span className="aez-credit-ez text-[11.5px]">EZ</span>
                   </span>
@@ -729,9 +1228,20 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               </div>
 
               <div className="flex-1">
-                {/* Business Header Row */}
-                <div className="flex flex-nowrap justify-between items-start gap-4 pb-4 border-b-2 border-[#0D6E30] mb-5">
-                  <div className="flex items-start gap-3.5 max-w-[62%]">
+                {/* Business Header + Invoice Meta Row */}
+                <div
+                  className="flex flex-nowrap justify-between items-start gap-4 pb-4 border-b-2 mb-5"
+                  style={{ borderColor: pdfPalette.accent }}
+                >
+                  {/* 1. Business Header (Clickable -> Inline Business Info + Logo) */}
+                  <div
+                    data-testid="invoice-section-business"
+                    onClick={() => {
+                      if (activeEdit !== 'business') openSectionEditor('business');
+                    }}
+                    title={isBn ? 'প্রতিষ্ঠানের তথ্য সম্পাদনা করতে ক্লিক করুন' : 'Click to edit business header'}
+                    className={`flex items-start gap-3.5 max-w-[62%] p-1.5 -m-1.5 ${sectionInteractiveClass('business')}`}
+                  >
                     {businessProfile.logoPngDataUrl && (
                       <img
                         src={businessProfile.logoPngDataUrl}
@@ -744,29 +1254,112 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                         className="object-contain shrink-0"
                       />
                     )}
-                    <div className="min-w-0">
-                      <div className="text-[22px] font-extrabold text-slate-900 leading-tight tracking-tight">
-                        {businessName}
+                    {activeEdit === 'business' ? (
+                      <div
+                        className="min-w-[280px] space-y-1.5 text-xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="text"
+                          data-testid="invoice-inline-biz-name"
+                          value={bizDraft.name}
+                          onChange={(e) => setBizDraft((p) => ({ ...p, name: e.target.value }))}
+                          placeholder={isBn ? 'প্রতিষ্ঠানের নাম' : 'Business Name'}
+                          className="w-full px-2 py-1 rounded border border-slate-300 font-bold text-sm text-slate-900"
+                        />
+                        <input
+                          type="text"
+                          data-testid="invoice-inline-biz-address"
+                          value={bizDraft.address}
+                          onChange={(e) => setBizDraft((p) => ({ ...p, address: e.target.value }))}
+                          placeholder={isBn ? 'ঠিকানা' : 'Address'}
+                          className="w-full px-2 py-1 rounded border border-slate-300 text-xs text-slate-700"
+                        />
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            data-testid="invoice-inline-biz-phone"
+                            value={bizDraft.phone}
+                            onChange={(e) => setBizDraft((p) => ({ ...p, phone: e.target.value }))}
+                            placeholder={isBn ? 'মোবাইল' : 'Phone'}
+                            className="w-full px-2 py-1 rounded border border-slate-300 text-xs text-slate-700"
+                          />
+                          <input
+                            type="email"
+                            data-testid="invoice-inline-biz-email"
+                            value={bizDraft.email}
+                            onChange={(e) => setBizDraft((p) => ({ ...p, email: e.target.value }))}
+                            placeholder={isBn ? 'ইমেইল' : 'Email'}
+                            className="w-full px-2 py-1 rounded border border-slate-300 text-xs text-slate-700"
+                          />
+                        </div>
+                        {onUpdateBusinessProfile && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <label className="px-2 py-1 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer">
+                              <Upload className="w-3 h-3" />
+                              <span>
+                                {businessProfile.logoPngDataUrl
+                                  ? isBn
+                                    ? 'লোগো বদলান'
+                                    : 'Change Logo'
+                                  : isBn
+                                  ? 'লোগো আপলোড'
+                                  : 'Upload Logo'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleQuickLogoUpload}
+                                className="sr-only"
+                              />
+                            </label>
+                            {businessProfile.logoPngDataUrl && (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateBusinessProfile({ logoPngDataUrl: undefined })}
+                                className="px-2 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>{isBn ? 'লোগো সরান' : 'Remove Logo'}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {inlineBar(saveBusinessEdit)}
                       </div>
-                      {businessAddress && (
-                        <div className="mt-1 text-xs text-slate-600 font-medium leading-snug">
-                          {isBn ? 'ঠিকানা:' : 'Address:'} {businessAddress}
+                    ) : (
+                      <div className="min-w-0">
+                        <div className="text-[22px] font-extrabold text-slate-900 leading-tight tracking-tight">
+                          {businessName}
                         </div>
-                      )}
-                      {displayBusinessPhone && (
-                        <div className="mt-0.5 text-xs text-slate-600 font-medium">
-                          {isBn ? 'মোবাইল:' : 'Phone:'} {displayBusinessPhone}
-                        </div>
-                      )}
-                      {businessEmail && (
-                        <div className="mt-0.5 text-xs text-slate-600 font-medium">
-                          {isBn ? 'ইমেইল:' : 'Email:'} {businessEmail}
-                        </div>
-                      )}
-                    </div>
+                        {businessAddress && (
+                          <div className="mt-1 text-xs text-slate-600 font-medium leading-snug">
+                            {isBn ? 'ঠিকানা:' : 'Address:'} {businessAddress}
+                          </div>
+                        )}
+                        {displayBusinessPhone && (
+                          <div className="mt-0.5 text-xs text-slate-600 font-medium">
+                            {isBn ? 'মোবাইল:' : 'Phone:'} {displayBusinessPhone}
+                          </div>
+                        )}
+                        {businessEmail && (
+                          <div className="mt-0.5 text-xs text-slate-600 font-medium">
+                            {isBn ? 'ইমেইল:' : 'Email:'} {businessEmail}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div className="text-right shrink-0 ml-auto">
+                  {/* 2. Top-Right Document Badge + Invoice No & Date (Clickable -> Inline Meta) */}
+                  <div
+                    data-testid="invoice-section-meta"
+                    onClick={() => {
+                      if (activeEdit !== 'meta') openSectionEditor('meta');
+                    }}
+                    title={isBn ? 'ইনভয়েস নম্বর ও তারিখ সম্পাদনা করতে ক্লিক করুন' : 'Click to edit invoice number & date'}
+                    className={`text-right shrink-0 ml-auto p-1.5 -m-1.5 ${sectionInteractiveClass('meta')}`}
+                  >
                     <div className="inline-flex items-center gap-1.5 justify-end flex-wrap">
                       {isRevised && (
                         <span
@@ -776,43 +1369,193 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                           {isBn ? 'সংশোধিত' : 'Revised'}
                         </span>
                       )}
-                      <span className="inline-block px-3 py-1 rounded bg-[#ECFDF3] border border-[#BBF7D0] text-[#0D6E30] text-xs font-extrabold tracking-wider">
+                      <span
+                        className="inline-block px-3 py-1 rounded border text-xs font-extrabold tracking-wider"
+                        style={{
+                          backgroundColor: pdfPalette.accentSoft,
+                          borderColor: pdfPalette.accentBorder,
+                          color: pdfPalette.accentInk,
+                        }}
+                      >
                         {docTitle}
                       </span>
                     </div>
-                    <div className="mt-2 text-sm font-bold text-slate-900 tabular-nums">
-                      {displayInvoiceNumber}
-                    </div>
-                    <div className="mt-0.5 text-xs text-slate-600 tabular-nums">
-                      {isBn ? 'তারিখ:' : 'Date:'} {formattedDate}
-                    </div>
+                    {activeEdit === 'meta' ? (
+                      <div
+                        className="mt-2 space-y-1.5 text-left bg-white p-2 rounded border border-slate-200 shadow-sm w-48 ml-auto"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-500">
+                            {isBn ? 'ইনভয়েস নং' : 'Invoice No'}
+                          </label>
+                          <input
+                            type="text"
+                            data-testid="invoice-inline-number"
+                            value={metaDraft.invoiceNumber}
+                            onChange={(e) =>
+                              setMetaDraft((p) => ({ ...p, invoiceNumber: e.target.value }))
+                            }
+                            className="w-full px-2 py-1 rounded border border-slate-300 text-xs font-bold tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-slate-500">
+                            {isBn ? 'তারিখ' : 'Date'}
+                          </label>
+                          <input
+                            type="date"
+                            data-testid="invoice-inline-date"
+                            value={metaDraft.date}
+                            onChange={(e) =>
+                              setMetaDraft((p) => ({ ...p, date: e.target.value }))
+                            }
+                            className="w-full px-2 py-1 rounded border border-slate-300 text-xs tabular-nums"
+                          />
+                        </div>
+                        {inlineBar(saveMetaEdit)}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mt-2 text-sm font-bold text-slate-900 tabular-nums">
+                          {displayInvoiceNumber}
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-600 tabular-nums">
+                          {isBn ? 'তারিখ:' : 'Date:'} {formattedDate}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 {/* Party + Invoice Info Cards */}
                 <div className="grid grid-cols-12 gap-3.5 mb-5">
-                  <div className="col-span-7 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
-                    <div className="text-[10px] font-bold text-[#0D6E30] tracking-wider uppercase mb-1.5">
+                  {/* 3. Party Details Card (Clickable -> Inline Party Edit) */}
+                  <div
+                    data-testid="invoice-section-party"
+                    onClick={() => {
+                      if (activeEdit !== 'party') openSectionEditor('party');
+                    }}
+                    title={isBn ? 'ক্রেতা/সরবরাহকারীর তথ্য সম্পাদনা করতে ক্লিক করুন' : 'Click to edit party details'}
+                    className={`col-span-7 border rounded-lg p-3.5 ${sectionInteractiveClass('party')}`}
+                    style={{
+                      backgroundColor: pdfPalette.subtleBg,
+                      borderColor: pdfPalette.border,
+                    }}
+                  >
+                    <div
+                      className="text-[10px] font-bold tracking-wider uppercase mb-1.5"
+                      style={{ color: pdfPalette.accentInk }}
+                    >
                       {partyRoleTitle}
                     </div>
-                    <table className="w-full text-xs border-collapse">
-                      <tbody>
-                        {partyRows.map((row) => (
-                          <tr key={row.label}>
-                            <td className="py-0.5 pr-2 text-slate-500 align-top whitespace-nowrap w-32 font-medium">
-                              {row.label}:
-                            </td>
-                            <td className="py-0.5 text-slate-900 font-semibold break-words">
-                              {row.value}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    {activeEdit === 'party' ? (
+                      <div
+                        className="space-y-1.5 text-xs bg-white p-2 rounded border border-slate-200"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="text"
+                          data-testid="invoice-inline-party-name"
+                          value={partyDraft.name}
+                          onChange={(e) =>
+                            setPartyDraft((p) => ({ ...p, name: e.target.value }))
+                          }
+                          placeholder={partyNameLabel}
+                          className="w-full px-2 py-1 rounded border border-slate-300 font-semibold text-xs"
+                        />
+                        <input
+                          type="text"
+                          data-testid="invoice-inline-party-entity"
+                          value={partyDraft.entityName}
+                          onChange={(e) =>
+                            setPartyDraft((p) => ({ ...p, entityName: e.target.value }))
+                          }
+                          placeholder={isBn ? 'প্রতিষ্ঠানের নাম' : 'Entity / Business'}
+                          className="w-full px-2 py-1 rounded border border-slate-300 text-xs"
+                        />
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            data-testid="invoice-inline-party-phone"
+                            value={partyDraft.phone}
+                            onChange={(e) =>
+                              setPartyDraft((p) => ({ ...p, phone: e.target.value }))
+                            }
+                            placeholder={isBn ? 'মোবাইল' : 'Phone'}
+                            className="w-full px-2 py-1 rounded border border-slate-300 text-xs"
+                          />
+                          <input
+                            type="email"
+                            data-testid="invoice-inline-party-email"
+                            value={partyDraft.email}
+                            onChange={(e) =>
+                              setPartyDraft((p) => ({ ...p, email: e.target.value }))
+                            }
+                            placeholder={isBn ? 'ইমেইল' : 'Email'}
+                            className="w-full px-2 py-1 rounded border border-slate-300 text-xs"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            data-testid="invoice-inline-party-address"
+                            value={partyDraft.address}
+                            onChange={(e) =>
+                              setPartyDraft((p) => ({ ...p, address: e.target.value }))
+                            }
+                            placeholder={isBn ? 'ঠিকানা' : 'Address'}
+                            className="flex-1 px-2 py-1 rounded border border-slate-300 text-xs"
+                          />
+                          <select
+                            value={partyDraft.addressType}
+                            onChange={(e) =>
+                              setPartyDraft((p) => ({
+                                ...p,
+                                addressType: e.target.value as PartyAddressType,
+                              }))
+                            }
+                            className="px-2 py-1 rounded border border-slate-300 text-xs bg-white"
+                          >
+                            <option value="entity">{isBn ? 'প্রতিষ্ঠান' : 'Entity'}</option>
+                            <option value="home">{isBn ? 'বাসা' : 'Home'}</option>
+                          </select>
+                        </div>
+                        {inlineBar(savePartyEdit)}
+                      </div>
+                    ) : (
+                      <table className="w-full text-xs border-collapse">
+                        <tbody>
+                          {partyRows.map((row) => (
+                            <tr key={row.label}>
+                              <td className="py-0.5 pr-2 text-slate-500 align-top whitespace-nowrap w-32 font-medium">
+                                {row.label}:
+                              </td>
+                              <td className="py-0.5 text-slate-900 font-semibold break-words">
+                                {row.value}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
 
-                  <div className="col-span-5 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
-                    <div className="text-[10px] font-bold text-[#0D6E30] tracking-wider uppercase mb-1.5">
+                  {/* 4. Invoice Details Card (Clickable -> Inline Meta Edit) */}
+                  <div
+                    data-testid="invoice-section-details"
+                    onClick={() => openSectionEditor('meta')}
+                    title={isBn ? 'ইনভয়েসের তথ্য সম্পাদনা করতে ক্লিক করুন' : 'Click to edit invoice details'}
+                    className={`col-span-5 border rounded-lg p-3.5 ${sectionInteractiveClass('meta')}`}
+                    style={{
+                      backgroundColor: pdfPalette.subtleBg,
+                      borderColor: pdfPalette.border,
+                    }}
+                  >
+                    <div
+                      className="text-[10px] font-bold tracking-wider uppercase mb-1.5"
+                      style={{ color: pdfPalette.accentInk }}
+                    >
                       {isBn ? 'ইনভয়েসের তথ্য' : 'INVOICE DETAILS'}
                     </div>
                     <table className="w-full text-xs border-collapse">
@@ -854,11 +1597,31 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* 5-Column Items Table */}
-                <div>
-                  <table className="w-full border-collapse border border-slate-300 text-xs">
+                {/* 5. 5-Column Items Table (Clickable -> Inline Items Editor) */}
+                <div
+                  data-testid="invoice-section-items"
+                  onClick={() => {
+                    if (activeEdit !== 'items') openSectionEditor('items');
+                  }}
+                  title={isBn ? 'পণ্যের বিবরণ, পরিমাণ বা মূল্য সম্পাদনা করতে ক্লিক করুন' : 'Click to edit item names, quantities, or totals'}
+                  className={sectionInteractiveClass('items')}
+                >
+                  <table
+                    className="w-full border-collapse border text-xs"
+                    style={{ borderColor: pdfPalette.border }}
+                  >
                     <thead>
-                      <tr className="bg-[#0D6E30] text-white">
+                      <tr
+                        data-testid="invoice-preview-table-header"
+                        className="text-white"
+                        style={{
+                          backgroundColor: pdfPalette.accent,
+                          ...(pdfPalette.headerGradient
+                            ? { backgroundImage: pdfPalette.headerGradient }
+                            : {}),
+                          color: '#FFFFFF',
+                        }}
+                      >
                         <th className="py-2.5 px-2.5 text-center font-bold w-11">
                           {isBn ? 'ক্রমিক' : 'SL'}
                         </th>
@@ -877,102 +1640,388 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                       </tr>
                     </thead>
                     <tbody>
-                      {invoice.items.map((item, idx) => {
-                        const zebra = idx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
-                        const displayUnit = getUnitDisplayLabel(item.unit, lang);
-                        const qtyStr = displayUnit
-                          ? `${formatNumber(item.quantity, lang)} ${displayUnit}`
-                          : formatNumber(item.quantity, lang);
-                        const displayProductName =
-                          item.productName === 'Item'
-                            ? isBn
-                              ? 'পণ্য'
-                              : 'Item'
-                            : resolveLocalizedRecordField(
-                                item.productName,
-                                item.productNameBn,
-                                lang,
-                                'product'
-                              );
-                        return (
-                          <tr key={item.transactionId} className={zebra}>
-                            <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-600 text-center tabular-nums">
-                              {formatNumber(item.sl, lang)}
-                            </td>
-                            <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 font-semibold">
-                              {displayProductName}
-                            </td>
-                            <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right whitespace-nowrap tabular-nums">
-                              {qtyStr}
-                            </td>
-                            <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right whitespace-nowrap tabular-nums">
-                              {formatBDT(item.unitPrice, lang)}
-                            </td>
-                            <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right font-bold whitespace-nowrap tabular-nums">
-                              {formatBDT(item.totalPrice, lang)}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {activeEdit === 'items'
+                        ? itemsDraft.map((row, idx) => {
+                            const qtyNum = Math.max(0, Number(row.quantity) || 0);
+                            const totNum = Math.max(0, Number(row.totalPrice) || 0);
+                            const unitPrice = qtyNum > 0 ? totNum / qtyNum : 0;
+                            const displayUnit = getUnitDisplayLabel(row.productUnit, lang);
+                            return (
+                              <tr
+                                key={row.transactionId}
+                                className={idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'}
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <td className="py-2 px-2 border-b border-slate-200 text-slate-600 text-center tabular-nums">
+                                  {formatNumber(idx + 1, lang)}
+                                </td>
+                                <td className="py-1.5 px-2 border-b border-slate-200">
+                                  <input
+                                    type="text"
+                                    data-testid={`invoice-inline-item-name-${idx}`}
+                                    value={row.productName}
+                                    onChange={(e) =>
+                                      setItemsDraft((prev) =>
+                                        prev.map((it, i) =>
+                                          i === idx ? { ...it, productName: e.target.value } : it
+                                        )
+                                      )
+                                    }
+                                    className="w-full px-2 py-1 rounded border border-slate-300 text-xs font-semibold text-slate-900"
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2 border-b border-slate-200 text-right">
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <input
+                                      type="number"
+                                      step="any"
+                                      min="0.01"
+                                      data-testid={`invoice-inline-item-qty-${idx}`}
+                                      value={row.quantity}
+                                      onChange={(e) =>
+                                        setItemsDraft((prev) =>
+                                          prev.map((it, i) =>
+                                            i === idx ? { ...it, quantity: e.target.value } : it
+                                          )
+                                        )
+                                      }
+                                      className="w-20 px-2 py-1 rounded border border-slate-300 text-xs text-right tabular-nums"
+                                    />
+                                    {displayUnit && (
+                                      <span className="text-[11px] text-slate-500">
+                                        {displayUnit}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-2 px-2 border-b border-slate-200 text-slate-600 text-right whitespace-nowrap tabular-nums">
+                                  {formatBDT(unitPrice, lang)}
+                                </td>
+                                <td className="py-1.5 px-2 border-b border-slate-200 text-right">
+                                  <input
+                                    type="number"
+                                    step="any"
+                                    min="0.01"
+                                    data-testid={`invoice-inline-item-total-${idx}`}
+                                    value={row.totalPrice}
+                                    onChange={(e) =>
+                                      setItemsDraft((prev) =>
+                                        prev.map((it, i) =>
+                                          i === idx ? { ...it, totalPrice: e.target.value } : it
+                                        )
+                                      )
+                                    }
+                                    className="w-24 px-2 py-1 rounded border border-slate-300 text-xs text-right font-bold tabular-nums"
+                                  />
+                                </td>
+                              </tr>
+                            );
+                          })
+                        : invoice.items.map((item, idx) => {
+                            const zebra = idx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
+                            const displayUnit = getUnitDisplayLabel(item.unit, lang);
+                            const qtyStr = displayUnit
+                              ? `${formatNumber(item.quantity, lang)} ${displayUnit}`
+                              : formatNumber(item.quantity, lang);
+                            const displayProductName =
+                              item.productName === 'Item'
+                                ? isBn
+                                  ? 'পণ্য'
+                                  : 'Item'
+                                : resolveLocalizedRecordField(
+                                    item.productName,
+                                    item.productNameBn,
+                                    lang,
+                                    'product'
+                                  );
+                            return (
+                              <tr key={item.transactionId} className={zebra}>
+                                <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-600 text-center tabular-nums">
+                                  {formatNumber(item.sl, lang)}
+                                </td>
+                                <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 font-semibold">
+                                  {displayProductName}
+                                </td>
+                                <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right whitespace-nowrap tabular-nums">
+                                  {qtyStr}
+                                </td>
+                                <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right whitespace-nowrap tabular-nums">
+                                  {formatBDT(item.unitPrice, lang)}
+                                </td>
+                                <td className="py-2.5 px-2.5 border-b border-slate-200 text-slate-900 text-right font-bold whitespace-nowrap tabular-nums">
+                                  {formatBDT(item.totalPrice, lang)}
+                                </td>
+                              </tr>
+                            );
+                          })}
                     </tbody>
                   </table>
+                  {activeEdit === 'items' && (
+                    <div className="p-2 bg-slate-50 border border-t-0 border-slate-200 rounded-b-lg">
+                      {inlineBar(
+                        saveItemsEdit,
+                        <button
+                          type="button"
+                          onClick={() => onEditOrder(invoice)}
+                          className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                        >
+                          {isBn ? 'সম্পূর্ণ অর্ডার ফর্ম খুলুন' : 'Full Order Form'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {/* Payment Summary + Subtotal & Grand Total */}
+                {/* 6 & 7. Payment Summary + Subtotal & Grand Total */}
                 <div className="grid grid-cols-12 gap-4 items-start mt-5">
-                  <div className="col-span-7 border border-slate-300 rounded-lg overflow-hidden bg-white">
-                    <div className="px-3 py-2 text-[10px] font-bold text-[#0D6E30] uppercase tracking-wider bg-slate-50 border-b border-slate-200">
+                  <div
+                    data-testid="invoice-section-payments"
+                    onClick={() => {
+                      if (activeEdit !== 'payments') openSectionEditor('payments');
+                    }}
+                    title={isBn ? 'পেমেন্ট বিভাজন সম্পাদনা করতে ক্লিক করুন' : 'Click to edit payment summary'}
+                    className={`col-span-7 border rounded-lg overflow-hidden bg-white ${sectionInteractiveClass('payments')}`}
+                    style={{ borderColor: pdfPalette.border }}
+                  >
+                    <div
+                      className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider border-b"
+                      style={{
+                        color: pdfPalette.accentInk,
+                        backgroundColor: pdfPalette.subtleBg,
+                        borderColor: pdfPalette.border,
+                      }}
+                    >
                       {isBn ? 'পেমেন্ট সারসংক্ষেপ' : 'PAYMENT SUMMARY'}
                     </div>
-                    <table className="w-full border-collapse text-xs">
-                      <tbody>
-                        {paymentRows.map((row, rIdx) => {
-                          const rowBg =
-                            row.tone === 'amber'
-                              ? 'bg-amber-50'
-                              : row.tone === 'green'
-                              ? 'bg-emerald-50/70'
-                              : 'bg-white';
-                          const labelColor =
-                            row.tone === 'amber'
-                              ? 'text-amber-900'
-                              : row.tone === 'green'
-                              ? 'text-[#0D6E30]'
-                              : 'text-slate-600';
-                          const valColor =
-                            row.tone === 'amber'
-                              ? 'text-amber-700'
-                              : row.tone === 'green'
-                              ? 'text-[#0D6E30]'
-                              : 'text-slate-900';
-                          return (
-                            <tr
-                              key={`${row.label}-${rIdx}`}
-                              className={`${rowBg} ${rIdx === paymentRows.length - 1 ? '' : 'border-b border-slate-100'}`}
+                    {activeEdit === 'payments' ? (
+                      <div
+                        className="p-3 space-y-2 text-xs"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {isBn ? `নগদ ${verb}` : `Cash ${verb}`}
+                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              data-testid="invoice-inline-pay-cash"
+                              value={payDraft.cash}
+                              onChange={(e) =>
+                                setPayDraft((p) => ({ ...p, cash: e.target.value }))
+                              }
+                              className="w-full px-2 py-1 rounded border border-slate-300 text-xs tabular-nums"
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {isBn ? `ব্যাংক ${verb}` : `Bank ${verb}`}
+                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              data-testid="invoice-inline-pay-bank"
+                              value={payDraft.bank}
+                              onChange={(e) =>
+                                setPayDraft((p) => ({ ...p, bank: e.target.value }))
+                              }
+                              className="w-full px-2 py-1 rounded border border-slate-300 text-xs tabular-nums"
+                            />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {isBn ? `বিকাশ ${verb}` : `bKash ${verb}`}
+                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              data-testid="invoice-inline-pay-bkash"
+                              value={payDraft.bkash}
+                              onChange={(e) =>
+                                setPayDraft((p) => ({ ...p, bkash: e.target.value }))
+                              }
+                              className="w-full px-2 py-1 rounded border border-slate-300 text-xs tabular-nums"
+                            />
+                          </label>
+                          {enabledOtherMfs.map((m) => (
+                            <label key={m.id} className="space-y-0.5">
+                              <span className="text-[10px] font-semibold text-slate-500">
+                                {getAccountDisplayName(m.id, mfsAccounts, lang)} {verb}
+                              </span>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                value={payDraft.otherMfs[m.id] || '0'}
+                                onChange={(e) =>
+                                  setPayDraft((p) => ({
+                                    ...p,
+                                    otherMfs: { ...p.otherMfs, [m.id]: e.target.value },
+                                  }))
+                                }
+                                className="w-full px-2 py-1 rounded border border-slate-300 text-xs tabular-nums"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        <div className="flex items-center justify-between px-2 py-1.5 rounded bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+                          <span>
+                            {isBn
+                              ? isSale
+                                ? 'বকেয়া পাওনা'
+                                : 'বকেয়া দেনা'
+                              : isSale
+                              ? 'Payments Due'
+                              : 'Accounts Payable'}
+                          </span>
+                          <span className="tabular-nums">
+                            {formatBDT(payDraftNumeric.alloc.credit, lang)}
+                          </span>
+                        </div>
+                        {payDraftNumeric.alloc.credit > 0 && (
+                          <label className="block space-y-0.5">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {isBn ? 'পরিশোধের সম্ভাব্য তারিখ' : 'Expected Date to Pay'}
+                            </span>
+                            <input
+                              type="date"
+                              value={payDraft.expectedDate}
+                              onChange={(e) =>
+                                setPayDraft((p) => ({ ...p, expectedDate: e.target.value }))
+                              }
+                              className="w-full px-2 py-1 rounded border border-slate-300 text-xs tabular-nums"
+                            />
+                          </label>
+                        )}
+                        {inlineBar(
+                          savePaymentsEdit,
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPayDraft({
+                                  cash: String(invoice.grandTotal),
+                                  bank: '0',
+                                  bkash: '0',
+                                  otherMfs: Object.fromEntries(
+                                    enabledOtherMfs.map((m) => [m.id, '0'])
+                                  ),
+                                  expectedDate: '',
+                                })
+                              }
+                              className="px-2 py-1 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-700 cursor-pointer"
                             >
-                              <td className={`px-3 py-1.5 ${labelColor} ${row.tone ? 'font-bold' : 'font-medium'}`}>
-                                {row.label}
-                              </td>
-                              <td className={`px-3 py-1.5 text-right tabular-nums whitespace-nowrap ${valColor} ${row.tone ? 'font-bold' : 'font-semibold'}`}>
-                                {row.value}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                              {isBn ? 'সব নগদ' : 'All Cash'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPayDraft((prev) => ({
+                                  ...prev,
+                                  cash: '0',
+                                  bank: '0',
+                                  bkash: '0',
+                                  otherMfs: Object.fromEntries(
+                                    enabledOtherMfs.map((m) => [m.id, '0'])
+                                  ),
+                                }))
+                              }
+                              className="px-2 py-1 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-700 cursor-pointer"
+                            >
+                              {isBn ? 'সব বকেয়া' : 'All Due'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <table className="w-full border-collapse text-xs">
+                        <tbody>
+                          {paymentRows.map((row, rIdx) => {
+                            const rowBgStyle =
+                              row.tone === 'amber'
+                                ? { backgroundColor: '#FFFBEB' }
+                                : row.tone === 'green'
+                                ? { backgroundColor: pdfPalette.accentSoft }
+                                : { backgroundColor: '#FFFFFF' };
+                            const labelColorStyle =
+                              row.tone === 'amber'
+                                ? { color: '#78350F' }
+                                : row.tone === 'green'
+                                ? { color: pdfPalette.accentInk }
+                                : { color: '#475569' };
+                            const valColorStyle =
+                              row.tone === 'amber'
+                                ? { color: '#B45309' }
+                                : row.tone === 'green'
+                                ? { color: pdfPalette.accentInk }
+                                : { color: '#0F172A' };
+                            return (
+                              <tr
+                                key={`${row.label}-${rIdx}`}
+                                style={rowBgStyle}
+                                className={
+                                  rIdx === paymentRows.length - 1
+                                    ? ''
+                                    : 'border-b border-slate-100'
+                                }
+                              >
+                                <td
+                                  style={labelColorStyle}
+                                  className={`px-3 py-1.5 ${row.tone ? 'font-bold' : 'font-medium'}`}
+                                >
+                                  {row.label}
+                                </td>
+                                <td
+                                  style={valColorStyle}
+                                  className={`px-3 py-1.5 text-right tabular-nums whitespace-nowrap ${row.tone ? 'font-bold' : 'font-semibold'}`}
+                                >
+                                  {row.value}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
                   </div>
 
-                  <div className="col-span-5 border border-slate-300 rounded-lg overflow-hidden bg-white">
-                    <div className="flex justify-between px-3 py-2 text-xs border-b border-slate-200 bg-slate-50">
-                      <span className="text-slate-600 font-medium">{isBn ? 'উপ-মোট' : 'Subtotal'}</span>
+                  <div
+                    data-testid="invoice-section-totals"
+                    onClick={() => openSectionEditor('items')}
+                    title={isBn ? 'পণ্যের মূল্য সম্পাদনা করতে ক্লিক করুন' : 'Click to edit item totals'}
+                    className={`col-span-5 border rounded-lg overflow-hidden bg-white ${sectionInteractiveClass('items')}`}
+                    style={{ borderColor: pdfPalette.border }}
+                  >
+                    <div
+                      className="flex justify-between px-3 py-2 text-xs border-b"
+                      style={{
+                        backgroundColor: pdfPalette.subtleBg,
+                        borderColor: pdfPalette.border,
+                      }}
+                    >
+                      <span className="text-slate-600 font-medium">
+                        {isBn ? 'উপ-মোট' : 'Subtotal'}
+                      </span>
                       <span className="text-slate-900 font-semibold tabular-nums">
                         {formatBDT(invoice.subtotal, lang)}
                       </span>
                     </div>
-                    <div className="flex justify-between px-3 py-2.5 text-sm bg-[#ECFDF3]">
-                      <span className="text-[#0D6E30] font-extrabold">{isBn ? 'সর্বমোট' : 'Grand Total'}</span>
-                      <span className="text-[#0D6E30] font-extrabold tabular-nums">
+                    <div
+                      data-testid="invoice-preview-grand-total"
+                      className="flex justify-between px-3 py-2.5 text-sm"
+                      style={{ backgroundColor: pdfPalette.accentSoft }}
+                    >
+                      <span className="font-extrabold" style={{ color: pdfPalette.accentInk }}>
+                        {isBn ? 'সর্বমোট' : 'Grand Total'}
+                      </span>
+                      <span
+                        className="font-extrabold tabular-nums"
+                        style={{ color: pdfPalette.accentInk }}
+                      >
                         {formatBDT(invoice.grandTotal, lang)}
                       </span>
                     </div>
@@ -980,135 +2029,175 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Custom-Dragged Floating Authorized Signature Box (when moved away from default row) */}
-              {businessProfile.signaturePngDataUrl && !isDockedSig && (
-                <div
-                  data-testid="invoice-signature-draggable"
-                  onPointerDown={handleSigPointerDown}
-                  onPointerMove={handleSigPointerMove}
-                  onPointerUp={handleSigPointerEnd}
-                  onPointerCancel={handleSigPointerEnd}
-                  style={{
-                    left: `${sigPos.xPct}%`,
-                    top: `${sigPos.yPct}%`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                  title={
-                    isBn
-                      ? 'স্বাক্ষরের অবস্থান পরিবর্তন করতে ড্র্যাগ করুন'
-                      : 'Drag to reposition signature on invoice & PDF'
-                  }
-                  className={`absolute z-20 px-2.5 py-1.5 rounded-lg touch-none select-none cursor-grab active:cursor-grabbing transition-shadow ${
-                    isDraggingSig
-                      ? 'ring-2 ring-[#0D6E30] bg-emerald-50/40 shadow-md'
-                      : 'hover:ring-1 hover:ring-slate-300 hover:bg-slate-50/40'
-                  }`}
-                >
-                  <div className="no-print flex items-center justify-center gap-1 text-[9px] font-semibold text-slate-400 mb-0.5">
-                    <Move className="w-2.5 h-2.5" />
-                    <span>{isBn ? 'ড্র্যাগ করুন' : 'Drag'}</span>
-                  </div>
-                  <img
-                    src={businessProfile.signaturePngDataUrl}
-                    alt={isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
-                    data-testid="invoice-preview-signature-img"
-                    draggable={false}
-                    style={{
-                      maxWidth: `${sigDims.maxWidthPx}px`,
-                      maxHeight: `${sigDims.maxHeightPx}px`,
-                    }}
-                    className="object-contain pointer-events-none mx-auto"
-                  />
-                  <div className="mt-1 pt-1 border-t border-slate-400 text-[10px] font-semibold text-slate-700 text-center whitespace-nowrap">
-                    {isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
-                  </div>
-                </div>
-              )}
-
-              {/* Same-Row Counterparty Signature & Authorized Signature + Footer */}
-              <div className="mt-10 space-y-6">
+              {/* Last-Line Fixed Same-Row Signatures & Footer (Locked on Last Line, Same-Volume Scaling) */}
+              <div className="mt-10 space-y-5">
                 <div
                   data-testid="invoice-signature-row"
                   className="flex justify-between items-end gap-6"
                 >
+                  {/* Counterparty Signature Slot (Left, Fixed Same Row, Unified Scale) */}
                   <div
                     data-testid="invoice-counterparty-signature"
-                    className="w-44 text-center shrink-0"
+                    onClick={() => {
+                      if (activeEdit !== 'counterpartySig') openSectionEditor('counterpartySig');
+                    }}
+                    title={
+                      isBn
+                        ? 'স্বাক্ষরের শিরোনাম সম্পাদনা করতে ক্লিক করুন'
+                        : 'Click to edit signature label'
+                    }
+                    style={{ width: `${unifiedSigDims.slotWidthPx}px` }}
+                    className={`text-center shrink-0 p-1 -m-1 ${sectionInteractiveClass('counterpartySig')}`}
                   >
-                    <div className="h-14" />
-                    <div className="pt-1 border-t border-slate-400 text-[10px] font-semibold text-slate-700 whitespace-nowrap">
-                      {isBn
-                        ? isSale
-                          ? 'ক্রেতার স্বাক্ষর'
-                          : 'সরবরাহকারীর স্বাক্ষর'
-                        : isSale
-                        ? 'Customer Signature'
-                        : 'Supplier Signature'}
-                    </div>
+                    {activeEdit === 'counterpartySig' ? (
+                      <div
+                        className="space-y-1.5 text-left bg-white p-1.5 rounded border border-slate-200"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="text"
+                          data-testid="invoice-inline-counterparty-label"
+                          value={sigCaptionDraft}
+                          onChange={(e) => setSigCaptionDraft(e.target.value)}
+                          placeholder={defaultCounterpartyLabel}
+                          className="w-full px-1.5 py-1 rounded border border-slate-300 text-xs font-semibold text-center"
+                        />
+                        {inlineBar(() => saveSigCaptionEdit('counterpartySig'))}
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ height: `${unifiedSigDims.slotHeightPx}px` }} />
+                        <div
+                          className="pt-1 border-t border-slate-400 font-semibold text-slate-700 whitespace-nowrap"
+                          style={{ fontSize: `${unifiedSigDims.labelFontSizePx}px` }}
+                        >
+                          {counterpartySigLabel}
+                        </div>
+                      </>
+                    )}
                   </div>
 
-                  {businessProfile.signaturePngDataUrl && isDockedSig ? (
-                    <div
-                      data-testid="invoice-signature-draggable"
-                      onPointerDown={handleSigPointerDown}
-                      onPointerMove={handleSigPointerMove}
-                      onPointerUp={handleSigPointerEnd}
-                      onPointerCancel={handleSigPointerEnd}
-                      title={
-                        isBn
-                          ? 'স্বাক্ষরের অবস্থান পরিবর্তন করতে ড্র্যাগ করুন'
-                          : 'Drag to reposition signature on invoice & PDF'
-                      }
-                      className={`w-44 text-center shrink-0 rounded-lg px-1.5 pt-1 touch-none select-none cursor-grab active:cursor-grabbing transition-shadow ${
-                        isDraggingSig
-                          ? 'ring-2 ring-[#0D6E30] bg-emerald-50/40 shadow-md'
-                          : 'hover:ring-1 hover:ring-slate-300 hover:bg-slate-50/40'
-                      }`}
-                    >
-                      <div className="h-14 flex flex-col items-center justify-end pb-1 relative">
-                        <div className="no-print absolute top-0 right-0 flex items-center gap-0.5 text-[9px] font-semibold text-slate-400">
-                          <Move className="w-2.5 h-2.5" />
-                          <span>{isBn ? 'ড্র্যাগ' : 'Drag'}</span>
-                        </div>
-                        <img
-                          src={businessProfile.signaturePngDataUrl}
-                          alt={isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
-                          data-testid="invoice-preview-signature-img"
-                          draggable={false}
-                          style={{
-                            maxWidth: `${sigDims.maxWidthPx}px`,
-                            maxHeight: `${Math.min(52, sigDims.maxHeightPx)}px`,
-                          }}
-                          className="object-contain pointer-events-none mx-auto"
-                        />
-                      </div>
+                  {/* Authorized Signature Slot (Right, Fixed Same Row, Unified Scale) */}
+                  <div
+                    data-testid="invoice-authorized-signature"
+                    onClick={() => {
+                      if (activeEdit !== 'authorizedSig') openSectionEditor('authorizedSig');
+                    }}
+                    title={
+                      isBn
+                        ? 'স্বাক্ষরের ছবি বা শিরোনাম পরিবর্তন করতে ক্লিক করুন'
+                        : 'Click to upload/change signature image or label'
+                    }
+                    style={{ width: `${unifiedSigDims.slotWidthPx}px` }}
+                    className={`text-center shrink-0 p-1 -m-1 ${sectionInteractiveClass('authorizedSig')}`}
+                  >
+                    {activeEdit === 'authorizedSig' ? (
                       <div
-                        data-testid="invoice-authorized-signature"
-                        className="pt-1 border-t border-slate-400 text-[10px] font-semibold text-slate-700 whitespace-nowrap"
+                        className="space-y-1.5 text-left bg-white p-1.5 rounded border border-slate-200"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        {isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
+                        {onUploadSignaturePng && (
+                          <div className="flex flex-wrap gap-1 justify-center">
+                            <label className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer">
+                              <Upload className="w-2.5 h-2.5" />
+                              <span>
+                                {businessProfile.signaturePngDataUrl
+                                  ? isBn
+                                    ? 'স্বাক্ষর বদলান'
+                                    : 'Change PNG'
+                                  : isBn
+                                  ? 'স্বাক্ষর যোগ'
+                                  : 'Upload PNG'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={handleQuickSigUpload}
+                                className="sr-only"
+                              />
+                            </label>
+                            {businessProfile.signaturePngDataUrl && onUpdateBusinessProfile && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateBusinessProfile({ signaturePngDataUrl: undefined })
+                                }
+                                className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer"
+                              >
+                                {isBn ? 'সরান' : 'Remove'}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        <input
+                          type="text"
+                          data-testid="invoice-inline-authorized-label"
+                          value={sigCaptionDraft}
+                          onChange={(e) => setSigCaptionDraft(e.target.value)}
+                          placeholder={defaultAuthorizedLabel}
+                          className="w-full px-1.5 py-1 rounded border border-slate-300 text-xs font-semibold text-center"
+                        />
+                        {inlineBar(() => saveSigCaptionEdit('authorizedSig'))}
                       </div>
-                    </div>
-                  ) : (
-                    <div
-                      data-testid="invoice-authorized-signature"
-                      className={`w-44 text-center shrink-0 ${
-                        businessProfile.signaturePngDataUrl && !isDockedSig ? 'opacity-0 pointer-events-none' : ''
-                      }`}
-                    >
-                      <div className="h-14" />
-                      <div className="pt-1 border-t border-slate-400 text-[10px] font-semibold text-slate-700 whitespace-nowrap">
-                        {isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
-                      </div>
-                    </div>
-                  )}
+                    ) : (
+                      <>
+                        <div
+                          className="flex items-end justify-center pb-1"
+                          style={{ height: `${unifiedSigDims.slotHeightPx}px` }}
+                        >
+                          {businessProfile.signaturePngDataUrl && (
+                            <img
+                              src={businessProfile.signaturePngDataUrl}
+                              alt={authorizedSigLabel}
+                              data-testid="invoice-preview-signature-img"
+                              draggable={false}
+                              style={{
+                                maxWidth: `${unifiedSigDims.imgMaxWidthPx}px`,
+                                maxHeight: `${unifiedSigDims.imgMaxHeightPx}px`,
+                              }}
+                              className="object-contain pointer-events-none mx-auto"
+                            />
+                          )}
+                        </div>
+                        <div
+                          className="pt-1 border-t border-slate-400 font-semibold text-slate-700 whitespace-nowrap"
+                          style={{ fontSize: `${unifiedSigDims.labelFontSizePx}px` }}
+                        >
+                          {authorizedSigLabel}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                <div className="pt-3 border-t border-slate-200 flex justify-between items-center text-[11px] text-slate-500">
-                  <div>
-                    {isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ'}
-                  </div>
-                  <div className="tabular-nums">
+                {/* Clickable Bottom Footer Row */}
+                <div
+                  data-testid="invoice-section-footer"
+                  onClick={() => {
+                    if (activeEdit !== 'footer') openSectionEditor('footer');
+                  }}
+                  title={isBn ? 'ফুটার নোট সম্পাদনা করতে ক্লিক করুন' : 'Click to edit footer text'}
+                  className={`pt-3 border-t border-slate-200 flex justify-between items-center text-[11px] text-slate-500 p-1 -m-1 ${sectionInteractiveClass('footer')}`}
+                >
+                  {activeEdit === 'footer' ? (
+                    <div
+                      className="flex-1 flex items-center gap-2 pr-3"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        type="text"
+                        data-testid="invoice-inline-footer-note"
+                        value={footerDraft}
+                        onChange={(e) => setFooterDraft(e.target.value)}
+                        placeholder={defaultFooterNote}
+                        className="flex-1 px-2 py-1 rounded border border-slate-300 text-xs text-slate-800"
+                      />
+                      {inlineBar(saveFooterEdit)}
+                    </div>
+                  ) : (
+                    <div>{footerNoteText}</div>
+                  )}
+                  <div className="tabular-nums shrink-0">
                     {isBn ? 'পৃষ্ঠা ১ / ১' : 'Page 1 of 1'}
                   </div>
                 </div>
@@ -1120,4 +2209,3 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     </DismissibleOverlay>
   );
 };
-

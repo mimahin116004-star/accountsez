@@ -39,6 +39,38 @@ export function getScaledSignatureDimensions(scale?: unknown): {
   };
 }
 
+export function getUnifiedSignatureSlotDimensions(scale?: unknown): {
+  slotWidthPx: number;
+  slotHeightPx: number;
+  imgMaxWidthPx: number;
+  imgMaxHeightPx: number;
+  labelFontSizePx: number;
+} {
+  const pct = clampImageScale(scale) / 100;
+  const slotWidthPx = Math.round(176 * pct);
+  const slotHeightPx = Math.round(56 * pct);
+  return {
+    slotWidthPx,
+    slotHeightPx,
+    imgMaxWidthPx: Math.max(36, slotWidthPx - 12),
+    imgMaxHeightPx: Math.max(20, slotHeightPx - 4),
+    labelFontSizePx: Math.round(Math.max(8, Math.min(15.5, 10 * pct)) * 10) / 10,
+  };
+}
+
+export const DEFAULT_PDF_ZOOM = 1;
+export const MIN_PDF_ZOOM = 0.5;
+export const MAX_PDF_ZOOM = 2.25;
+export const PDF_ZOOM_STEP = 0.15;
+
+export function clampPdfZoom(raw?: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) {
+    return DEFAULT_PDF_ZOOM;
+  }
+  return Math.round(Math.min(MAX_PDF_ZOOM, Math.max(MIN_PDF_ZOOM, num)) * 100) / 100;
+}
+
 export const MAX_IMAGE_DATA_URL_LENGTH = 180_000;
 
 const SUPPORTED_IMAGE_EXTENSIONS = new Set([

@@ -2,13 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clampImageScale,
+  clampPdfZoom,
   DEFAULT_IMAGE_SCALE,
+  DEFAULT_PDF_ZOOM,
   getScaledLogoDimensions,
   getScaledSignatureDimensions,
+  getUnifiedSignatureSlotDimensions,
   isSupportedImageFile,
   MAX_IMAGE_DATA_URL_LENGTH,
   MAX_IMAGE_SCALE,
+  MAX_PDF_ZOOM,
   MIN_IMAGE_SCALE,
+  MIN_PDF_ZOOM,
   sanitizeImageDataUrl,
 } from './imageAssets.ts';
 
@@ -74,4 +79,28 @@ test('clampImageScale and scaled dimensions stay within valid invoice bounds', (
   assert.deepEqual(getScaledLogoDimensions(150), { maxWidthPx: 210, maxHeightPx: 78 });
   assert.deepEqual(getScaledSignatureDimensions(100), { maxWidthPx: 160, maxHeightPx: 56 });
   assert.deepEqual(getScaledSignatureDimensions(50), { maxWidthPx: 80, maxHeightPx: 28 });
+
+  const s50 = getUnifiedSignatureSlotDimensions(50);
+  const s100 = getUnifiedSignatureSlotDimensions(100);
+  const s180 = getUnifiedSignatureSlotDimensions(180);
+  assert.deepEqual(s100, {
+    slotWidthPx: 176,
+    slotHeightPx: 56,
+    imgMaxWidthPx: 164,
+    imgMaxHeightPx: 52,
+    labelFontSizePx: 10,
+  });
+  assert.equal(s50.slotWidthPx, 88);
+  assert.equal(s50.slotHeightPx, 28);
+  assert.equal(s180.slotWidthPx, 317);
+  assert.equal(s180.slotHeightPx, 101);
+  assert.ok(s180.slotWidthPx * 2 < 700, 'Both slots fit side-by-side in A4 printable width');
+});
+
+test('clampPdfZoom enforces preview zoom bounds', () => {
+  assert.equal(clampPdfZoom(undefined), DEFAULT_PDF_ZOOM);
+  assert.equal(clampPdfZoom(-2), DEFAULT_PDF_ZOOM);
+  assert.equal(clampPdfZoom(0.1), MIN_PDF_ZOOM);
+  assert.equal(clampPdfZoom(5), MAX_PDF_ZOOM);
+  assert.equal(clampPdfZoom(1.375), 1.38);
 });

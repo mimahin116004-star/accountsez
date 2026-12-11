@@ -112,11 +112,14 @@ function upsertSavedParty(
   role: 'customer' | 'supplier',
   info: {
     name: string;
+    nameBn?: string;
     sourceType?: SupplySourceType;
     entityName?: string;
+    entityNameBn?: string;
     phone?: string;
     email?: string;
     address?: string;
+    addressBn?: string;
     addressType?: PartyAddressType;
   }
 ): SavedParty[] {
@@ -128,6 +131,10 @@ function upsertSavedParty(
   const idx = list.findIndex((p) => p.name.trim().toLowerCase() === norm);
   const prev = idx >= 0 ? list[idx] : undefined;
   const cleanAddr = info.address?.trim() || prev?.address;
+  const nextNameBn = info.nameBn?.trim() || prev?.nameBn;
+  const nextEntity = info.entityName?.trim() || prev?.entityName;
+  const nextEntityBn = info.entityNameBn?.trim() || prev?.entityNameBn;
+  const nextAddrBn = info.addressBn?.trim() || (cleanAddr ? prev?.addressBn : undefined);
   const nextSourceType =
     role === 'supplier' ? info.sourceType || prev?.sourceType : undefined;
   const nextEntry: SavedParty = {
@@ -135,10 +142,13 @@ function upsertSavedParty(
     role,
     ...(nextSourceType ? { sourceType: nextSourceType } : {}),
     name: trimmedName,
-    entityName: info.entityName?.trim() || prev?.entityName || undefined,
+    ...(nextNameBn ? { nameBn: nextNameBn } : {}),
+    entityName: nextEntity || undefined,
+    ...(nextEntityBn ? { entityNameBn: nextEntityBn } : {}),
     phone: info.phone?.trim() || prev?.phone || undefined,
     email: info.email?.trim() || prev?.email || undefined,
     address: cleanAddr || undefined,
+    ...(nextAddrBn ? { addressBn: nextAddrBn } : {}),
     addressType: cleanAddr ? info.addressType || prev?.addressType : undefined,
     updatedAt: nowIso,
   };
@@ -647,9 +657,12 @@ export default function App() {
   // Unified ledger mutation helper: updates state, saves immediately to IndexedDB, and syncs to Firestore if online
   const mutateLedger = useCallback(
     (updater: (prev: LedgerData) => LedgerData, newlyDeletedIds?: string | string[]) => {
-      if (!ledger || !user) return;
+      const cur = latestRef.current;
+      const baseLedger = cur.ledger;
+      const curUser = cur.user;
+      if (!baseLedger || !curUser) return;
       const updated: LedgerData = {
-        ...updater(ledger),
+        ...updater(baseLedger),
         lastModifiedAt: new Date().toISOString(),
       };
       const delArray = Array.isArray(newlyDeletedIds)
@@ -658,14 +671,25 @@ export default function App() {
         ? [newlyDeletedIds]
         : [];
       const nowIso = new Date().toISOString();
-      const nextDeleted = delArray.length > 0 ? { ...deletedIds } : deletedIds;
+      const nextDeleted = delArray.length > 0 ? { ...cur.deletedIds } : cur.deletedIds;
       for (const id of delArray) {
         nextDeleted[id] = nowIso;
       }
 
-      const nextBusinesses = upsertBusinessSummaryList(businesses, activeBusinessId, updated);
-      const nextLedgersMap = { ...ledgersByBusiness, [activeBusinessId]: updated };
-      const nextDeletedMap = { ...deletedIdsByBusiness, [activeBusinessId]: nextDeleted };
+      const nextBusinesses = upsertBusinessSummaryList(cur.businesses, cur.activeBusinessId, updated);
+      const nextLedgersMap = { ...cur.ledgersByBusiness, [cur.activeBusinessId]: updated };
+      const nextDeletedMap = { ...cur.deletedIdsByBusiness, [cur.activeBusinessId]: nextDeleted };
+
+      // Advance synchronous ref snapshot so consecutive same-tick calls (e.g. product rename + row update + invoice rekey) compose without stale-closure overwrites
+      latestRef.current = {
+        ...cur,
+        ledger: updated,
+        deletedIds: nextDeleted,
+        businesses: nextBusinesses,
+        ledgersByBusiness: nextLedgersMap,
+        deletedIdsByBusiness: nextDeletedMap,
+        hasPendingSync: true,
+      };
 
       setLedger(updated);
       setDeletedIds(nextDeleted);
@@ -675,23 +699,23 @@ export default function App() {
       setHasPendingSync(true);
 
       void saveOfflineEnvelope({
-        user,
+        user: curUser,
         ledger: updated,
         deletedIds: nextDeleted,
-        activeBusinessId,
+        activeBusinessId: cur.activeBusinessId,
         businesses: nextBusinesses,
         ledgersByBusiness: nextLedgersMap,
         deletedIdsByBusiness: nextDeletedMap,
         hasPendingSync: true,
         lastSyncedAt: null,
       }).then(() => {
-        if (isDemo || navigator.onLine) {
+        if (cur.isDemo || navigator.onLine) {
           void syncWithCloud(
             updated,
             nextDeleted,
-            isDemo,
-            user,
-            activeBusinessId,
+            cur.isDemo,
+            curUser,
+            cur.activeBusinessId,
             nextBusinesses,
             nextLedgersMap,
             nextDeletedMap,
@@ -700,17 +724,7 @@ export default function App() {
         }
       });
     },
-    [
-      ledger,
-      user,
-      deletedIds,
-      isDemo,
-      activeBusinessId,
-      businesses,
-      ledgersByBusiness,
-      deletedIdsByBusiness,
-      syncWithCloud,
-    ]
+    [syncWithCloud]
   );
 
   const ledgerState = useMemo(() => {
@@ -775,8 +789,40 @@ export default function App() {
     [mutateLedger]
   );
 
+  const handleUpdateInvoiceNumber = useCallback(
+    (groupKey: string, nextInvoiceNumber: string, nextGroupKey?: string) => {
+      const cleanNo = nextInvoiceNumber.trim().slice(0, 48);
+      if (!cleanNo) return;
+      const nowIso = new Date().toISOString();
+      mutateLedger((prev) => {
+        const base = prev.invoiceRegistry || { salesSeq: 0, purchasesSeq: 0, entries: {} };
+        const entries = { ...(base.entries || {}) };
+        const targetKey = nextGroupKey || groupKey;
+        const existing = entries[groupKey] || entries[targetKey];
+        if (nextGroupKey && nextGroupKey !== groupKey && entries[groupKey]) {
+          delete entries[groupKey];
+        }
+        entries[targetKey] = {
+          invoiceNumber: cleanNo,
+          createdAt: existing?.createdAt || nowIso,
+          contentHash: existing?.contentHash,
+          revisionCount: existing?.revisionCount ?? 0,
+          updatedAt: nowIso,
+        };
+        return {
+          ...prev,
+          invoiceRegistry: {
+            ...base,
+            entries,
+          },
+        };
+      });
+    },
+    [mutateLedger]
+  );
+
   const handleQuickEditProduct = useCallback(
-    (productId: string, patch: { name: string; unit: UnitType }) => {
+    (productId: string, patch: { name: string; nameBn?: string; unit: UnitType }) => {
       if (!ledger) return;
       const existing = ledger.products.find((p) => p.id === productId);
       if (!existing) return;
@@ -784,22 +830,43 @@ export default function App() {
       const cleanUnit = normalizeBanglaNFC(patch.unit).trim() || existing.unit;
       if (!cleanName) return;
 
-      // Sync EN <-> BN memory only across genuine language scripts so same-language typo fixes
-      // keep converting cleanly without locking an older misspelling.
-      if (activeLang === 'bn' && containsBanglaChars(cleanName) && containsEnglishLetters(existing.name)) {
-        registerBilingualPair(existing.name, cleanName);
-      } else if (
-        activeLang === 'en' &&
-        containsEnglishLetters(cleanName) &&
-        containsBanglaChars(existing.name)
-      ) {
-        registerBilingualPair(cleanName, existing.name);
+      let nextName = existing.name;
+      let nextNameBn = existing.nameBn;
+
+      if (activeLang === 'bn') {
+        if (containsBanglaChars(cleanName)) {
+          nextNameBn = cleanName;
+          if (!containsEnglishLetters(existing.name)) {
+            nextName = cleanName;
+          } else {
+            registerBilingualPair(existing.name, cleanName);
+          }
+        } else {
+          nextName = cleanName;
+        }
+      } else {
+        nextName = cleanName;
+        if (patch.nameBn !== undefined) {
+          nextNameBn = normalizeBanglaNFC(patch.nameBn).trim() || undefined;
+        }
+        if (nextNameBn && containsEnglishLetters(nextName)) {
+          registerBilingualPair(nextName, nextNameBn);
+        } else if (containsEnglishLetters(cleanName) && containsBanglaChars(existing.name)) {
+          registerBilingualPair(cleanName, existing.name);
+        }
       }
 
       mutateLedger((prev) => ({
         ...prev,
         products: prev.products.map((p) =>
-          p.id === productId ? { ...p, name: cleanName, unit: cleanUnit } : p
+          p.id === productId
+            ? {
+                ...p,
+                name: nextName,
+                ...(nextNameBn ? { nameBn: nextNameBn } : {}),
+                unit: cleanUnit,
+              }
+            : p
         ),
         auditLog: [
           ...prev.auditLog,
@@ -1214,6 +1281,8 @@ export default function App() {
   return (
     <AppShell
       businessName={ledger.profile.businessName}
+      businessNameBn={ledger.profile.businessNameBn}
+      businessLogoUrl={ledger.profile.logoPngDataUrl}
       userFullName={user.fullName}
       businesses={businesses}
       activeBusinessId={activeBusinessId}
@@ -1299,6 +1368,7 @@ export default function App() {
           onGoToInventory={() => setActiveModule('inventory')}
           onQuickEditProduct={handleQuickEditProduct}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
+          onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onUpdatePartyProfile={handleUpdatePartyProfile}
           onSaveSales={(
@@ -1306,10 +1376,13 @@ export default function App() {
             isEdit: boolean,
             frequentCustomer?: {
               name: string;
+              nameBn?: string;
               entityName?: string;
+              entityNameBn?: string;
               phone?: string;
               email?: string;
               address?: string;
+              addressBn?: string;
               addressType?: PartyAddressType;
             } | null,
             replacedIds?: string[]
@@ -1418,6 +1491,7 @@ export default function App() {
           onClearTargetProductGroup={() => setTargetProductGroup(null)}
           onNewProductIntentConsumed={() => setOpenNewProductInPurchase(false)}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
+          onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onUpdatePartyProfile={handleUpdatePartyProfile}
           onDismissOutOfStockReminder={(productId: string) => {
@@ -1439,11 +1513,14 @@ export default function App() {
             newProducts: Product[],
             supplierInfo?: {
               name: string;
+              nameBn?: string;
               sourceType?: SupplySourceType;
               entityName?: string;
+              entityNameBn?: string;
               phone?: string;
               email?: string;
               address?: string;
+              addressBn?: string;
               addressType?: PartyAddressType;
             },
             replacedIds?: string[]
@@ -1904,6 +1981,27 @@ export default function App() {
           ledgerState={ledgerState}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
+          onUpdateProfilePatch={handleUpdateProfilePatch}
+          onQuickUpdateSale={(saleId, patch) => {
+            mutateLedger((prev) => ({
+              ...prev,
+              sales: prev.sales.map((s) =>
+                s.id === saleId
+                  ? { ...s, ...patch, updatedAt: new Date().toISOString() }
+                  : s
+              ),
+            }));
+          }}
+          onQuickUpdatePurchase={(purchaseId, patch) => {
+            mutateLedger((prev) => ({
+              ...prev,
+              purchases: prev.purchases.map((p) =>
+                p.id === purchaseId
+                  ? { ...p, ...patch, updatedAt: new Date().toISOString() }
+                  : p
+              ),
+            }));
+          }}
         />
       )}
 

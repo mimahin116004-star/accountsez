@@ -1,10 +1,18 @@
 import React, { useState } from 'react';
 import { Building2, Check, Factory, Mail, MapPin, Phone, Save, Tag, User, X } from 'lucide-react';
 import type { Language, PartyAddressType, PartyStatus, SupplySourceType } from '../types/ledger';
+import { containsEnglishLetters, normalizeBanglaNFC } from '../utils/banglaInput';
+import {
+  containsBanglaChars,
+  localizeLedgerText,
+  registerBilingualPair,
+  resolveLocalizedRecordField,
+} from '../utils/bilingualEngine';
 import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { normalizeAndAutoCorrectProfileText } from '../utils/textNormalization';
 import { BanglaTextInput } from './BanglaInputs';
 import { DismissibleOverlay } from './DismissibleOverlay';
+import { PreRecordBanglaPreview } from './PreRecordBanglaPreview';
 
 interface Props {
   lang: Language;
@@ -26,20 +34,35 @@ export const EditPartyModal: React.FC<Props> = ({
   onSave,
   onClose,
 }) => {
-  const [role, setRole] = useState<'customer' | 'supplier'>(
-    initialParty?.role || 'customer'
+  const initRole = initialParty?.role || 'customer';
+  const initSourceType = initialParty?.sourceType || 'vendor';
+  const initNameDomain = initRole === 'supplier' && initSourceType === 'factory' ? 'business' : 'person';
+
+  const [role, setRole] = useState<'customer' | 'supplier'>(initRole);
+  const [sourceType, setSourceType] = useState<SupplySourceType>(initSourceType);
+  const [name, setName] = useState(() =>
+    initialParty?.name
+      ? resolveLocalizedRecordField(initialParty.name, initialParty.nameBn, lang, initNameDomain)
+      : ''
   );
-  const [sourceType, setSourceType] = useState<SupplySourceType>(
-    initialParty?.sourceType || 'vendor'
+  const [entityName, setEntityName] = useState(() =>
+    initialParty?.entityName || initialParty?.entityNameBn
+      ? resolveLocalizedRecordField(initialParty.entityName, initialParty.entityNameBn, lang, 'business')
+      : ''
   );
-  const [name, setName] = useState(initialParty?.name || '');
-  const [entityName, setEntityName] = useState(initialParty?.entityName || '');
   const [phone, setPhone] = useState(initialParty?.phone || '');
   const [email, setEmail] = useState(initialParty?.email || '');
-  const [address, setAddress] = useState(initialParty?.address || '');
+  const [address, setAddress] = useState(() =>
+    initialParty?.address || initialParty?.addressBn
+      ? resolveLocalizedRecordField(initialParty.address, initialParty.addressBn, lang, 'address')
+      : ''
+  );
   const [addressType, setAddressType] = useState<PartyAddressType>(
     initialParty?.addressType || 'entity'
   );
+  const [nameBnDraft, setNameBnDraft] = useState<string | undefined>(undefined);
+  const [entityNameBnDraft, setEntityNameBnDraft] = useState<string | undefined>(undefined);
+  const [addressBnDraft, setAddressBnDraft] = useState<string | undefined>(undefined);
   const [category, setCategory] = useState(initialParty?.category || '');
   const [notes, setNotes] = useState(initialParty?.notes || '');
   const [status, setStatus] = useState<PartyStatus>(
@@ -62,25 +85,25 @@ export const EditPartyModal: React.FC<Props> = ({
     }
 
     const nameDomain = role === 'supplier' && sourceType === 'factory' ? 'business' : 'person';
-    const cleanName =
+    const cleanNameInput =
       lang === 'en'
         ? normalizeAndAutoCorrectProfileText(name, nameDomain).trim()
-        : name.trim();
-    if (!cleanName) {
+        : normalizeBanglaNFC(name).trim();
+    if (!cleanNameInput) {
       setErrorMsg(
         lang === 'bn' ? 'নাম লেখা আবশ্যক।' : 'Name is required.'
       );
       return;
     }
 
-    const cleanEntity =
+    const cleanEntityInput =
       lang === 'en'
         ? normalizeAndAutoCorrectProfileText(entityName, 'business').trim()
-        : entityName.trim();
-    const cleanAddress =
+        : normalizeBanglaNFC(entityName).trim();
+    const cleanAddressInput =
       lang === 'en'
         ? normalizeAndAutoCorrectProfileText(address, 'address').trim()
-        : address.trim();
+        : normalizeBanglaNFC(address).trim();
     const cleanCategory =
       lang === 'en'
         ? normalizeAndAutoCorrectProfileText(category, 'business').trim()
@@ -90,16 +113,109 @@ export const EditPartyModal: React.FC<Props> = ({
         ? normalizeAndAutoCorrectProfileText(notes, 'note').trim()
         : notes.trim();
 
+    let finalName = cleanNameInput;
+    let finalNameBn: string | undefined;
+    let finalEntity: string | undefined = cleanEntityInput || undefined;
+    let finalEntityBn: string | undefined;
+    let finalAddress: string | undefined = cleanAddressInput || undefined;
+    let finalAddressBn: string | undefined;
+
+    if (initialMode === 'edit') {
+      if (lang === 'bn') {
+        finalName =
+          initialParty?.name && containsEnglishLetters(initialParty.name)
+            ? initialParty.name
+            : cleanNameInput;
+        finalNameBn = cleanNameInput;
+        if (containsEnglishLetters(finalName) && containsBanglaChars(finalNameBn)) {
+          registerBilingualPair(finalName, finalNameBn);
+        }
+        if (cleanEntityInput) {
+          finalEntity =
+            initialParty?.entityName && containsEnglishLetters(initialParty.entityName)
+              ? initialParty.entityName
+              : cleanEntityInput;
+          finalEntityBn = cleanEntityInput;
+          if (containsEnglishLetters(finalEntity) && containsBanglaChars(finalEntityBn)) {
+            registerBilingualPair(finalEntity, finalEntityBn);
+          }
+        } else {
+          finalEntity = undefined;
+          finalEntityBn = undefined;
+        }
+        if (cleanAddressInput) {
+          finalAddress =
+            initialParty?.address && containsEnglishLetters(initialParty.address)
+              ? initialParty.address
+              : cleanAddressInput;
+          finalAddressBn = cleanAddressInput;
+          if (containsEnglishLetters(finalAddress) && containsBanglaChars(finalAddressBn)) {
+            registerBilingualPair(finalAddress, finalAddressBn);
+          }
+        } else {
+          finalAddress = undefined;
+          finalAddressBn = undefined;
+        }
+      } else {
+        finalName = cleanNameInput;
+        finalNameBn = initialParty?.nameBn;
+        if (finalNameBn && containsEnglishLetters(finalName)) {
+          registerBilingualPair(finalName, finalNameBn);
+        }
+        finalEntity = cleanEntityInput || undefined;
+        finalEntityBn = finalEntity ? initialParty?.entityNameBn : undefined;
+        if (finalEntity && finalEntityBn && containsEnglishLetters(finalEntity)) {
+          registerBilingualPair(finalEntity, finalEntityBn);
+        }
+        finalAddress = cleanAddressInput || undefined;
+        finalAddressBn = finalAddress ? initialParty?.addressBn : undefined;
+        if (finalAddress && finalAddressBn && containsEnglishLetters(finalAddress)) {
+          registerBilingualPair(finalAddress, finalAddressBn);
+        }
+      }
+    } else if (lang === 'en') {
+      finalName = cleanNameInput;
+      finalNameBn = nameBnDraft?.trim()
+        ? normalizeBanglaNFC(nameBnDraft.trim())
+        : localizeLedgerText(cleanNameInput, 'bn', nameDomain);
+      if (nameBnDraft?.trim() && containsEnglishLetters(cleanNameInput)) {
+        registerBilingualPair(cleanNameInput, finalNameBn);
+      }
+      if (cleanEntityInput) {
+        finalEntityBn = entityNameBnDraft?.trim()
+          ? normalizeBanglaNFC(entityNameBnDraft.trim())
+          : localizeLedgerText(cleanEntityInput, 'bn', 'business');
+        if (entityNameBnDraft?.trim() && containsEnglishLetters(cleanEntityInput)) {
+          registerBilingualPair(cleanEntityInput, finalEntityBn);
+        }
+      }
+      if (cleanAddressInput) {
+        finalAddressBn = addressBnDraft?.trim()
+          ? normalizeBanglaNFC(addressBnDraft.trim())
+          : localizeLedgerText(cleanAddressInput, 'bn', 'address');
+        if (addressBnDraft?.trim() && containsEnglishLetters(cleanAddressInput)) {
+          registerBilingualPair(cleanAddressInput, finalAddressBn);
+        }
+      }
+    } else {
+      finalNameBn = cleanNameInput;
+      if (cleanEntityInput) finalEntityBn = cleanEntityInput;
+      if (cleanAddressInput) finalAddressBn = cleanAddressInput;
+    }
+
     onSave({
       role,
       ...(role === 'supplier' ? { sourceType } : {}),
       originalName,
-      name: cleanName,
-      entityName: cleanEntity || undefined,
+      name: finalName,
+      ...(finalNameBn !== undefined ? { nameBn: finalNameBn } : {}),
+      entityName: finalEntity,
+      ...(finalEntityBn !== undefined ? { entityNameBn: finalEntityBn } : {}),
       phone: phone.trim() || undefined,
       email: email.trim() || undefined,
-      address: cleanAddress || undefined,
-      addressType: cleanAddress ? addressType : undefined,
+      address: finalAddress,
+      ...(finalAddressBn !== undefined ? { addressBn: finalAddressBn } : {}),
+      addressType: finalAddress ? addressType : undefined,
       category: cleanCategory || undefined,
       notes: cleanNotes || undefined,
       status,
@@ -293,6 +409,7 @@ export const EditPartyModal: React.FC<Props> = ({
               value={name}
               onChangeValue={(val) => {
                 setName(val);
+                if (initialMode === 'create') setNameBnDraft(undefined);
                 if (errorMsg) setErrorMsg('');
               }}
               lang={lang}
@@ -311,6 +428,15 @@ export const EditPartyModal: React.FC<Props> = ({
               }
               className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
+            <PreRecordBanglaPreview
+              visible={initialMode === 'create'}
+              lang={lang}
+              englishValue={name}
+              domainHint={role === 'supplier' && sourceType === 'factory' ? 'business' : 'person'}
+              customBn={nameBnDraft}
+              onChangeCustomBn={setNameBnDraft}
+              testId="edit-party-name-bn-preview"
+            />
           </div>
 
           {/* Entity / Company Name */}
@@ -326,7 +452,10 @@ export const EditPartyModal: React.FC<Props> = ({
               id="edit-party-entity"
               data-testid="edit-party-entity"
               value={entityName}
-              onChangeValue={setEntityName}
+              onChangeValue={(val) => {
+                setEntityName(val);
+                if (initialMode === 'create') setEntityNameBnDraft(undefined);
+              }}
               lang={lang}
               domainHint="business"
               profileDomain="business"
@@ -336,6 +465,15 @@ export const EditPartyModal: React.FC<Props> = ({
                 lang === 'bn' ? 'যেমন: করিম টিম্বার হাউজ' : 'e.g. Karim Timber House'
               }
               className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            />
+            <PreRecordBanglaPreview
+              visible={initialMode === 'create'}
+              lang={lang}
+              englishValue={entityName}
+              domainHint="business"
+              customBn={entityNameBnDraft}
+              onChangeCustomBn={setEntityNameBnDraft}
+              testId="edit-party-entity-bn-preview"
             />
           </div>
 
@@ -424,7 +562,10 @@ export const EditPartyModal: React.FC<Props> = ({
               id="edit-party-address"
               data-testid="edit-party-address"
               value={address}
-              onChangeValue={setAddress}
+              onChangeValue={(val) => {
+                setAddress(val);
+                if (initialMode === 'create') setAddressBnDraft(undefined);
+              }}
               lang={lang}
               domainHint="address"
               profileDomain="address"
@@ -436,6 +577,15 @@ export const EditPartyModal: React.FC<Props> = ({
                   : 'e.g. Keraniganj Bazar, Dhaka'
               }
               className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            />
+            <PreRecordBanglaPreview
+              visible={initialMode === 'create'}
+              lang={lang}
+              englishValue={address}
+              domainHint="address"
+              customBn={addressBnDraft}
+              onChangeCustomBn={setAddressBnDraft}
+              testId="edit-party-address-bn-preview"
             />
           </div>
 

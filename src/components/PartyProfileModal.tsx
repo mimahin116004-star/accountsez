@@ -1,13 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Building2, Factory, Mail, MapPin, Pencil, Phone, User, X } from 'lucide-react';
-import type { Language, LedgerData, SupplySourceType } from '../types/ledger';
+import type { Language, LedgerData, Product, SupplySourceType } from '../types/ledger';
 import {
   buildPartyLedgerStatement,
   buildPartyProfileSummary,
   ComputedLedgerState,
 } from '../utils/accounting';
 import { toBanglaDigits } from '../utils/banglaInput';
-import { localizeLedgerText } from '../utils/bilingualEngine';
+import { localizeLedgerText, resolveLocalizedRecordField } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName, t } from '../utils/i18n';
 import { normalizePartyKey } from '../utils/invoice';
@@ -92,6 +92,39 @@ export const PartyProfileModal: React.FC<Props> = ({
     return buySellRecords.filter((r) => r.kind === historyFilter);
   }, [buySellRecords, historyFilter]);
 
+  const partyRecordBn = useMemo(() => {
+    const key = normalizePartyKey(partyName);
+    let nameBn = savedPartyRecord?.nameBn;
+    let entityNameBn = savedPartyRecord?.entityNameBn;
+    let addressBn = savedPartyRecord?.addressBn;
+    if (role === 'customer') {
+      for (const s of ledger.sales) {
+        if (normalizePartyKey(s.customerName) === key) {
+          if (!nameBn && s.customerNameBn) nameBn = s.customerNameBn;
+          if (!entityNameBn && s.customerEntityBn) entityNameBn = s.customerEntityBn;
+          if (!addressBn && s.customerAddressBn) addressBn = s.customerAddressBn;
+        }
+      }
+    } else {
+      for (const p of ledger.purchases) {
+        if (normalizePartyKey(p.supplierName) === key) {
+          if (!nameBn && p.supplierNameBn) nameBn = p.supplierNameBn;
+          if (!entityNameBn && p.supplierEntityBn) entityNameBn = p.supplierEntityBn;
+          if (!addressBn && p.supplierAddressBn) addressBn = p.supplierAddressBn;
+        }
+      }
+    }
+    return { nameBn, entityNameBn, addressBn };
+  }, [savedPartyRecord, role, ledger.sales, ledger.purchases, partyName]);
+
+  const productByNameMap = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of ledger.products) {
+      map.set(p.name.trim().toLowerCase(), p);
+    }
+    return map;
+  }, [ledger.products]);
+
   const isSupplier = role === 'supplier';
   const mfsAccounts = ledger.profile.mfsAccounts || [];
 
@@ -99,7 +132,22 @@ export const PartyProfileModal: React.FC<Props> = ({
     if (!rawSummary) return '';
     return rawSummary
       .split(',')
-      .map((part) => localizeLedgerText(part.trim(), lang, 'product'))
+      .map((part) => {
+        const trimmed = part.trim();
+        const match = /^(.+?)\s*\(([^)]+)\)$/.exec(trimmed);
+        if (match) {
+          const prod = productByNameMap.get(match[1].trim().toLowerCase());
+          const localizedName = prod
+            ? resolveLocalizedRecordField(prod.name, prod.nameBn, lang, 'product')
+            : localizeLedgerText(match[1].trim(), lang, 'product');
+          const localizedSuffix = localizeLedgerText(match[2], lang, 'product');
+          return `${localizedName} (${localizedSuffix})`;
+        }
+        const directProd = productByNameMap.get(trimmed.toLowerCase());
+        return directProd
+          ? resolveLocalizedRecordField(directProd.name, directProd.nameBn, lang, 'product')
+          : localizeLedgerText(trimmed, lang, 'product');
+      })
       .join(', ');
   };
 
@@ -135,7 +183,12 @@ export const PartyProfileModal: React.FC<Props> = ({
   const effectiveEmail = savedPartyRecord?.email;
   const effectiveAddress = savedPartyRecord?.address;
 
-  const displayPartyName = localizeLedgerText(effectiveName, lang, 'person');
+  const displayPartyName = resolveLocalizedRecordField(
+    effectiveName,
+    partyRecordBn.nameBn,
+    lang,
+    'person'
+  );
 
   return (
     <DismissibleOverlay
@@ -192,7 +245,14 @@ export const PartyProfileModal: React.FC<Props> = ({
                 {effectiveEntity && (
                   <span className="inline-flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                    <span>{localizeLedgerText(effectiveEntity, lang, 'business')}</span>
+                    <span>
+                      {resolveLocalizedRecordField(
+                        effectiveEntity,
+                        partyRecordBn.entityNameBn,
+                        lang,
+                        'business'
+                      )}
+                    </span>
                   </span>
                 )}
                 {effectivePhone && (
@@ -213,7 +273,14 @@ export const PartyProfileModal: React.FC<Props> = ({
                 {effectiveAddress && (
                   <span className="inline-flex items-center gap-1.5">
                     <MapPin className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                    <span>{localizeLedgerText(effectiveAddress, lang, 'address')}</span>
+                    <span>
+                      {resolveLocalizedRecordField(
+                        effectiveAddress,
+                        partyRecordBn.addressBn,
+                        lang,
+                        'address'
+                      )}
+                    </span>
                   </span>
                 )}
               </div>
@@ -385,7 +452,12 @@ export const PartyProfileModal: React.FC<Props> = ({
                             </span>
                           </td>
                           <td className="py-2 px-3 font-medium text-[var(--text-primary)]">
-                            {localizeLedgerText(rec.productName, lang, 'product')}
+                            {(() => {
+                              const prod = productByNameMap.get(rec.productName.trim().toLowerCase());
+                              return prod
+                                ? resolveLocalizedRecordField(prod.name, prod.nameBn, lang, 'product')
+                                : localizeLedgerText(rec.productName, lang, 'product');
+                            })()}
                           </td>
                           <td className="py-2 px-3 text-right font-mono-num whitespace-nowrap">
                             {rec.quantity !== undefined
@@ -556,10 +628,13 @@ export const PartyProfileModal: React.FC<Props> = ({
             ...(isSupplier ? { sourceType: effectiveSourceType } : {}),
             originalName: effectiveName,
             name: effectiveName,
+            nameBn: partyRecordBn.nameBn,
             entityName: effectiveEntity,
+            entityNameBn: partyRecordBn.entityNameBn,
             phone: effectivePhone,
             email: effectiveEmail,
             address: effectiveAddress,
+            addressBn: partyRecordBn.addressBn,
             addressType: savedPartyRecord?.addressType,
             category: savedPartyRecord?.category,
             notes: savedPartyRecord?.notes,

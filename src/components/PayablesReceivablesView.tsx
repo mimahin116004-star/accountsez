@@ -21,7 +21,8 @@ import {
   toBanglaDigits,
 } from '../utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
-import { localizeLedgerText } from '../utils/bilingualEngine';
+import { localizeLedgerText, resolveLocalizedRecordField } from '../utils/bilingualEngine';
+import { normalizePartyKey } from '../utils/invoice';
 import {
   formatBDT,
   formatDeficitSummary,
@@ -210,11 +211,82 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     [isAP, apAvailableBalances, payAccount, payAmount]
   );
 
+  const partyBnLookup = useMemo(() => {
+    const map = new Map<string, { nameBn?: string; entityNameBn?: string }>();
+    if (isAP) {
+      for (const s of ledger.savedSuppliers || []) {
+        const k = normalizePartyKey(s.name);
+        if (k) map.set(k, { nameBn: s.nameBn, entityNameBn: s.entityNameBn });
+      }
+      for (const p of ledger.purchases) {
+        const k = normalizePartyKey(p.supplierName);
+        if (!k) continue;
+        const cur = map.get(k) || {};
+        if (!cur.nameBn && p.supplierNameBn) cur.nameBn = p.supplierNameBn;
+        if (!cur.entityNameBn && p.supplierEntityBn) cur.entityNameBn = p.supplierEntityBn;
+        map.set(k, cur);
+      }
+    } else {
+      for (const c of ledger.savedCustomers || []) {
+        const k = normalizePartyKey(c.name);
+        if (k) map.set(k, { nameBn: c.nameBn, entityNameBn: c.entityNameBn });
+      }
+      for (const s of ledger.sales) {
+        const k = normalizePartyKey(s.customerName);
+        if (!k) continue;
+        const cur = map.get(k) || {};
+        if (!cur.nameBn && s.customerNameBn) cur.nameBn = s.customerNameBn;
+        if (!cur.entityNameBn && s.customerEntityBn) cur.entityNameBn = s.customerEntityBn;
+        map.set(k, cur);
+      }
+    }
+    return map;
+  }, [isAP, ledger.savedSuppliers, ledger.purchases, ledger.savedCustomers, ledger.sales]);
+
+  const productBnByKey = useMemo(() => {
+    const map = new Map<string, { name: string; nameBn?: string }>();
+    for (const p of ledger.products) {
+      map.set(p.name.trim().toLowerCase(), { name: p.name, nameBn: p.nameBn });
+    }
+    return map;
+  }, [ledger.products]);
+
+  const resolvePartyDisplay = (rawName: string) =>
+    resolveLocalizedRecordField(
+      rawName,
+      partyBnLookup.get(normalizePartyKey(rawName))?.nameBn,
+      lang,
+      'person'
+    );
+
+  const resolveEntityDisplay = (rawPartyName: string, rawEntity: string) =>
+    resolveLocalizedRecordField(
+      rawEntity,
+      partyBnLookup.get(normalizePartyKey(rawPartyName))?.entityNameBn,
+      lang,
+      'business'
+    );
+
   const formatProductSummaryLocalized = (summary: string) => {
     if (!summary) return '';
     return summary
       .split(',')
-      .map((part) => localizeLedgerText(part.trim(), lang, 'product'))
+      .map((part) => {
+        const trimmed = part.trim();
+        const match = /^(.+?)\s*\(([^)]+)\)$/.exec(trimmed);
+        if (match) {
+          const prod = productBnByKey.get(match[1].trim().toLowerCase());
+          const name = prod
+            ? resolveLocalizedRecordField(prod.name, prod.nameBn, lang, 'product')
+            : localizeLedgerText(match[1].trim(), lang, 'product');
+          const suffix = localizeLedgerText(match[2], lang, 'product');
+          return `${name} (${suffix})`;
+        }
+        const directProd = productBnByKey.get(trimmed.toLowerCase());
+        return directProd
+          ? resolveLocalizedRecordField(directProd.name, directProd.nameBn, lang, 'product')
+          : localizeLedgerText(trimmed, lang, 'product');
+      })
       .join(', ');
   };
 
@@ -481,11 +553,11 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 <span>
                   {isAP
                     ? lang === 'bn'
-                      ? `৩ দিনের মধ্যে দেয়: ${localizeLedgerText(r.partyName, 'bn', 'person')}-কে ${formatBDT(r.outstanding, lang)} পরিশোধ করুন।`
-                      : `3 Days to Go: Pay Tk ${formatNumber(r.outstanding, 'en')} to ${localizeLedgerText(r.partyName, 'en', 'person')}.`
+                      ? `৩ দিনের মধ্যে দেয়: ${resolveLocalizedRecordField(r.partyName, partyBnLookup.get(normalizePartyKey(r.partyName))?.nameBn, 'bn', 'person')}-কে ${formatBDT(r.outstanding, lang)} পরিশোধ করুন।`
+                      : `3 Days to Go: Pay Tk ${formatNumber(r.outstanding, 'en')} to ${resolveLocalizedRecordField(r.partyName, partyBnLookup.get(normalizePartyKey(r.partyName))?.nameBn, 'en', 'person')}.`
                     : lang === 'bn'
-                    ? `৩ দিনের মধ্যে প্রাপ্য: ${localizeLedgerText(r.partyName, 'bn', 'person')}-এর কাছ থেকে ${formatBDT(r.outstanding, lang)} আদায় করুন।`
-                    : `3 Days to Go: Receive Tk ${formatNumber(r.outstanding, 'en')} from ${localizeLedgerText(r.partyName, 'en', 'person')}.`}
+                    ? `৩ দিনের মধ্যে প্রাপ্য: ${resolveLocalizedRecordField(r.partyName, partyBnLookup.get(normalizePartyKey(r.partyName))?.nameBn, 'bn', 'person')}-এর কাছ থেকে ${formatBDT(r.outstanding, lang)} আদায় করুন।`
+                    : `3 Days to Go: Receive Tk ${formatNumber(r.outstanding, 'en')} from ${resolveLocalizedRecordField(r.partyName, partyBnLookup.get(normalizePartyKey(r.partyName))?.nameBn, 'en', 'person')}.`}
                 </span>
               </span>
               <button
@@ -518,7 +590,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
               <span className="inline-flex items-center gap-2 font-medium">
                 <AlertTriangle className={`w-4 h-4 shrink-0 ${isAP ? 'text-red-700' : 'text-emerald-700'}`} />
                 <span>
-                  {lang === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'Overdue'}: {localizeLedgerText(r.partyName, lang, 'person')} ·{' '}
+                  {lang === 'bn' ? 'মেয়াদোত্তীর্ণ' : 'Overdue'}: {resolvePartyDisplay(r.partyName)} ·{' '}
                   {formatBDT(r.outstanding, lang)} ({formatDateDDMMYYYY(r.dueDate, lang)})
                 </span>
               </span>
@@ -600,7 +672,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                           onClick={() => setProfilePartyName(r.partyName)}
                           className="text-left font-semibold text-blue-600 hover:text-blue-800 underline underline-offset-2 cursor-pointer"
                         >
-                          {localizeLedgerText(r.partyName, lang, 'person')}
+                          {resolvePartyDisplay(r.partyName)}
                         </button>
                         {isAP &&
                           (r.supplySourceType === 'factory' ? (
@@ -616,7 +688,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                       </div>
                       {r.entityName && (
                         <div className="text-xs text-[var(--text-muted)]">
-                          {localizeLedgerText(r.entityName, lang, 'business')}
+                          {resolveEntityDisplay(r.partyName, r.entityName)}
                         </div>
                       )}
                       <div className="text-[11px] text-[var(--text-muted)]">
@@ -667,7 +739,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => openEditModal(r)}
-                          aria-label={`${lang === 'bn' ? 'সম্পাদনা করুন' : 'Edit'} ${localizeLedgerText(r.partyName, lang, 'person')}`}
+                          aria-label={`${lang === 'bn' ? 'সম্পাদনা করুন' : 'Edit'} ${resolvePartyDisplay(r.partyName)}`}
                           className="min-h-[40px] px-3.5 py-1.5 rounded-lg border-2 border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:border-[var(--accent)] hover:text-[var(--accent-ink)] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
@@ -734,7 +806,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 {isAP
                   ? lang === 'bn' ? 'দেনা সমন্বয় ও তারিখ পরিবর্তন' : 'Edit Payable Terms'
                   : lang === 'bn' ? 'পাওনা সমন্বয় ও তারিখ পরিবর্তন' : 'Edit Receivable Terms'}{' '}
-                · {localizeLedgerText(editingRecord.partyName, lang, 'person')}
+                · {resolvePartyDisplay(editingRecord.partyName)}
               </h3>
               <button
                 type="button"
@@ -876,12 +948,12 @@ export const PayablesReceivablesView: React.FC<Props> = ({
             setPayError(null);
             setPayWarnings({ amount: false, note: false });
           }}
-          ariaLabel={`${isAP ? t('makePayment', lang) : t('collectPayment', lang)} · ${localizeLedgerText(activeRecord.partyName, lang, 'person')}`}
+          ariaLabel={`${isAP ? t('makePayment', lang) : t('collectPayment', lang)} · ${resolvePartyDisplay(activeRecord.partyName)}`}
         >
           <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">
-                {isAP ? t('makePayment', lang) : t('collectPayment', lang)} · {localizeLedgerText(activeRecord.partyName, lang, 'person')}
+                {isAP ? t('makePayment', lang) : t('collectPayment', lang)} · {resolvePartyDisplay(activeRecord.partyName)}
               </h3>
               <button
                 type="button"

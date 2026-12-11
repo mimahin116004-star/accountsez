@@ -680,6 +680,74 @@ export function resolveGradientCss(
   return preset?.cssGradient || null;
 }
 
+export interface PdfThemePalette {
+  themeId: ThemeId;
+  accent: string;
+  accentHover: string;
+  accentInk: string;
+  accentSoft: string;
+  accentBorder: string;
+  subtleBg: string;
+  border: string;
+  textPrimary: string;
+  textSecondary: string;
+  headerGradient: string | null;
+}
+
+/**
+ * Resolves consistent hex colors and optional linear-gradient CSS for white-paper
+ * PDF previews and exports (Invoices & Reports) matching the active app theme.
+ */
+export function resolvePdfThemePalette(profile?: {
+  theme?: ThemeId;
+  themeMode?: 'solid' | 'gradient' | 'none';
+  themeGradient?: ThemeGradientId;
+  customTheme?: CustomThemePalette;
+}): PdfThemePalette {
+  const themeId: ThemeId =
+    profile?.theme && isValidThemeId(profile.theme) ? profile.theme : 'emerald';
+  const useGradient =
+    profile?.themeMode !== 'solid' &&
+    profile?.themeMode !== 'none' &&
+    Boolean(profile?.themeGradient && profile.themeGradient !== 'none');
+  const headerGradient = useGradient
+    ? resolveGradientCss(themeId, profile?.themeGradient, profile?.customTheme)
+    : null;
+
+  if (themeId === 'custom' && profile?.customTheme) {
+    const c = profile.customTheme;
+    return {
+      themeId: 'custom',
+      accent: c.accentHex,
+      accentHover: c.accentHoverHex,
+      accentInk: c.accentInkHex,
+      accentSoft: c.accentSoftHex,
+      accentBorder: c.accentBorderHex,
+      subtleBg: c.subtleHex,
+      border: c.borderHex,
+      textPrimary: c.textPrimaryHex,
+      textSecondary: c.textSecondaryHex,
+      headerGradient,
+    };
+  }
+
+  const preset =
+    SOLID_THEME_OPTIONS.find((o) => o.id === themeId) || SOLID_THEME_OPTIONS[0];
+  return {
+    themeId: preset.id,
+    accent: preset.tokens.accent,
+    accentHover: preset.tokens.accentHover,
+    accentInk: preset.tokens.accentInk,
+    accentSoft: preset.tokens.accentSoft,
+    accentBorder: preset.tokens.accentBorder,
+    subtleBg: preset.tokens.bgSubtle,
+    border: preset.tokens.borderHairline,
+    textPrimary: preset.tokens.textPrimary,
+    textSecondary: preset.tokens.textSecondary,
+    headerGradient,
+  };
+}
+
 /**
  * Applies solid, custom image-extracted, and gradient CSS variables cleanly to `<html>`.
  */

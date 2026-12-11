@@ -4,10 +4,8 @@ import { resolveBusinessEntityInfo, resolveLocalizedRecordField } from './biling
 import { formatDateDDMMYYYY } from './dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from './i18n';
 import {
-  clampSignaturePosition,
-  DEFAULT_SIGNATURE_POSITION,
   getScaledLogoDimensions,
-  getScaledSignatureDimensions,
+  getUnifiedSignatureSlotDimensions,
   sanitizeImageDataUrl,
 } from './imageAssets';
 import {
@@ -15,6 +13,7 @@ import {
   ConsolidatedInvoice,
   paginateInvoiceItems,
 } from './invoice';
+import { resolvePdfThemePalette } from './themeStudio';
 import { getUnitDisplayLabel } from './units';
 
 function escapeHtml(text: string): string {
@@ -75,13 +74,14 @@ export async function downloadConsolidatedInvoicePdf(params: {
   const isRevised = effectiveRevCount > 0;
   const logoPngDataUrl = sanitizeImageDataUrl(businessProfile.logoPngDataUrl);
   const signaturePngDataUrl = sanitizeImageDataUrl(businessProfile.signaturePngDataUrl);
-  const sigPos = clampSignaturePosition(
-    params.signaturePosition ?? businessProfile.signaturePosition
-  );
   const logoDims = getScaledLogoDimensions(params.logoScale ?? businessProfile.logoScale);
-  const sigDims = getScaledSignatureDimensions(
+  const unifiedSigDims = getUnifiedSignatureSlotDimensions(
     params.signatureScale ?? businessProfile.signatureScale
   );
+  const palette = resolvePdfThemePalette(businessProfile);
+  const tableHeaderBgStyle = palette.headerGradient
+    ? `background-color:${palette.accent};background-image:${palette.headerGradient};`
+    : `background-color:${palette.accent};`;
 
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import('html2canvas-pro'),
@@ -305,7 +305,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
         <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
           <div style="font-size:11px;color:#64748B;font-weight:500;">
             ${isBn ? 'প্রস্তুতকারক' : 'Prepared by'}
-            <span style="color:#0D6E30;margin-left:4px;white-space:nowrap;">
+            <span style="color:${palette.accentInk};margin-left:4px;white-space:nowrap;">
               <span style="font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:12.5px;letter-spacing:-0.01em;">Accounts</span>
               <span style="font-family:'Canva Sans','Plus Jakarta Sans','DM Sans',system-ui,sans-serif;font-weight:800;font-size:11.5px;letter-spacing:-0.01em;margin-left:2px;">EZ</span>
             </span>
@@ -320,7 +320,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
       const headerHtml = isFirstPage
         ? `
           ${topRightCreditHtml}
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:16px;border-bottom:2px solid #0D6E30;margin-bottom:18px;gap:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:16px;border-bottom:2px solid ${palette.accent};margin-bottom:18px;gap:14px;">
             <div style="display:flex;align-items:flex-start;gap:12px;max-width:60%;">
               ${
                 logoPngDataUrl
@@ -351,7 +351,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
             <div style="text-align:right;flex-shrink:0;">
               <div>
                 ${revisedBadgeHtml}
-                <span style="display:inline-block;padding:5px 12px;border-radius:6px;background:#ECFDF3;border:1px solid #BBF7D0;color:#0D6E30;font-size:12px;font-weight:800;letter-spacing:${isBn ? '0' : '0.08em'};">
+                <span style="display:inline-block;padding:5px 12px;border-radius:6px;background:${palette.accentSoft};border:1px solid ${palette.accentBorder};color:${palette.accentInk};font-size:12px;font-weight:800;letter-spacing:${isBn ? '0' : '0.08em'};">
                   ${docTitle}
                 </span>
               </div>
@@ -365,8 +365,8 @@ export async function downloadConsolidatedInvoicePdf(params: {
           </div>
 
           <div style="display:grid;grid-template-columns:1.35fr 0.9fr;gap:14px;margin-bottom:18px;">
-            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;">
-              <div style="font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};margin-bottom:7px;">
+            <div style="background:${palette.subtleBg};border:1px solid ${palette.border};border-radius:8px;padding:12px 14px;">
+              <div style="font-size:10px;font-weight:700;color:${palette.accentInk};letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};margin-bottom:7px;">
                 ${partyRoleTitle}
               </div>
               <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
@@ -381,8 +381,8 @@ export async function downloadConsolidatedInvoicePdf(params: {
                   .join('')}
               </table>
             </div>
-            <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;">
-              <div style="font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};margin-bottom:7px;">
+            <div style="background:${palette.subtleBg};border:1px solid ${palette.border};border-radius:8px;padding:12px 14px;">
+              <div style="font-size:10px;font-weight:700;color:${palette.accentInk};letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};margin-bottom:7px;">
                 ${isBn ? 'ইনভয়েসের তথ্য' : 'INVOICE DETAILS'}
               </div>
               <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
@@ -408,7 +408,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
         `
         : `
           ${topRightCreditHtml}
-          <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:2px solid #0D6E30;margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:2px solid ${palette.accent};margin-bottom:14px;">
             <div>
               <div style="font-size:15px;font-weight:800;color:#0F172A;">${escapeHtml(businessName)}</div>
               <div style="font-size:11px;color:#475569;margin-top:2px;">
@@ -416,7 +416,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
               </div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:11px;font-weight:800;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.06em'};">${revisedBadgeHtml}${docTitle} ${isBn ? '(চলমান)' : '(CONT.)'}</div>
+              <div style="font-size:11px;font-weight:800;color:${palette.accentInk};letter-spacing:${isBn ? '0' : '0.06em'};">${revisedBadgeHtml}${docTitle} ${isBn ? '(চলমান)' : '(CONT.)'}</div>
               <div style="font-size:11px;color:#475569;margin-top:2px;font-variant-numeric:tabular-nums;">
                 ${escapeHtml(displayInvoiceNumber)} · ${escapeHtml(formattedDate)}
               </div>
@@ -457,8 +457,8 @@ export async function downloadConsolidatedInvoicePdf(params: {
       const totalsHtml = isLastPage
         ? `
           <div style="display:grid;grid-template-columns:1fr 270px;gap:16px;align-items:start;margin-top:16px;">
-            <div style="border:1px solid #CBD5E1;border-radius:8px;overflow:hidden;background:#FFFFFF;">
-              <div style="padding:7px 12px;font-size:10px;font-weight:700;color:#0D6E30;letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};background:#F8FAFC;border-bottom:1px solid #E2E8F0;">
+            <div style="border:1px solid ${palette.border};border-radius:8px;overflow:hidden;background:#FFFFFF;">
+              <div style="padding:7px 12px;font-size:10px;font-weight:700;color:${palette.accentInk};letter-spacing:${isBn ? '0' : '0.07em'};text-transform:${isBn ? 'none' : 'uppercase'};background:${palette.subtleBg};border-bottom:1px solid ${palette.border};">
                 ${isBn ? 'পেমেন্ট সারসংক্ষেপ' : 'PAYMENT SUMMARY'}
               </div>
               <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
@@ -469,19 +469,19 @@ export async function downloadConsolidatedInvoicePdf(params: {
                       row.tone === 'amber'
                         ? '#FFFBEB'
                         : row.tone === 'green'
-                        ? '#F0FDF4'
+                        ? palette.accentSoft
                         : '#FFFFFF';
                     const labelColor =
                       row.tone === 'amber'
                         ? '#92400E'
                         : row.tone === 'green'
-                        ? '#0D6E30'
+                        ? palette.accentInk
                         : '#475569';
                     const valColor =
                       row.tone === 'amber'
                         ? '#B45309'
                         : row.tone === 'green'
-                        ? '#0D6E30'
+                        ? palette.accentInk
                         : '#0F172A';
                     const borderBottom = isLastRow ? 'none' : '1px solid #F1F5F9';
                     return `
@@ -493,74 +493,67 @@ export async function downloadConsolidatedInvoicePdf(params: {
                   .join('')}
               </table>
             </div>
-            <div style="border:1px solid #CBD5E1;border-radius:8px;overflow:hidden;background:#FFFFFF;">
-              <div style="display:flex;justify-content:space-between;padding:8px 12px;font-size:12px;border-bottom:1px solid #E2E8F0;background:#F8FAFC;">
+            <div style="border:1px solid ${palette.border};border-radius:8px;overflow:hidden;background:#FFFFFF;">
+              <div style="display:flex;justify-content:space-between;padding:8px 12px;font-size:12px;border-bottom:1px solid ${palette.border};background:${palette.subtleBg};">
                 <span style="color:#475569;font-weight:500;">${isBn ? 'উপ-মোট' : 'Subtotal'}</span>
                 <span style="color:#0F172A;font-weight:600;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.subtotal, lang))}</span>
               </div>
-              <div style="display:flex;justify-content:space-between;padding:10px 12px;font-size:14px;background:#ECFDF3;">
-                <span style="color:#0D6E30;font-weight:800;">${isBn ? 'সর্বমোট' : 'Grand Total'}</span>
-                <span style="color:#0D6E30;font-weight:800;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.grandTotal, lang))}</span>
+              <div style="display:flex;justify-content:space-between;padding:10px 12px;font-size:14px;background:${palette.accentSoft};">
+                <span style="color:${palette.accentInk};font-weight:800;">${isBn ? 'সর্বমোট' : 'Grand Total'}</span>
+                <span style="color:${palette.accentInk};font-weight:800;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.grandTotal, lang))}</span>
               </div>
             </div>
           </div>
         `
         : '';
 
-      const isDockedSig =
-        Math.abs(sigPos.xPct - DEFAULT_SIGNATURE_POSITION.xPct) < 1 &&
-        Math.abs(sigPos.yPct - DEFAULT_SIGNATURE_POSITION.yPct) < 1;
+      const defaultCounterpartyLabel = isBn
+        ? isSale
+          ? 'ক্রেতার স্বাক্ষর'
+          : 'সরবরাহকারীর স্বাক্ষর'
+        : isSale
+        ? 'Customer Signature'
+        : 'Supplier Signature';
+      const counterpartySigLabel =
+        (isBn
+          ? businessProfile.counterpartySignatureLabelBn
+          : businessProfile.counterpartySignatureLabel)?.trim() || defaultCounterpartyLabel;
+      const authorizedSigLabel =
+        (isBn
+          ? businessProfile.authorizedSignatureLabelBn
+          : businessProfile.authorizedSignatureLabel)?.trim() ||
+        (isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature');
+      const footerNoteText =
+        (isBn ? businessProfile.invoiceFooterNoteBn : businessProfile.invoiceFooterNote)?.trim() ||
+        (isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ');
 
-      const signatureHtml =
-        isLastPage && signaturePngDataUrl && !isDockedSig
-          ? `
-            <div style="position:absolute;left:${sigPos.xPct}%;top:${sigPos.yPct}%;transform:translate(-50%,-50%);z-index:5;text-align:center;">
-              <img src="${escapeHtml(signaturePngDataUrl)}" alt="${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}" style="max-height:${sigDims.maxHeightPx}px;max-width:${sigDims.maxWidthPx}px;object-fit:contain;display:block;margin:0 auto;" />
-              <div style="margin-top:4px;padding-top:3px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
-                ${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
-              </div>
+      const authorizedRowCellHtml = signaturePngDataUrl
+        ? `
+          <div style="width:${unifiedSigDims.slotWidthPx}px;text-align:center;flex-shrink:0;">
+            <div style="height:${unifiedSigDims.slotHeightPx}px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;">
+              <img src="${escapeHtml(signaturePngDataUrl)}" alt="${escapeHtml(authorizedSigLabel)}" style="max-height:${unifiedSigDims.imgMaxHeightPx}px;max-width:${unifiedSigDims.imgMaxWidthPx}px;object-fit:contain;display:block;margin:0 auto;" />
             </div>
-          `
-          : '';
-
-      const authorizedRowCellHtml =
-        signaturePngDataUrl && isDockedSig
-          ? `
-            <div style="width:190px;text-align:center;">
-              <div style="height:56px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;">
-                <img src="${escapeHtml(signaturePngDataUrl)}" alt="${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}" style="max-height:${Math.min(52, sigDims.maxHeightPx)}px;max-width:${sigDims.maxWidthPx}px;object-fit:contain;display:block;margin:0 auto;" />
-              </div>
-              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
-                ${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
-              </div>
+            <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;">
+              ${escapeHtml(authorizedSigLabel)}
             </div>
-          `
-          : signaturePngDataUrl && !isDockedSig
-          ? `<div style="width:190px;"></div>`
-          : `
-            <div style="width:190px;text-align:center;">
-              <div style="height:56px;"></div>
-              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
-                ${isBn ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature'}
-              </div>
+          </div>
+        `
+        : `
+          <div style="width:${unifiedSigDims.slotWidthPx}px;text-align:center;flex-shrink:0;">
+            <div style="height:${unifiedSigDims.slotHeightPx}px;"></div>
+            <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;">
+              ${escapeHtml(authorizedSigLabel)}
             </div>
-          `;
+          </div>
+        `;
 
       const counterPartySignatureHtml = isLastPage
         ? `
           <div style="margin-top:24px;display:flex;justify-content:space-between;align-items:flex-end;gap:24px;">
-            <div style="width:190px;text-align:center;">
-              <div style="height:56px;"></div>
-              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:10px;font-weight:600;color:#334155;white-space:nowrap;">
-                ${
-                  isBn
-                    ? isSale
-                      ? 'ক্রেতার স্বাক্ষর'
-                      : 'সরবরাহকারীর স্বাক্ষর'
-                    : isSale
-                    ? 'Customer Signature'
-                    : 'Supplier Signature'
-                }
+            <div style="width:${unifiedSigDims.slotWidthPx}px;text-align:center;flex-shrink:0;">
+              <div style="height:${unifiedSigDims.slotHeightPx}px;"></div>
+              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;">
+                ${escapeHtml(counterpartySigLabel)}
               </div>
             </div>
             ${authorizedRowCellHtml}
@@ -584,9 +577,9 @@ export async function downloadConsolidatedInvoicePdf(params: {
       pageEl.innerHTML = `
         <div>
           ${headerHtml}
-          <table style="width:100%;border-collapse:collapse;border:1px solid #CBD5E1;font-size:12px;">
+          <table style="width:100%;border-collapse:collapse;border:1px solid ${palette.border};font-size:12px;">
             <thead>
-              <tr style="background:#0D6E30;color:#FFFFFF;">
+              <tr style="${tableHeaderBgStyle}color:#FFFFFF;">
                 <th style="padding:9px 10px;text-align:center;font-weight:700;font-size:11px;letter-spacing:${isBn ? '0' : '0.04em'};width:44px;">${isBn ? 'ক্রমিক' : 'SL'}</th>
                 <th style="padding:9px 10px;text-align:left;font-weight:700;font-size:11px;letter-spacing:${isBn ? '0' : '0.04em'};">${isBn ? 'পণ্যের নাম' : 'Product Name'}</th>
                 <th style="padding:9px 10px;text-align:right;font-weight:700;font-size:11px;letter-spacing:${isBn ? '0' : '0.04em'};">${isBn ? 'পরিমাণ' : 'Quantity'}</th>
@@ -600,12 +593,11 @@ export async function downloadConsolidatedInvoicePdf(params: {
           </table>
           ${totalsHtml}
         </div>
-        ${signatureHtml}
         <div>
           ${counterPartySignatureHtml}
-          <div style="margin-top:14px;padding-top:12px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid ${palette.border};display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
             <div>
-              ${isBn ? 'কম্পিউটার জেনারেটেড ইনভয়েস' : 'Generated with Accounts EZ'}
+              ${escapeHtml(footerNoteText)}
             </div>
             <div style="font-variant-numeric:tabular-nums;">${
               isBn

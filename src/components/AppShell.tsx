@@ -5,6 +5,7 @@ import {
   BarChart3,
   Boxes,
   Building2,
+  ChevronRight,
   FileText,
   Languages,
   LayoutDashboard,
@@ -24,10 +25,10 @@ import {
   X,
 } from 'lucide-react';
 import type { BusinessWorkspaceSummary, Language, ModuleId } from '../types/ledger';
-import { localizeLedgerText } from '../utils/bilingualEngine';
+import { localizeLedgerText, resolveLocalizedRecordField } from '../utils/bilingualEngine';
 import { formatMonthLabel } from '../utils/dateDhaka';
 import { t } from '../utils/i18n';
-import { AccountsEZBannerLogo, AccountsEZSquareIcon } from './AccountsEZBrand';
+import { AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents } from './BrandDecoration';
 import { DismissibleOverlay } from './DismissibleOverlay';
@@ -35,6 +36,8 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface Props {
   businessName: string;
+  businessNameBn?: string;
+  businessLogoUrl?: string;
   userFullName: string;
   businesses?: BusinessWorkspaceSummary[];
   activeBusinessId?: string;
@@ -59,6 +62,8 @@ const SIDEBAR_COLLAPSE_KEY = 'aez_sidebar_collapsed';
 
 export const AppShell: React.FC<Props> = ({
   businessName,
+  businessNameBn,
+  businessLogoUrl,
   userFullName,
   businesses = [],
   activeBusinessId,
@@ -137,6 +142,12 @@ export const AppShell: React.FC<Props> = ({
     ? 'সাইডবার ছোট করুন (Ctrl+B)'
     : 'Collapse sidebar (Ctrl+B)';
 
+  const resolvedEntityName = businessName
+    ? resolveLocalizedRecordField(businessName, businessNameBn, lang, 'business')
+    : t('appName', lang);
+  const activeNavLabel =
+    navItems.find((n) => n.id === activeModule)?.label || t('appName', lang);
+
   return (
     <div className="print-shell min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex">
       {/* Desktop Sidebar */}
@@ -158,15 +169,25 @@ export const AppShell: React.FC<Props> = ({
             }`}
           >
             <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'justify-center' : 'gap-2.5'}`}>
-              <AccountsEZSquareIcon
-                size={36}
-                alt={t('appName', lang)}
-                className="border border-[var(--border-hairline)] shadow-xs shrink-0"
-              />
+              {businessLogoUrl ? (
+                <img
+                  src={businessLogoUrl}
+                  alt={businessName ? resolveLocalizedRecordField(businessName, businessNameBn, lang, 'business') : t('appName', lang)}
+                  className="w-9 h-9 rounded-lg object-contain border border-[var(--border-hairline)] bg-white p-0.5 shadow-xs shrink-0"
+                />
+              ) : (
+                <AccountsEZSquareIcon
+                  size={36}
+                  alt={t('appName', lang)}
+                  className="border border-[var(--border-hairline)] shadow-xs shrink-0"
+                />
+              )}
               {!sidebarCollapsed && (
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-[var(--text-primary)] truncate">
-                    {businessName ? localizeLedgerText(businessName, lang, 'business') : t('appName', lang)}
+                    {businessName
+                      ? resolveLocalizedRecordField(businessName, businessNameBn, lang, 'business')
+                      : t('appName', lang)}
                   </div>
                   <div className="text-xs text-[var(--text-muted)] truncate">
                     {localizeLedgerText(userFullName, lang, 'person')}
@@ -303,25 +324,52 @@ export const AppShell: React.FC<Props> = ({
             variant="header-swoosh"
             className="hidden lg:block absolute right-6 -bottom-1 w-80 h-7 text-[var(--accent)] opacity-15"
           />
-          {/* Line 1: Logo + Active Page Title (e.g. Dashboard) */}
-          <div className="relative flex items-center gap-2.5 min-w-0">
+          {/* Line 1: Entity Logo + Entity Name, then Folder/Section Title (e.g. Dashboard, Cash Balance) */}
+          <div className="relative flex items-center gap-2 sm:gap-2.5 min-w-0 lg:flex-1">
             <BrandBrushstroke
               variant="header-swoosh"
-              className="lg:hidden absolute -right-4 -bottom-2 w-44 sm:w-60 h-6 text-[var(--accent)] opacity-90"
+              className="lg:hidden absolute -right-4 -bottom-2 w-44 sm:w-60 h-6 text-[var(--accent)] opacity-20"
             />
             <button
               type="button"
+              data-testid="topbar-entity-link"
               onClick={() => onNavigate('dashboard')}
-              className="relative z-10 rounded-lg flex items-center justify-center shrink-0 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              aria-label={`${t('appName', lang)} — ${t('dashboard', lang)}`}
+              className="relative z-10 rounded-lg inline-flex items-center gap-2 min-w-0 max-w-[58%] sm:max-w-[55%] lg:max-w-none shrink cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              aria-label={`${resolvedEntityName} — ${t('dashboard', lang)}`}
+              title={resolvedEntityName}
             >
-              <AccountsEZBannerLogo
-                className="h-[42px] sm:h-[46px] lg:h-[48px] w-auto"
-                alt={t('appName', lang)}
-              />
+              {businessLogoUrl ? (
+                <img
+                  data-testid="topbar-entity-logo"
+                  src={businessLogoUrl}
+                  alt={resolvedEntityName}
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-contain border border-[var(--border-hairline)] bg-white p-0.5 shadow-xs shrink-0"
+                />
+              ) : (
+                <span data-testid="topbar-entity-logo-fallback" className="inline-flex shrink-0">
+                  <AccountsEZSquareIcon
+                    size={34}
+                    alt={resolvedEntityName}
+                    className="border border-[var(--border-hairline)] shadow-xs shrink-0"
+                  />
+                </span>
+              )}
+              <span
+                data-testid="topbar-entity-name"
+                className="text-xs sm:text-base font-extrabold text-[var(--text-primary)] tracking-tight truncate"
+              >
+                {resolvedEntityName}
+              </span>
             </button>
-            <h1 className="relative z-10 flex-1 min-w-0 text-sm sm:text-lg font-bold text-[var(--text-primary)] tracking-tight truncate">
-              {navItems.find((n) => n.id === activeModule)?.label || t('appName', lang)}
+            <ChevronRight
+              aria-hidden="true"
+              className="relative z-10 w-3.5 h-3.5 sm:w-4 sm:h-4 text-[var(--text-muted)] shrink-0"
+            />
+            <h1
+              data-testid="topbar-section-title"
+              className="relative z-10 min-w-0 text-xs sm:text-base font-bold text-[var(--accent-ink)] tracking-tight truncate"
+            >
+              {activeNavLabel}
             </h1>
           </div>
 
@@ -479,7 +527,9 @@ export const AppShell: React.FC<Props> = ({
                   )}
                 </div>
                 <div className="text-base font-bold text-[var(--text-primary)] truncate">
-                  {businessName ? localizeLedgerText(businessName, lang, 'business') : t('appName', lang)}
+                  {businessName
+                    ? resolveLocalizedRecordField(businessName, businessNameBn, lang, 'business')
+                    : t('appName', lang)}
                 </div>
                 <div className="text-xs text-[var(--text-muted)] truncate">
                   {localizeLedgerText(userFullName, lang, 'person')}
