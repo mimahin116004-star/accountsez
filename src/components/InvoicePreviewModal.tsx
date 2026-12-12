@@ -3,6 +3,8 @@ import {
   Check,
   Edit2,
   FileDown,
+  Image as ImageIcon,
+  Plus,
   Printer,
   Trash2,
   Upload,
@@ -12,6 +14,7 @@ import {
 } from 'lucide-react';
 import type {
   BusinessProfile,
+  ExtraSignatureBlank,
   Language,
   PartyAddressType,
   PaymentAllocation,
@@ -30,16 +33,18 @@ import {
   DEFAULT_IMAGE_SCALE,
   DEFAULT_PDF_ZOOM,
   getScaledLogoDimensions,
-  getUnifiedSignatureSlotDimensions,
+  getSignatureRowLayout,
   MAX_IMAGE_SCALE,
   MAX_PDF_ZOOM,
   MIN_IMAGE_SCALE,
   MIN_PDF_ZOOM,
   PDF_ZOOM_STEP,
   processImageUpload,
+  sanitizeImageDataUrl,
 } from '../utils/imageAssets';
 import type { ConsolidatedInvoice } from '../utils/invoice';
 import { resolvePdfThemePalette } from '../utils/themeStudio';
+import { getFontStyleStack, normalizeFontStyle } from '../utils/typography';
 import { getUnitDisplayLabel } from '../utils/units';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DismissibleOverlay } from './DismissibleOverlay';
@@ -79,6 +84,7 @@ type EditSection =
   | 'customNote'
   | 'counterpartySig'
   | 'authorizedSig'
+  | 'extraSig'
   | 'footer'
   | null;
 
@@ -100,6 +106,7 @@ interface Props {
   onUpdateBusinessProfile?: (patch: Partial<BusinessProfile>) => void;
   onUpdateInvoiceNumber?: (groupKey: string, nextInvoiceNumber: string) => void;
   onUpdateInvoiceNote?: (groupKey: string, customNote: string) => void;
+  onUpdateInvoiceImage?: (groupKey: string, customImageDataUrl: string | undefined) => void;
   onSaveInlineInvoiceEdit?: (
     payload: InlineInvoiceEditPayload
   ) => { ok: boolean; error?: string };
@@ -147,6 +154,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   onUpdateBusinessProfile,
   onUpdateInvoiceNumber,
   onUpdateInvoiceNote,
+  onUpdateInvoiceImage,
   onSaveInlineInvoiceEdit,
   onClose,
 }) => {
@@ -215,9 +223,16 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     expectedDate: '',
   });
   const [sigCaptionDraft, setSigCaptionDraft] = useState('');
+  const [editingExtraSigId, setEditingExtraSigId] = useState<string | null>(null);
   const [footerDraft, setFooterDraft] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
-  const [confirmRemoveAsset, setConfirmRemoveAsset] = useState<'logo' | 'signature' | null>(null);
+  const [confirmRemoveAsset, setConfirmRemoveAsset] = useState<
+    | 'logo'
+    | 'signature'
+    | 'customImage'
+    | { kind: 'extraSig'; id: string; label: string }
+    | null
+  >(null);
 
   useEffect(() => {
     setLogoScale(clampImageScale(businessProfile.logoScale));
@@ -263,6 +278,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     logoScale,
     signatureScale,
     businessProfile.logoPngDataUrl,
+    businessProfile.extraSignatureBlanks?.length,
     activeEdit,
   ]);
 
@@ -368,6 +384,19 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     onUpdateBusinessProfile({ logoPngDataUrl: res.dataUrl });
   };
 
+  const handleCustomImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onUpdateInvoiceImage) return;
+    setUploadErr('');
+    const res = await processImageUpload(file, { maxWidth: 640, maxHeight: 320 });
+    if (!res.ok) {
+      setUploadErr(isBn ? res.errorBn : res.errorEn);
+      return;
+    }
+    onUpdateInvoiceImage(invoice.groupKey, res.dataUrl);
+  };
+
   const commitLogoScale = (next: number) => {
     const clamped = clampImageScale(next);
     setLogoScale(clamped);
@@ -380,9 +409,56 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     onChangeSignatureScale?.(clamped);
   };
 
+  const extraSignatureBlanks: ExtraSignatureBlank[] =
+    businessProfile.extraSignatureBlanks || [];
+  const activeCustomImage = sanitizeImageDataUrl(invoice.customImageDataUrl);
+  const activeFontFamily = getFontStyleStack(normalizeFontStyle(businessProfile.fontStyle));
+
   const effectiveScale = Math.round(fitScale * zoomFactor * 1000) / 1000;
   const logoDims = getScaledLogoDimensions(logoScale);
-  const unifiedSigDims = getUnifiedSignatureSlotDimensions(signatureScale);
+  const unifiedSigDims = getSignatureRowLayout(
+    signatureScale,
+    2 + extraSignatureBlanks.length
+  );
+
+  const handleAddSignatureBlank = () => {
+    if (!onUpdateBusinessProfile || extraSignatureBlanks.length >= 3) return;
+    const nextIdx = extraSignatureBlanks.length + 1;
+    const newBlank: ExtraSignatureBlank = {
+      id: `sig-${Date.now().toString(36)}-${nextIdx}`,
+      label: `Checked / Witness ${nextIdx}`,
+      labelBn: `যাচাইকারীর স্বাক্ষর ${toBanglaDigits(String(nextIdx))}`,
+    };
+    onUpdateBusinessProfile({
+      extraSignatureBlanks: [...extraSignatureBlanks, newBlank],
+    });
+  };
+
+  const saveExtraSigLabelEdit = (blankId: string) => {
+    if (!onUpdateBusinessProfile) {
+      setActiveEdit(null);
+      setEditingExtraSigId(null);
+      return;
+    }
+    const trimmed = sigCaptionDraft.trim();
+    const updated = extraSignatureBlanks.map((slot) => {
+      if (slot.id !== blankId) return slot;
+      if (isBn) {
+        return {
+          ...slot,
+          labelBn: trimmed || undefined,
+          label: slot.label || trimmed || 'Witness Signature',
+        };
+      }
+      return {
+        ...slot,
+        label: trimmed || slot.label || 'Witness Signature',
+      };
+    });
+    onUpdateBusinessProfile({ extraSignatureBlanks: updated });
+    setActiveEdit(null);
+    setEditingExtraSigId(null);
+  };
 
   const pdfPalette = resolvePdfThemePalette(businessProfile);
   const entityInfo = resolveBusinessEntityInfo(businessProfile, lang);
@@ -1188,6 +1264,28 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                 {isBn ? 'আকার রিসেট' : 'Reset Sizes'}
               </button>
             )}
+
+            {onUpdateBusinessProfile && (
+              <button
+                type="button"
+                data-testid="invoice-add-signature-blank-btn"
+                onClick={handleAddSignatureBlank}
+                disabled={extraSignatureBlanks.length >= 3}
+                title={
+                  extraSignatureBlanks.length >= 3
+                    ? isBn
+                      ? 'সর্বোচ্চ ৩টি অতিরিক্ত স্বাক্ষর স্থান যোগ করা যায়'
+                      : 'Maximum 3 extra signature blanks can fit on one row'
+                    : isBn
+                    ? 'একই লাইনে আরেকটি ফাঁকা স্বাক্ষর স্থান যোগ করুন'
+                    : 'Add another blank signature slot on the same row'
+                }
+                className="px-2.5 py-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-[11px] font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>{isBn ? 'স্বাক্ষর স্থান' : 'Signature Blank'}</span>
+              </button>
+            )}
           </div>
 
           <span className="text-[11px] text-[var(--text-muted)]">
@@ -1223,7 +1321,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               data-testid="invoice-preview-sheet"
               className="aez-invoice-print-sheet relative w-[794px] min-h-[1060px] bg-white text-slate-900 border border-slate-200 shadow-lg px-11 pt-9 pb-10 flex flex-col justify-between select-text"
               style={{
-                fontFamily: "'Plus Jakarta Sans', 'Hind Siliguri', system-ui, sans-serif",
+                fontFamily: activeFontFamily,
                 transform: `scale(${effectiveScale})`,
                 transformOrigin: 'top left',
               }}
@@ -2062,7 +2160,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* 8. Writable Blank-Space Custom Notes Box */}
+                {/* 8. Blank-Space Custom Notes & Image Box */}
                 <div
                   data-testid="invoice-section-custom-note"
                   onClick={() => {
@@ -2070,24 +2168,61 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                   }}
                   title={
                     isBn
-                      ? 'এই ফাঁকা স্থানে অতিরিক্ত নোট বা মন্তব্য লিখতে ক্লিক করুন'
-                      : 'Click to write notes or remarks in this blank area'
+                      ? 'এই ফাঁকা স্থানে অতিরিক্ত নোট লিখতে বা ছবি যোগ করতে ক্লিক করুন'
+                      : 'Click to write notes or upload an image in this blank area'
                   }
                   className={`mt-5 ${
-                    !invoice.customNote?.trim() && activeEdit !== 'customNote' ? 'no-print print:hidden' : ''
+                    !invoice.customNote?.trim() && !activeCustomImage && activeEdit !== 'customNote'
+                      ? 'no-print print:hidden'
+                      : ''
                   } ${sectionInteractiveClass('customNote')}`}
                 >
                   {activeEdit === 'customNote' ? (
                     <div
-                      className="border rounded-lg p-3 bg-white space-y-2"
+                      className="border rounded-lg p-3 bg-white space-y-2.5"
                       style={{ borderColor: pdfPalette.border }}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <div
-                        className="text-[10px] font-bold uppercase tracking-wider"
-                        style={{ color: pdfPalette.accentInk }}
-                      >
-                        {isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div
+                          className="text-[10px] font-bold uppercase tracking-wider"
+                          style={{ color: pdfPalette.accentInk }}
+                        >
+                          {isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+                        </div>
+                        {onUpdateInvoiceImage && (
+                          <div className="no-print flex items-center gap-1.5">
+                            <label className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer">
+                              <ImageIcon className="w-3 h-3" />
+                              <span>
+                                {activeCustomImage
+                                  ? isBn
+                                    ? 'ছবি বদলান'
+                                    : 'Replace Image'
+                                  : isBn
+                                  ? 'ছবি যোগ করুন'
+                                  : 'Upload Image'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                data-testid="invoice-blank-image-input"
+                                onChange={handleCustomImageUpload}
+                                className="sr-only"
+                              />
+                            </label>
+                            {activeCustomImage && (
+                              <button
+                                type="button"
+                                data-testid="invoice-blank-image-remove-btn"
+                                onClick={() => setConfirmRemoveAsset('customImage')}
+                                className="px-2 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer"
+                              >
+                                {isBn ? 'ছবি সরান' : 'Remove Image'}
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                       <textarea
                         rows={3}
@@ -2101,6 +2236,16 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                         }
                         className="w-full px-2.5 py-2 rounded border border-slate-300 text-xs text-slate-800 resize-y"
                       />
+                      {activeCustomImage && (
+                        <div className="pt-1 flex justify-center border border-slate-200 rounded-lg p-2 bg-slate-50/50">
+                          <img
+                            src={activeCustomImage}
+                            alt={isBn ? 'ইনভয়েস সংযুক্ত ছবি' : 'Invoice attachment'}
+                            data-testid="invoice-blank-space-image"
+                            className="max-h-[150px] max-w-full object-contain rounded"
+                          />
+                        </div>
+                      )}
                       {inlineBar(
                         saveCustomNoteEdit,
                         noteDraft.trim() ? (
@@ -2114,48 +2259,117 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                         ) : undefined
                       )}
                     </div>
-                  ) : invoice.customNote?.trim() ? (
+                  ) : invoice.customNote?.trim() || activeCustomImage ? (
                     <div
                       className="border rounded-lg overflow-hidden bg-white"
                       style={{ borderColor: pdfPalette.border }}
                     >
                       <div
-                        className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider border-b"
+                        className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider border-b flex items-center justify-between gap-2"
                         style={{
                           color: pdfPalette.accentInk,
                           backgroundColor: pdfPalette.subtleBg,
                           borderColor: pdfPalette.border,
                         }}
                       >
-                        {isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+                        <span>{isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}</span>
+                        {onUpdateInvoiceImage && (
+                          <span
+                            className="no-print flex items-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <label className="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal">
+                              <ImageIcon className="w-2.5 h-2.5" />
+                              <span>
+                                {activeCustomImage
+                                  ? isBn
+                                    ? 'ছবি বদলান'
+                                    : 'Change Image'
+                                  : isBn
+                                  ? 'ছবি যোগ করুন'
+                                  : 'Add Image'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                data-testid="invoice-blank-image-input"
+                                onChange={handleCustomImageUpload}
+                                className="sr-only"
+                              />
+                            </label>
+                            {activeCustomImage && (
+                              <button
+                                type="button"
+                                data-testid="invoice-blank-image-remove-btn"
+                                onClick={() => setConfirmRemoveAsset('customImage')}
+                                className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer normal-case tracking-normal"
+                              >
+                                {isBn ? 'সরান' : 'Remove'}
+                              </button>
+                            )}
+                          </span>
+                        )}
                       </div>
-                      <div className="px-3 py-2.5 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed min-h-[44px]">
-                        {invoice.customNote.trim()}
+                      <div className="px-3 py-2.5 text-xs text-slate-800 space-y-2.5">
+                        {invoice.customNote?.trim() && (
+                          <div className="whitespace-pre-wrap leading-relaxed min-h-[32px]">
+                            {invoice.customNote.trim()}
+                          </div>
+                        )}
+                        {activeCustomImage && (
+                          <div className="flex justify-center">
+                            <img
+                              src={activeCustomImage}
+                              alt={isBn ? 'ইনভয়েস সংযুক্ত ছবি' : 'Invoice attachment'}
+                              data-testid="invoice-blank-space-image"
+                              className="max-h-[150px] max-w-full object-contain rounded"
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
                   ) : (
                     <div
-                      className="border border-dashed rounded-lg px-3 py-3 text-xs text-slate-400 hover:text-slate-600 transition-colors"
+                      className="border border-dashed rounded-lg px-3 py-3 text-xs text-slate-400 hover:text-slate-600 transition-colors flex flex-wrap items-center justify-between gap-2"
                       style={{ borderColor: pdfPalette.border, backgroundColor: '#FAFCFF' }}
                     >
-                      <div className="text-[10px] font-bold uppercase tracking-wider mb-0.5" style={{ color: pdfPalette.accentInk }}>
-                        {isBn ? 'অতিরিক্ত নোট / মন্তব্য (ফাঁকা বক্স)' : 'NOTES / REMARKS (WRITABLE BOX)'}
-                      </div>
                       <div>
-                        {isBn
-                          ? 'এই ফাঁকা স্থানে নোট, শর্ত বা বিশেষ মন্তব্য লিখতে ক্লিক করুন...'
-                          : 'Click to write notes, terms, or remarks in this blank PDF space...'}
+                        <div className="text-[10px] font-bold uppercase tracking-wider mb-0.5" style={{ color: pdfPalette.accentInk }}>
+                          {isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+                        </div>
+                        <div>
+                          {isBn
+                            ? 'এই ফাঁকা স্থানে নোট লিখতে ক্লিক করুন বা ছবি যোগ করুন...'
+                            : 'Click to write notes or upload an image in this blank PDF space...'}
+                        </div>
                       </div>
+                      {onUpdateInvoiceImage && (
+                        <label
+                          onClick={(e) => e.stopPropagation()}
+                          className="no-print px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          <span>{isBn ? 'ছবি আপলোড' : 'Upload Image'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            data-testid="invoice-blank-image-input"
+                            onChange={handleCustomImageUpload}
+                            className="sr-only"
+                          />
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Last-Line Fixed Same-Row Signatures & Footer (Locked on Last Line, Same-Volume Scaling) */}
-              <div className="mt-10 space-y-5">
+              {/* Signatures Raised One Line Above Footer Border (All Slots Fixed Same Horizontal Row) */}
+              <div className="mt-6">
                 <div
                   data-testid="invoice-signature-row"
-                  className="flex justify-between items-end gap-6"
+                  style={{ gap: `${unifiedSigDims.gapPx}px` }}
+                  className="flex flex-nowrap justify-between items-end mb-9"
                 >
                   {/* Counterparty Signature Slot (Left, Fixed Same Row, Unified Scale) */}
                   <div
@@ -2190,7 +2404,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                       <>
                         <div style={{ height: `${unifiedSigDims.slotHeightPx}px` }} />
                         <div
-                          className="pt-1 border-t border-slate-400 font-semibold text-slate-700 whitespace-nowrap"
+                          className="pt-1 border-t border-slate-400 font-semibold text-slate-700 whitespace-nowrap truncate"
                           style={{ fontSize: `${unifiedSigDims.labelFontSizePx}px` }}
                         >
                           {counterpartySigLabel}
@@ -2198,6 +2412,102 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                       </>
                     )}
                   </div>
+
+                  {/* Optional Extra Signature Blank Slots on the Exact Same Row */}
+                  {extraSignatureBlanks.map((slot) => {
+                    const slotLabel = isBn
+                      ? slot.labelBn?.trim() || slot.label
+                      : slot.label;
+                    const isEditingThis =
+                      activeEdit === 'extraSig' && editingExtraSigId === slot.id;
+                    return (
+                      <div
+                        key={slot.id}
+                        data-testid={`invoice-extra-signature-${slot.id}`}
+                        onClick={() => {
+                          if (!isEditingThis) {
+                            setSigCaptionDraft(slotLabel);
+                            setEditingExtraSigId(slot.id);
+                            setActiveEdit('extraSig');
+                            setInlineErr('');
+                          }
+                        }}
+                        title={
+                          isBn
+                            ? 'স্বাক্ষরের শিরোনাম সম্পাদনা বা সরাতে ক্লিক করুন'
+                            : 'Click to edit or remove this signature blank'
+                        }
+                        style={{ width: `${unifiedSigDims.slotWidthPx}px` }}
+                        className={`group relative text-center shrink-0 p-1 -m-1 ${
+                          isEditingThis
+                            ? 'ring-2 ring-[var(--accent)] rounded-lg'
+                            : 'cursor-pointer rounded-lg transition-shadow hover:ring-2 hover:ring-[var(--accent)]/40'
+                        }`}
+                      >
+                        {isEditingThis ? (
+                          <div
+                            className="space-y-1.5 text-left bg-white p-1.5 rounded border border-slate-200"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="text"
+                              data-testid="invoice-inline-extra-sig-label"
+                              value={sigCaptionDraft}
+                              onChange={(e) => setSigCaptionDraft(e.target.value)}
+                              className="w-full px-1.5 py-1 rounded border border-slate-300 text-xs font-semibold text-center"
+                            />
+                            {inlineBar(
+                              () => saveExtraSigLabelEdit(slot.id),
+                              onUpdateBusinessProfile ? (
+                                <button
+                                  type="button"
+                                  data-testid="invoice-extra-sig-remove-btn"
+                                  onClick={() =>
+                                    setConfirmRemoveAsset({
+                                      kind: 'extraSig',
+                                      id: slot.id,
+                                      label: slotLabel,
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer"
+                                >
+                                  {isBn ? 'সরান' : 'Remove'}
+                                </button>
+                              ) : undefined
+                            )}
+                          </div>
+                        ) : (
+                          <>
+                            {onUpdateBusinessProfile && (
+                              <button
+                                type="button"
+                                data-testid={`invoice-extra-sig-quick-remove-${slot.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmRemoveAsset({
+                                    kind: 'extraSig',
+                                    id: slot.id,
+                                    label: slotLabel,
+                                  });
+                                }}
+                                aria-label={isBn ? 'স্বাক্ষর স্থান সরান' : 'Remove signature blank'}
+                                className="no-print opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-red-50 border border-red-200 text-red-700 flex items-center justify-center cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                            <div style={{ height: `${unifiedSigDims.slotHeightPx}px` }} />
+                            <div
+                              className="pt-1 border-t border-slate-400 font-semibold text-slate-700 whitespace-nowrap truncate"
+                              style={{ fontSize: `${unifiedSigDims.labelFontSizePx}px` }}
+                            >
+                              {slotLabel}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
 
                   {/* Authorized Signature Slot (Right, Fixed Same Row, Unified Scale) */}
                   <div
@@ -2280,7 +2590,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                           )}
                         </div>
                         <div
-                          className="pt-1 border-t border-slate-400 font-semibold text-slate-700 whitespace-nowrap"
+                          className="pt-1 border-t border-slate-400 font-semibold text-slate-700 whitespace-nowrap truncate"
                           style={{ fontSize: `${unifiedSigDims.labelFontSizePx}px` }}
                         >
                           {authorizedSigLabel}
@@ -2335,9 +2645,19 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             ? isBn
               ? 'আপনি কি আপনার প্রতিষ্ঠানের লোগো সরাতে চান?'
               : 'Are you sure you want to remove the business logo?'
-            : isBn
-            ? 'আপনি কি অনুমোদিত স্বাক্ষরের ছবি সরাতে চান?'
-            : 'Are you sure you want to remove the authorized signature image?'
+            : confirmRemoveAsset === 'signature'
+            ? isBn
+              ? 'আপনি কি অনুমোদিত স্বাক্ষরের ছবি সরাতে চান?'
+              : 'Are you sure you want to remove the authorized signature image?'
+            : confirmRemoveAsset === 'customImage'
+            ? isBn
+              ? 'আপনি কি ইনভয়েসের ফাঁকা অংশের ছবিটি মুছে ফেলতে চান?'
+              : 'Are you sure you want to remove the image from the blank space of this PDF?'
+            : typeof confirmRemoveAsset === 'object' && confirmRemoveAsset !== null
+            ? isBn
+              ? `আপনি কি "${confirmRemoveAsset.label}" স্বাক্ষর স্থানটি মুছে ফেলতে চান?`
+              : `Are you sure you want to remove the "${confirmRemoveAsset.label}" signature blank?`
+            : ''
         }
         onCancel={() => setConfirmRemoveAsset(null)}
         onConfirm={() => {
@@ -2345,6 +2665,17 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             onUpdateBusinessProfile?.({ logoPngDataUrl: undefined });
           } else if (confirmRemoveAsset === 'signature') {
             onUpdateBusinessProfile?.({ signaturePngDataUrl: undefined });
+          } else if (confirmRemoveAsset === 'customImage') {
+            onUpdateInvoiceImage?.(invoice.groupKey, undefined);
+          } else if (typeof confirmRemoveAsset === 'object' && confirmRemoveAsset !== null) {
+            const targetId = confirmRemoveAsset.id;
+            onUpdateBusinessProfile?.({
+              extraSignatureBlanks: extraSignatureBlanks.filter((s) => s.id !== targetId),
+            });
+            if (editingExtraSigId === targetId) {
+              setEditingExtraSigId(null);
+              setActiveEdit(null);
+            }
           }
           setConfirmRemoveAsset(null);
         }}

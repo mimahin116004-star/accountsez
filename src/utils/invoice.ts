@@ -57,6 +57,7 @@ export interface ConsolidatedInvoice {
   revisionCount?: number;
   isRevised?: boolean;
   customNote?: string;
+  customImageDataUrl?: string;
 }
 
 export function normalizePartyKey(name: string): string {
@@ -266,6 +267,7 @@ export function buildConsolidatedInvoices(
         revisionCount: hashChanged ? storedRev + 1 : storedRev,
         isRevised: storedRev > 0 || hashChanged,
         ...(entry?.customNote ? { customNote: entry.customNote } : {}),
+        ...(entry?.customImageDataUrl ? { customImageDataUrl: entry.customImageDataUrl } : {}),
       });
     }
 
@@ -385,6 +387,7 @@ export function buildConsolidatedInvoices(
       revisionCount: hashChanged ? storedRev + 1 : storedRev,
       isRevised: storedRev > 0 || hashChanged,
       ...(entry?.customNote ? { customNote: entry.customNote } : {}),
+      ...(entry?.customImageDataUrl ? { customImageDataUrl: entry.customImageDataUrl } : {}),
     });
   }
 

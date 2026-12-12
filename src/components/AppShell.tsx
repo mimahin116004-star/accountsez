@@ -14,6 +14,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Receipt,
   RefreshCw,
   Settings,
   ShoppingCart,
@@ -121,6 +122,7 @@ export const AppShell: React.FC<Props> = ({
     { id: 'purchases', label: t('purchases', lang), icon: <ShoppingCart className="w-4 h-4 shrink-0" /> },
     { id: 'inventory', label: t('inventory', lang), icon: <Boxes className="w-4 h-4 shrink-0" /> },
     { id: 'cash', label: t('cashBalance', lang), icon: <Wallet className="w-4 h-4 shrink-0" /> },
+    { id: 'fixed-expenses', label: t('fixedExpenses', lang), icon: <Receipt className="w-4 h-4 shrink-0" /> },
     { id: 'daily-target', label: t('dailyTarget', lang), icon: <Target className="w-4 h-4 shrink-0" /> },
     { id: 'payables', label: t('payables', lang), icon: <ArrowUpRight className="w-4 h-4 shrink-0" /> },
     { id: 'receivables', label: t('receivables', lang), icon: <ArrowDownLeft className="w-4 h-4 shrink-0" /> },
@@ -486,7 +488,7 @@ export const AppShell: React.FC<Props> = ({
           type="button"
           onClick={() => setMoreOpen(true)}
           className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
-            ['inventory', 'daily-target', 'payables', 'receivables', 'parties', 'reports', 'settings'].includes(
+            ['inventory', 'fixed-expenses', 'daily-target', 'payables', 'receivables', 'parties', 'reports', 'settings'].includes(
               activeModule
             )
               ? 'text-[var(--accent)] font-semibold'

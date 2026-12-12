@@ -227,6 +227,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.aez-invoice-print-sheet .font-mono-num,
+.aez-report-print-sheet .font-mono-num,
+.print-container .font-mono-num {
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

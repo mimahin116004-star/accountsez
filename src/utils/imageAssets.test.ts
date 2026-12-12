@@ -7,6 +7,7 @@ import {
   DEFAULT_PDF_ZOOM,
   getScaledLogoDimensions,
   getScaledSignatureDimensions,
+  getSignatureRowLayout,
   getUnifiedSignatureSlotDimensions,
   isSupportedImageFile,
   MAX_IMAGE_DATA_URL_LENGTH,
@@ -103,4 +104,16 @@ test('clampPdfZoom enforces preview zoom bounds', () => {
   assert.equal(clampPdfZoom(0.1), MIN_PDF_ZOOM);
   assert.equal(clampPdfZoom(5), MAX_PDF_ZOOM);
   assert.equal(clampPdfZoom(1.375), 1.38);
+});
+
+test('getSignatureRowLayout keeps 2 to 5 signature blanks on one A4 horizontal row', () => {
+  for (const totalSlots of [2, 3, 4, 5]) {
+    const layout = getSignatureRowLayout(160, totalSlots);
+    const totalWidth =
+      layout.slotWidthPx * totalSlots + layout.gapPx * (totalSlots - 1);
+    assert.ok(
+      totalWidth <= 700,
+      `${totalSlots} signature slots (${totalWidth}px) must fit within single A4 printable row`
+    );
+  }
 });

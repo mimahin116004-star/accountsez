@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Edit2, Factory, FileDown, Plus, Store, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Edit2, Factory, FileDown, Plus, Store, Trash2, X } from 'lucide-react';
 import type {
   BusinessProfile,
   Language,
@@ -131,6 +131,7 @@ interface Props {
     nextGroupKey?: string
   ) => void;
   onUpdateInvoiceNote?: (groupKey: string, customNote: string) => void;
+  onUpdateInvoiceImage?: (groupKey: string, customImageDataUrl: string | undefined) => void;
   onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
   onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
@@ -153,6 +154,7 @@ export const PurchasesView: React.FC<Props> = ({
   onEnsureInvoiceRevision,
   onUpdateInvoiceNumber,
   onUpdateInvoiceNote,
+  onUpdateInvoiceImage,
   onUpdateProfilePatch,
   onUpdatePartyProfile,
 }) => {
@@ -193,10 +195,18 @@ export const PurchasesView: React.FC<Props> = ({
   const [lines, setLines] = useState<PurchaseLineDraft[]>(() => [
     makeLine(openNewProductOnEnter || ledger.products.length === 0),
   ]);
+  const [entryOpen, setEntryOpen] = useState(
+    () => Boolean(openNewProductOnEnter || targetProductGroup)
+  );
+  const [outOfStockOpen, setOutOfStockOpen] = useState(true);
+  const [calcPreviewOpen, setCalcPreviewOpen] = useState(true);
+  const [byProductOpen, setByProductOpen] = useState(false);
+  const [purchasesTableOpen, setPurchasesTableOpen] = useState(true);
   const [expectedPaymentDate, setExpectedPaymentDate] = useState('');
   const [payments, setPayments] = useState<PaymentAllocation>(() => emptyPaymentAllocation(mfsAccounts));
   const [error, setError] = useState<FormFieldError | null>(null);
   const reportError = (next: FormFieldError) => {
+    setEntryOpen(true);
     setError(next);
     scrollAndFocusField(next.fieldId);
   };
@@ -728,6 +738,7 @@ export const PurchasesView: React.FC<Props> = ({
   // Redirected from Inventory "Add New Product" -> activate New Goods entry and focus input
   useEffect(() => {
     if (!openNewProductOnEnter) return;
+    setEntryOpen(true);
     setEditingIds([]);
     setError(null);
     let targetIdx = 0;
@@ -882,10 +893,12 @@ export const PurchasesView: React.FC<Props> = ({
     setPayments(emptyPaymentAllocation(mfsAccounts));
     setBanglaWarnings({});
     setError(null);
+    setEntryOpen(false);
     onClearTargetProductGroup?.();
   };
 
   const handleEdit = (p: PurchaseTransaction) => {
+    setEntryOpen(true);
     const resolvedSource =
       p.supplySourceType ||
       knownSourceTypeMap.get(p.supplierName.trim().toLowerCase()) ||
@@ -974,6 +987,7 @@ export const PurchasesView: React.FC<Props> = ({
       .map((item) => ledger.purchases.find((p) => p.id === item.transactionId))
       .filter((p): p is PurchaseTransaction => Boolean(p));
     if (rows.length === 0) return;
+    setEntryOpen(true);
 
     const resolvedSource =
       invoice.supplySourceType ||
@@ -1625,6 +1639,7 @@ export const PurchasesView: React.FC<Props> = ({
   };
 
   const handleSelectOutOfStockForPurchase = (productId: string) => {
+    setEntryOpen(true);
     setLines((prev) => {
       if (prev.length === 0) {
         return [{ ...makeLine(false), productId }];
@@ -1647,7 +1662,13 @@ export const PurchasesView: React.FC<Props> = ({
           data-testid="purchase-out-of-stock-reminder"
           className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3.5 text-amber-950 space-y-2.5"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            data-testid="purchase-outofstock-collapse-toggle"
+            aria-expanded={outOfStockOpen}
+            onClick={() => setOutOfStockOpen((v) => !v)}
+            className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer"
+          >
             <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-900">
               <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
               <span>
@@ -1656,48 +1677,89 @@ export const PurchasesView: React.FC<Props> = ({
                   : `Out of Stock Reminder (${outOfStockProducts.length} item${outOfStockProducts.length === 1 ? '' : 's'} at 0 units)`}
               </span>
             </div>
-            <span className="text-[11px] font-medium text-amber-800">
-              {lang === 'bn'
-                ? 'ক্রয় করতে পণ্যে ক্লিক করুন বা সরাতে × চাপুন'
-                : 'Click an item to restock or × to dismiss'}
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-800">
+              <span>
+                {lang === 'bn'
+                  ? 'ক্রয় করতে পণ্যে ক্লিক করুন বা সরাতে × চাপুন'
+                  : 'Click an item to restock or × to dismiss'}
+              </span>
+              {outOfStockOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {outOfStockProducts.map((p) => (
-              <div
-                key={p.id}
-                data-testid={`out-of-stock-chip-${p.id}`}
-                className="inline-flex items-stretch rounded-lg border border-amber-300 bg-white overflow-hidden"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleSelectOutOfStockForPurchase(p.id)}
-                  className="min-h-[36px] px-3 py-1.5 hover:bg-amber-100/70 text-xs font-semibold text-amber-950 inline-flex items-center gap-2 cursor-pointer transition-colors"
+          </button>
+          {outOfStockOpen && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {outOfStockProducts.map((p) => (
+                <div
+                  key={p.id}
+                  data-testid={`out-of-stock-chip-${p.id}`}
+                  className="inline-flex items-stretch rounded-lg border border-amber-300 bg-white overflow-hidden"
                 >
-                  <span>{resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')}</span>
-                  <span className="font-mono-num text-[11px] text-red-700 font-bold">
-                    {formatNumber(0, lang)} {getUnitDisplayLabel(p.unit, lang)}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDismissOutOfStock(p.id)}
-                  aria-label={
-                    lang === 'bn'
-                      ? `${resolveLocalizedRecordField(p.name, p.nameBn, 'bn', 'product')} রিমাইন্ডার সরান`
-                      : `Dismiss ${resolveLocalizedRecordField(p.name, p.nameBn, 'en', 'product')} out of stock reminder`
-                  }
-                  title={lang === 'bn' ? 'রিমাইন্ডার সরান' : 'Dismiss reminder'}
-                  className="min-w-[34px] min-h-[36px] px-2 border-l border-amber-200 text-amber-700 hover:bg-red-50 hover:text-red-700 inline-flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectOutOfStockForPurchase(p.id)}
+                    className="min-h-[36px] px-3 py-1.5 hover:bg-amber-100/70 text-xs font-semibold text-amber-950 inline-flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <span>{resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')}</span>
+                    <span className="font-mono-num text-[11px] text-red-700 font-bold">
+                      {formatNumber(0, lang)} {getUnitDisplayLabel(p.unit, lang)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDismissOutOfStock(p.id)}
+                    aria-label={
+                      lang === 'bn'
+                        ? `${resolveLocalizedRecordField(p.name, p.nameBn, 'bn', 'product')} রিমাইন্ডার সরান`
+                        : `Dismiss ${resolveLocalizedRecordField(p.name, p.nameBn, 'en', 'product')} out of stock reminder`
+                    }
+                    title={lang === 'bn' ? 'রিমাইন্ডার সরান' : 'Dismiss reminder'}
+                    className="min-w-[34px] min-h-[36px] px-2 border-l border-amber-200 text-amber-700 hover:bg-red-50 hover:text-red-700 inline-flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
+      {!entryOpen ? (
+        <div className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
+          <CardBrushAccents corners="tr" tone="subtle" />
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              data-testid="purchases-entry-collapse-toggle"
+              aria-expanded={entryOpen}
+              onClick={() => setEntryOpen(true)}
+              className="aez-btn-brush min-h-[46px] px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer shadow-sm"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>{t('createPurchaseEntry', lang)}</span>
+              <ChevronDown className="w-4 h-4 shrink-0 opacity-85" />
+            </button>
+
+            <button
+              type="button"
+              disabled={generatingInvoiceKey !== null}
+              onClick={handleGenerateInvoiceClick}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-[var(--accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>{t('generateInvoice', lang)}</span>
+            </button>
+          </div>
+          {invoiceFeedback && (
+            <div
+              role="status"
+              className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)]/70 px-3.5 py-2 text-xs font-medium text-[var(--accent-ink)]"
+            >
+              {invoiceFeedback}
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <form
           onSubmit={handleSubmit}
@@ -1705,24 +1767,35 @@ export const PurchasesView: React.FC<Props> = ({
           className="aez-card-decorated xl:col-span-8 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5"
         >
           <CardBrushAccents corners="tr" tone="subtle" />
-          <div className="relative z-10 flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                {isEditing
-                  ? lang === 'bn' ? 'ক্রয় সম্পাদনা' : 'Edit Purchase'
-                  : t('purchases', lang)}
-              </h2>
-              <PageHeaderBrush />
-            </div>
-            {isEditing && (
-              <button
-                type="button"
-                onClick={resetForm}
-                className="text-xs font-medium text-[var(--text-secondary)] hover:underline cursor-pointer"
-              >
-                {t('cancel', lang)}
-              </button>
-            )}
+          <div className="relative z-10 flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-hairline)]">
+            <button
+              type="button"
+              data-testid="purchases-entry-collapse-toggle"
+              aria-expanded={entryOpen}
+              onClick={() => {
+                if (isEditing) resetForm();
+                else setEntryOpen(false);
+              }}
+              className="text-left inline-flex items-center gap-2 cursor-pointer group"
+            >
+              <Plus className="w-4 h-4 text-[var(--accent-ink)] shrink-0" />
+              <div>
+                <h2 className="text-lg font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-ink)] transition-colors">
+                  {isEditing
+                    ? lang === 'bn' ? 'ক্রয় সম্পাদনা' : 'Edit Purchase'
+                    : t('createPurchaseEntry', lang)}
+                </h2>
+                <PageHeaderBrush />
+              </div>
+              <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+            </button>
+            <button
+              type="button"
+              onClick={() => (isEditing ? resetForm() : setEntryOpen(false))}
+              className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+            >
+              {isEditing ? t('cancel', lang) : lang === 'bn' ? 'সংকুচিত করুন' : 'Collapse'}
+            </button>
           </div>
 
           <FormErrorBanner error={error} lang={lang} />
@@ -2305,95 +2378,136 @@ export const PurchasesView: React.FC<Props> = ({
           </div>
         </form>
 
-        {/* Live Purchase Preview */}
-        <div className="xl:col-span-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
-          <h3 className="text-sm font-bold text-[var(--text-primary)] pb-2 border-b border-[var(--border-hairline)]">
-            {lang === 'bn' ? 'স্বয়ংক্রিয় হিসাব (প্রিভিউ)' : 'Automatic Calculation Preview'}
-          </h3>
-          <dl className="space-y-2.5 text-xs">
-            <div className="flex justify-between gap-2">
-              <dt className="text-[var(--text-secondary)]">
-                {t('totalPurchasePrice', lang)} ({formatNumber(lines.length, lang)} {lang === 'bn' ? 'টি পণ্য' : 'items'})
-              </dt>
-              <dd className="font-mono-num font-bold text-[var(--text-primary)]">
-                {formatBDT(grandTotal, lang)}
-              </dd>
-            </div>
-            {lineComputations.map((c, idx) => (
-              <div key={c.line.key} className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
-                {lines.length > 1 && (
-                  <div className="font-semibold text-[var(--text-primary)] truncate">
-                    #{formatNumber(idx + 1, lang)} · {c.selectedProduct?.name ? resolveLocalizedRecordField(c.selectedProduct.name, c.selectedProduct.nameBn, lang, 'product') : ''}
-                  </div>
-                )}
-                <div className="flex justify-between gap-2">
-                  <dt className="text-[var(--text-secondary)]">{t('purchasePricePerUnit', lang)}</dt>
-                  <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                    {formatBDT(c.unitCost, lang)}
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-[var(--text-secondary)]">{t('updatedStock', lang)}</dt>
-                  <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                    {formatNumber(c.newQty, lang)}{' '}
-                    {c.selectedProduct?.unit ? getUnitDisplayLabel(c.selectedProduct.unit, lang) : ''}
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-[var(--text-secondary)]">{t('updatedAvgCost', lang)}</dt>
-                  <dd className="font-mono-num font-bold text-[var(--accent-ink)]">
-                    {formatBDT(c.newAvgCost, lang)}
-                  </dd>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="text-[var(--text-secondary)]">{t('updatedStockValue', lang)}</dt>
-                  <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                    {formatBDT(c.newVal, lang)}
-                  </dd>
-                </div>
+        {/* Live Purchase Preview (Collapsible) */}
+        <div className="xl:col-span-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+          <button
+            type="button"
+            data-testid="purchases-calc-collapse-toggle"
+            aria-expanded={calcPreviewOpen}
+            onClick={() => setCalcPreviewOpen((v) => !v)}
+            className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer"
+          >
+            <span className="text-sm font-bold text-[var(--text-primary)]">
+              {lang === 'bn' ? 'স্বয়ংক্রিয় হিসাব (প্রিভিউ)' : 'Automatic Calculation Preview'}
+            </span>
+            <span className="inline-flex items-center gap-2 shrink-0 text-xs font-mono-num font-bold text-[var(--accent-ink)]">
+              {!calcPreviewOpen && <span>{formatBDT(grandTotal, lang)}</span>}
+              {calcPreviewOpen ? <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" /> : <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />}
+            </span>
+          </button>
+          {calcPreviewOpen && (
+            <dl className="px-5 pb-5 pt-3 border-t border-[var(--border-hairline)] space-y-2.5 text-xs">
+              <div className="flex justify-between gap-2">
+                <dt className="text-[var(--text-secondary)]">
+                  {t('totalPurchasePrice', lang)} ({formatNumber(lines.length, lang)} {lang === 'bn' ? 'টি পণ্য' : 'items'})
+                </dt>
+                <dd className="font-mono-num font-bold text-[var(--text-primary)]">
+                  {formatBDT(grandTotal, lang)}
+                </dd>
               </div>
-            ))}
-          </dl>
+              {lineComputations.map((c, idx) => (
+                <div key={c.line.key} className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
+                  {lines.length > 1 && (
+                    <div className="font-semibold text-[var(--text-primary)] truncate">
+                      #{formatNumber(idx + 1, lang)} · {c.selectedProduct?.name ? resolveLocalizedRecordField(c.selectedProduct.name, c.selectedProduct.nameBn, lang, 'product') : ''}
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[var(--text-secondary)]">{t('purchasePricePerUnit', lang)}</dt>
+                    <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                      {formatBDT(c.unitCost, lang)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[var(--text-secondary)]">{t('updatedStock', lang)}</dt>
+                    <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                      {formatNumber(c.newQty, lang)}{' '}
+                      {c.selectedProduct?.unit ? getUnitDisplayLabel(c.selectedProduct.unit, lang) : ''}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[var(--text-secondary)]">{t('updatedAvgCost', lang)}</dt>
+                    <dd className="font-mono-num font-bold text-[var(--accent-ink)]">
+                      {formatBDT(c.newAvgCost, lang)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[var(--text-secondary)]">{t('updatedStockValue', lang)}</dt>
+                    <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                      {formatBDT(c.newVal, lang)}
+                    </dd>
+                  </div>
+                </div>
+              ))}
+            </dl>
+          )}
         </div>
       </div>
+      )}
 
-      {/* Immediate By-Product Information */}
+      {/* Immediate By-Product Information (Collapsible) */}
       {summaryProd && summaryStock && (
-        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-          <h3 className="text-sm font-bold text-[var(--text-primary)] mb-3">
-            {t('byProductSummary', lang)} · {resolveLocalizedRecordField(summaryProd.name, summaryProd.nameBn, lang, 'product')}
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-            <div>
-              <div className="text-[var(--text-muted)]">{t('updatedStock', lang)}</div>
-              <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
-                {formatNumber(summaryStock.quantity, lang)} {getUnitDisplayLabel(summaryProd.unit, lang)}
+        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+          <button
+            type="button"
+            data-testid="purchases-byproduct-collapse-toggle"
+            aria-expanded={byProductOpen}
+            onClick={() => setByProductOpen((v) => !v)}
+            className="w-full px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer"
+          >
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('byProductSummary', lang)} · {resolveLocalizedRecordField(summaryProd.name, summaryProd.nameBn, lang, 'product')}
+            </h3>
+            <span className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="font-mono-num">
+                {formatNumber(summaryStock.quantity, lang)} {getUnitDisplayLabel(summaryProd.unit, lang)} · {formatBDT(summaryStock.avgCost, lang)}
+              </span>
+              {byProductOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </span>
+          </button>
+          {byProductOpen && (
+            <div className="px-5 pb-5 pt-3 border-t border-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div>
+                <div className="text-[var(--text-muted)]">{t('updatedStock', lang)}</div>
+                <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
+                  {formatNumber(summaryStock.quantity, lang)} {getUnitDisplayLabel(summaryProd.unit, lang)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--text-muted)]">{t('avgCostPerUnit', lang)}</div>
+                <div className="mt-1 text-base font-bold font-mono-num text-[var(--accent-ink)]">
+                  {formatBDT(summaryStock.avgCost, lang)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--text-muted)]">{t('totalStockValue', lang)}</div>
+                <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
+                  {formatBDT(summaryStock.totalValue, lang)}
+                </div>
               </div>
             </div>
-            <div>
-              <div className="text-[var(--text-muted)]">{t('avgCostPerUnit', lang)}</div>
-              <div className="mt-1 text-base font-bold font-mono-num text-[var(--accent-ink)]">
-                {formatBDT(summaryStock.avgCost, lang)}
-              </div>
-            </div>
-            <div>
-              <div className="text-[var(--text-muted)]">{t('totalStockValue', lang)}</div>
-              <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
-                {formatBDT(summaryStock.totalValue, lang)}
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Recorded Purchases Table */}
+      {/* Recorded Purchases Table (Collapsible) */}
       <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
-        <div className="px-5 py-4 border-b border-[var(--border-hairline)]">
+        <button
+          type="button"
+          data-testid="purchases-table-collapse-toggle"
+          aria-expanded={purchasesTableOpen}
+          onClick={() => setPurchasesTableOpen((v) => !v)}
+          className="w-full px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between text-left hover:bg-[var(--bg-subtle)]/40 transition-colors cursor-pointer"
+        >
           <h3 className="text-base font-bold text-[var(--text-primary)]">
             {lang === 'bn' ? 'ক্রয় তালিকা' : 'Recorded Purchases'} ({formatNumber(monthPurchases.length, lang)})
           </h3>
-        </div>
-        {monthPurchases.length === 0 ? (
+          <span className="inline-flex items-center gap-2 text-xs font-mono-num font-semibold text-[var(--text-secondary)]">
+            {!purchasesTableOpen && <span>{formatBDT(tableTotals.total, lang)}</span>}
+            {purchasesTableOpen ? <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" /> : <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />}
+          </span>
+        </button>
+        {purchasesTableOpen && (monthPurchases.length === 0 ? (
           <p className="p-6 text-sm text-[var(--text-muted)] text-center">
             {lang === 'bn' ? 'এই মাসে কোনো ক্রয় রেকর্ড করা হয়নি।' : 'No purchases recorded for this month yet.'}
           </p>
@@ -2562,7 +2676,7 @@ export const PurchasesView: React.FC<Props> = ({
               </tfoot>
             </table>
           </div>
-        )}
+        ))}
       </div>
 
       {profileSupplierName && (
@@ -2641,6 +2755,7 @@ export const PurchasesView: React.FC<Props> = ({
               : undefined
           }
           onUpdateInvoiceNote={onUpdateInvoiceNote}
+          onUpdateInvoiceImage={onUpdateInvoiceImage}
           onSaveInlineInvoiceEdit={(edit) =>
             handleSaveInlineInvoiceEdit(livePreviewInvoice, edit)
           }

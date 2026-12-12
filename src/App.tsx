@@ -8,6 +8,7 @@ import { CashBalanceView } from './components/CashBalanceView';
 import { DailyTargetView } from './components/DailyTargetView';
 import { DashboardView } from './components/DashboardView';
 import { InventoryView } from './components/InventoryView';
+import { MonthlyFixedExpenseView } from './components/MonthlyFixedExpenseView';
 import { PartiesDirectoryView } from './components/PartiesDirectoryView';
 import { CreditRecordPatch, PayablesReceivablesView } from './components/PayablesReceivablesView';
 import { PurchasesView } from './components/PurchasesView';
@@ -808,6 +809,7 @@ export default function App() {
           contentHash: existing?.contentHash,
           revisionCount: existing?.revisionCount ?? 0,
           ...(existing?.customNote ? { customNote: existing.customNote } : {}),
+          ...(existing?.customImageDataUrl ? { customImageDataUrl: existing.customImageDataUrl } : {}),
           updatedAt: nowIso,
         };
         return {
@@ -836,6 +838,35 @@ export default function App() {
           contentHash: existing?.contentHash,
           revisionCount: existing?.revisionCount ?? 0,
           ...(cleanNote ? { customNote: cleanNote } : {}),
+          ...(existing?.customImageDataUrl ? { customImageDataUrl: existing.customImageDataUrl } : {}),
+          updatedAt: nowIso,
+        };
+        return {
+          ...prev,
+          invoiceRegistry: {
+            ...base,
+            entries,
+          },
+        };
+      });
+    },
+    [mutateLedger]
+  );
+
+  const handleUpdateInvoiceImage = useCallback(
+    (groupKey: string, customImageDataUrl: string | undefined) => {
+      const nowIso = new Date().toISOString();
+      mutateLedger((prev) => {
+        const base = prev.invoiceRegistry || { salesSeq: 0, purchasesSeq: 0, entries: {} };
+        const entries = { ...(base.entries || {}) };
+        const existing = entries[groupKey];
+        entries[groupKey] = {
+          invoiceNumber: existing?.invoiceNumber || '',
+          createdAt: existing?.createdAt || nowIso,
+          contentHash: existing?.contentHash,
+          revisionCount: existing?.revisionCount ?? 0,
+          ...(existing?.customNote ? { customNote: existing.customNote } : {}),
+          ...(customImageDataUrl ? { customImageDataUrl } : {}),
           updatedAt: nowIso,
         };
         return {
@@ -1426,6 +1457,7 @@ export default function App() {
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
           onUpdateInvoiceNote={handleUpdateInvoiceNote}
+          onUpdateInvoiceImage={handleUpdateInvoiceImage}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onUpdatePartyProfile={handleUpdatePartyProfile}
           onSaveSales={(
@@ -1550,6 +1582,7 @@ export default function App() {
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
           onUpdateInvoiceNote={handleUpdateInvoiceNote}
+          onUpdateInvoiceImage={handleUpdateInvoiceImage}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onUpdatePartyProfile={handleUpdatePartyProfile}
           onDismissOutOfStockReminder={(productId: string) => {
@@ -1864,6 +1897,43 @@ export default function App() {
               adjId
             );
           }}
+          onAddTransfer={(tr: TransferRecord) => {
+            mutateLedger((prev) => ({
+              ...prev,
+              transfers: [...prev.transfers, tr],
+            }));
+          }}
+          onDeleteTransfer={(id: string) => {
+            const target = ledger.transfers.find((t) => t.id === id);
+            mutateLedger(
+              (prev) => ({
+                ...prev,
+                transfers: prev.transfers.filter((t) => t.id !== id),
+                auditLog: [
+                  ...prev.auditLog,
+                  {
+                    id: `aud_${Date.now()}`,
+                    timestamp: new Date().toISOString(),
+                    action: 'delete',
+                    entityType: 'Transfer',
+                    summary: `Deleted transfer (${target?.fromAccount || ''} -> ${target?.toAccount || ''} ${target?.amount || 0})`,
+                  },
+                ],
+              }),
+              id
+            );
+          }}
+        />
+      )}
+
+      {activeModule === 'fixed-expenses' && (
+        <MonthlyFixedExpenseView
+          ledger={ledger}
+          ledgerState={ledgerState}
+          monthSnapshot={monthSnapshot}
+          selectedMonth={monthSnapshot.monthKey}
+          lang={activeLang}
+          onNavigate={setActiveModule}
           onSaveExpense={(exp: ExpenseRecord, isEdit: boolean) => {
             mutateLedger((prev) => ({
               ...prev,
@@ -1929,32 +1999,6 @@ export default function App() {
               ...prev,
               profile: { ...prev.profile, expenseCategories: cats },
             }));
-          }}
-          onAddTransfer={(tr: TransferRecord) => {
-            mutateLedger((prev) => ({
-              ...prev,
-              transfers: [...prev.transfers, tr],
-            }));
-          }}
-          onDeleteTransfer={(id: string) => {
-            const target = ledger.transfers.find((t) => t.id === id);
-            mutateLedger(
-              (prev) => ({
-                ...prev,
-                transfers: prev.transfers.filter((t) => t.id !== id),
-                auditLog: [
-                  ...prev.auditLog,
-                  {
-                    id: `aud_${Date.now()}`,
-                    timestamp: new Date().toISOString(),
-                    action: 'delete',
-                    entityType: 'Transfer',
-                    summary: `Deleted transfer (${target?.fromAccount || ''} -> ${target?.toAccount || ''} ${target?.amount || 0})`,
-                  },
-                ],
-              }),
-              id
-            );
           }}
         />
       )}

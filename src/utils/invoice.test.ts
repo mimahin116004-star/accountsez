@@ -427,6 +427,45 @@ test('Attaches customNote from invoiceRegistry without forcing isRevised', () =>
   assert.equal(invWithNote.isRevised, false);
 });
 
+test('Attaches customImageDataUrl from invoiceRegistry without forcing isRevised', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.products = [
+    { id: 'p1', name: 'Steel Pipe', unit: 'Piece', createdAt: '2026-12-01T00:00:00Z' },
+  ];
+  ledger.sales = [
+    {
+      id: 's1',
+      customerName: 'Hasan',
+      date: '2026-12-06',
+      productId: 'p1',
+      quantity: 3,
+      totalPrice: 1500,
+      payments: { cash: 1500, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-12-06T08:00:00Z',
+      updatedAt: '2026-12-06T08:00:00Z',
+    },
+  ];
+  const baseInv = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  const hash = computeInvoiceContentHash(baseInv);
+  const recorded = recordInvoicePreviewOrExport(
+    ledger.invoiceRegistry,
+    'sale',
+    baseInv.groupKey,
+    hash
+  );
+  const sampleImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  recorded.registry.entries[baseInv.groupKey] = {
+    ...recorded.registry.entries[baseInv.groupKey],
+    customImageDataUrl: sampleImg,
+  };
+  ledger.invoiceRegistry = recorded.registry;
+
+  const invWithImage = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  assert.equal(invWithImage.customImageDataUrl, sampleImg);
+  assert.equal(invWithImage.isRevised, false);
+});
+
+
 
 
 

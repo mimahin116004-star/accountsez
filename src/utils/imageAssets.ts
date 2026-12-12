@@ -58,6 +58,33 @@ export function getUnifiedSignatureSlotDimensions(scale?: unknown): {
   };
 }
 
+export function getSignatureRowLayout(
+  scale?: unknown,
+  totalSlots = 2
+): {
+  slotWidthPx: number;
+  slotHeightPx: number;
+  imgMaxWidthPx: number;
+  imgMaxHeightPx: number;
+  labelFontSizePx: number;
+  gapPx: number;
+} {
+  const base = getUnifiedSignatureSlotDimensions(scale);
+  const count = Math.max(2, Math.round(Number(totalSlots) || 2));
+  const gapPx = count >= 4 ? 12 : count === 3 ? 16 : 24;
+  // A4 width (794px) minus horizontal page padding (~96px) leaves ~686px usable width
+  const maxPerSlot = Math.floor((686 - gapPx * (count - 1)) / count);
+  const slotWidthPx = Math.max(88, Math.min(base.slotWidthPx, maxPerSlot));
+  return {
+    slotWidthPx,
+    slotHeightPx: base.slotHeightPx,
+    imgMaxWidthPx: Math.max(36, slotWidthPx - 12),
+    imgMaxHeightPx: base.imgMaxHeightPx,
+    labelFontSizePx: base.labelFontSizePx,
+    gapPx,
+  };
+}
+
 export const DEFAULT_PDF_ZOOM = 1;
 export const MIN_PDF_ZOOM = 0.5;
 export const MAX_PDF_ZOOM = 2.25;

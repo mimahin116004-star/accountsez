@@ -52,6 +52,7 @@ export type ModuleId =
   | 'inventory'
   | 'parties'
   | 'cash'
+  | 'fixed-expenses'
   | 'daily-target'
   | 'payables'
   | 'receivables'
@@ -261,6 +262,12 @@ export interface CustomBilingualPair {
   bn: string;
 }
 
+export interface ExtraSignatureBlank {
+  id: string;
+  label: string;
+  labelBn?: string;
+}
+
 export interface BusinessProfile {
   businessName: string;
   businessNameBn?: string;
@@ -277,12 +284,14 @@ export interface BusinessProfile {
   authorizedSignatureLabelBn?: string;
   counterpartySignatureLabel?: string;
   counterpartySignatureLabelBn?: string;
+  extraSignatureBlanks?: ExtraSignatureBlank[];
   invoiceFooterNote?: string;
   invoiceFooterNoteBn?: string;
   reportFooterNote?: string;
   reportFooterNoteBn?: string;
   reportCustomNote?: string;
   reportCustomNoteBn?: string;
+  reportCustomImageDataUrl?: string;
   customBilingualPairs?: CustomBilingualPair[];
   mfsAccounts: MfsAccount[];
   language: Language;
@@ -307,6 +316,7 @@ export interface InvoiceRegistryEntry {
   revisionCount?: number;
   updatedAt?: string;
   customNote?: string;
+  customImageDataUrl?: string;
 }
 
 export interface InvoiceRegistry {

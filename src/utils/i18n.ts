@@ -59,6 +59,7 @@ const dict = {
     inventory: 'Inventory',
     parties: 'Potential Customer & Suppliers',
     cashBalance: 'Cash Balance',
+    fixedExpenses: 'Monthly Fixed Expense',
     dailyTarget: 'Daily Profit Target',
     payables: 'Accounts Payable',
     receivables: 'Accounts Receivable',
@@ -199,6 +200,8 @@ const dict = {
     entityAddressTick: 'Entity',
     homeAddressTick: 'Home',
     downloadPdf: 'Download Invoice PDF',
+    createSalesEntry: 'Create Sales Entry',
+    createPurchaseEntry: 'Create Purchase Entry',
   },
   bn: {
     appName: 'একাউন্টস ইজি',
@@ -209,6 +212,7 @@ const dict = {
     inventory: 'মজুদ পণ্য',
     parties: 'সম্ভাব্য ক্রেতা ও সরবরাহকারী',
     cashBalance: 'নগদ ও ব্যাংক ব্যালেন্স',
+    fixedExpenses: 'মাসিক স্থায়ী খরচ',
     dailyTarget: 'দৈনিক মুনাফার লক্ষ্য',
     payables: 'দেনা',
     receivables: 'পাওনা',
@@ -349,6 +353,8 @@ const dict = {
     entityAddressTick: 'প্রতিষ্ঠান',
     homeAddressTick: 'বাসা',
     downloadPdf: 'ইনভয়েস পিডিএফ ডাউনলোড',
+    createSalesEntry: 'বিক্রয় এন্ট্রি তৈরি করুন',
+    createPurchaseEntry: 'ক্রয় এন্ট্রি তৈরি করুন',
   },
 } as const;
 

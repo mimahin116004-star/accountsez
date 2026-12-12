@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Edit2, FileDown, Plus, Trash2 } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronUp, Edit2, FileDown, Plus, Trash2 } from 'lucide-react';
 import type {
   BusinessProfile,
   Language,
@@ -109,6 +109,7 @@ interface Props {
     nextGroupKey?: string
   ) => void;
   onUpdateInvoiceNote?: (groupKey: string, customNote: string) => void;
+  onUpdateInvoiceImage?: (groupKey: string, customImageDataUrl: string | undefined) => void;
   onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
   onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
@@ -126,6 +127,7 @@ export const SalesView: React.FC<Props> = ({
   onEnsureInvoiceRevision,
   onUpdateInvoiceNumber,
   onUpdateInvoiceNote,
+  onUpdateInvoiceImage,
   onUpdateProfilePatch,
   onUpdatePartyProfile,
 }) => {
@@ -180,10 +182,15 @@ export const SalesView: React.FC<Props> = ({
     const initialSellable = getSellableProducts(ledger, getDhakaToday());
     return [makeLine(initialSellable[0]?.id || '')];
   });
+  const [entryOpen, setEntryOpen] = useState(false);
+  const [calcPreviewOpen, setCalcPreviewOpen] = useState(true);
+  const [byProductOpen, setByProductOpen] = useState(false);
+  const [salesTableOpen, setSalesTableOpen] = useState(true);
   const [expectedCollectionDate, setExpectedCollectionDate] = useState('');
   const [payments, setPayments] = useState<PaymentAllocation>(() => emptyPaymentAllocation(mfsAccounts));
   const [error, setError] = useState<FormFieldError | null>(null);
   const reportError = (next: FormFieldError) => {
+    setEntryOpen(true);
     setError(next);
     scrollAndFocusField(next.fieldId);
   };
@@ -765,9 +772,11 @@ export const SalesView: React.FC<Props> = ({
     setPayments(emptyPaymentAllocation(mfsAccounts));
     setBanglaWarnings({});
     setError(null);
+    setEntryOpen(false);
   };
 
   const handleEdit = (sale: SaleTransaction) => {
+    setEntryOpen(true);
     const savedMatch = savedCustomerByKey.get(sale.customerName.trim().toLowerCase());
     const knownNameBn = sale.customerNameBn || savedMatch?.nameBn;
     const knownEntityBn = sale.customerEntityBn || savedMatch?.entityNameBn;
@@ -849,6 +858,7 @@ export const SalesView: React.FC<Props> = ({
       .map((item) => ledger.sales.find((s) => s.id === item.transactionId))
       .filter((s): s is SaleTransaction => Boolean(s));
     if (rows.length === 0) return;
+    setEntryOpen(true);
 
     const savedMatch = savedCustomerByKey.get(invoice.partyName.trim().toLowerCase());
     const knownNameBn = invoice.partyNameBn || savedMatch?.nameBn;
@@ -1386,6 +1396,41 @@ export const SalesView: React.FC<Props> = ({
             <span>{t('inventory', lang)}</span>
           </button>
         </div>
+      ) : !entryOpen ? (
+        <div className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-3">
+          <CardBrushAccents corners="tr" tone="subtle" />
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              data-testid="sales-entry-collapse-toggle"
+              aria-expanded={entryOpen}
+              onClick={() => setEntryOpen(true)}
+              className="aez-btn-brush min-h-[46px] px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-bold inline-flex items-center gap-2 cursor-pointer shadow-sm"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>{t('createSalesEntry', lang)}</span>
+              <ChevronDown className="w-4 h-4 shrink-0 opacity-85" />
+            </button>
+
+            <button
+              type="button"
+              disabled={generatingInvoiceKey !== null}
+              onClick={handleGenerateInvoiceClick}
+              className="min-h-[44px] px-4 py-2 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-[var(--accent-ink)] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+            >
+              <FileDown className="w-4 h-4" />
+              <span>{t('generateInvoice', lang)}</span>
+            </button>
+          </div>
+          {invoiceFeedback && (
+            <div
+              role="status"
+              className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)]/70 px-3.5 py-2 text-xs font-medium text-[var(--accent-ink)]"
+            >
+              {invoiceFeedback}
+            </div>
+          )}
+        </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Sales Entry Form */}
@@ -1395,24 +1440,35 @@ export const SalesView: React.FC<Props> = ({
             className="aez-card-decorated xl:col-span-8 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5"
           >
             <CardBrushAccents corners="tr" tone="subtle" />
-            <div className="relative z-10 flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                  {isEditing
-                    ? lang === 'bn' ? 'বিক্রয় সম্পাদনা' : 'Edit Sale'
-                    : t('sales', lang)}
-                </h2>
-                <PageHeaderBrush />
-              </div>
-              {isEditing && (
-                <button
-                  type="button"
-                  onClick={() => resetForm()}
-                  className="text-xs font-medium text-[var(--text-secondary)] hover:underline cursor-pointer"
-                >
-                  {t('cancel', lang)}
-                </button>
-              )}
+            <div className="relative z-10 flex items-center justify-between gap-2 pb-2 border-b border-[var(--border-hairline)]">
+              <button
+                type="button"
+                data-testid="sales-entry-collapse-toggle"
+                aria-expanded={entryOpen}
+                onClick={() => {
+                  if (isEditing) resetForm();
+                  else setEntryOpen(false);
+                }}
+                className="text-left inline-flex items-center gap-2 cursor-pointer group"
+              >
+                <Plus className="w-4 h-4 text-[var(--accent-ink)] shrink-0" />
+                <div>
+                  <h2 className="text-lg font-bold text-[var(--text-primary)] group-hover:text-[var(--accent-ink)] transition-colors">
+                    {isEditing
+                      ? lang === 'bn' ? 'বিক্রয় সম্পাদনা' : 'Edit Sale'
+                      : t('createSalesEntry', lang)}
+                  </h2>
+                  <PageHeaderBrush />
+                </div>
+                <ChevronUp className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+              </button>
+              <button
+                type="button"
+                onClick={() => (isEditing ? resetForm() : setEntryOpen(false))}
+                className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                {isEditing ? t('cancel', lang) : lang === 'bn' ? 'সংকুচিত করুন' : 'Collapse'}
+              </button>
             </div>
 
             <FormErrorBanner error={error} lang={lang} />
@@ -1890,126 +1946,161 @@ export const SalesView: React.FC<Props> = ({
             </div>
           </form>
 
-          {/* Live Calculation Preview Panel */}
-          <div className="xl:col-span-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
-            <h3 className="text-sm font-bold text-[var(--text-primary)] pb-2 border-b border-[var(--border-hairline)]">
-              {lang === 'bn' ? 'স্বয়ংক্রিয় হিসাব (প্রিভিউ)' : 'Automatic Calculation Preview'}
-            </h3>
-            <dl className="space-y-2.5 text-xs">
-              {lines.length === 1 && previewSummary.primary && (
-                <>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-[var(--text-secondary)]">{t('sellingPricePerUnit', lang)}</dt>
-                    <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                      {formatBDT(previewSummary.primary.unitSellingPrice, lang)}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-[var(--text-secondary)]">{t('remainingStock', lang)}</dt>
-                    <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                      {formatNumber(previewSummary.primary.remainingQty, lang)}{' '}
-                      {previewSummary.primary.prod?.unit
-                        ? getUnitDisplayLabel(previewSummary.primary.prod.unit, lang)
-                        : ''}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-[var(--text-secondary)]">{t('updatedStockValue', lang)}</dt>
-                    <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                      {formatBDT(previewSummary.primary.remainingValue, lang)}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <dt className="text-[var(--text-secondary)]">{t('grossProfitPerUnit', lang)}</dt>
-                    <dd className="font-mono-num font-semibold text-[var(--accent-ink)]">
-                      {formatBDT(previewSummary.primary.grossProfitPerUnit, lang)}
-                    </dd>
-                  </div>
-                </>
-              )}
-              <div className="flex justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
-                <dt className="text-[var(--text-secondary)]">
-                  {t('totalSellingPrice', lang)} ({formatNumber(lines.length, lang)} {lang === 'bn' ? 'টি পণ্য' : 'items'})
-                </dt>
-                <dd className="font-mono-num font-bold text-[var(--text-primary)]">
-                  {formatBDT(grandTotal, lang)}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-[var(--text-secondary)]">{t('cogs', lang)}</dt>
-                <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                  {formatBDT(previewSummary.totalCogs, lang)}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-[var(--text-secondary)]">{t('totalGrossProfit', lang)}</dt>
-                <dd className="font-mono-num font-bold text-[var(--accent-ink)]">
-                  {formatBDT(previewSummary.totalGp, lang)}
-                </dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-[var(--text-secondary)]">{t('grossMargin', lang)}</dt>
-                <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
-                  {formatPercent(previewSummary.marginPct, lang)}
-                </dd>
-              </div>
-              {previewSummary.contribution !== null && (
+          {/* Live Calculation Preview Panel (Collapsible) */}
+          <div className="xl:col-span-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+            <button
+              type="button"
+              data-testid="sales-calc-collapse-toggle"
+              aria-expanded={calcPreviewOpen}
+              onClick={() => setCalcPreviewOpen((v) => !v)}
+              className="w-full px-5 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer"
+            >
+              <span className="text-sm font-bold text-[var(--text-primary)]">
+                {lang === 'bn' ? 'স্বয়ংক্রিয় হিসাব (প্রিভিউ)' : 'Automatic Calculation Preview'}
+              </span>
+              <span className="inline-flex items-center gap-2 shrink-0 text-xs font-mono-num font-bold text-[var(--accent-ink)]">
+                {!calcPreviewOpen && <span>{formatBDT(grandTotal, lang)}</span>}
+                {calcPreviewOpen ? <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" /> : <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />}
+              </span>
+            </button>
+            {calcPreviewOpen && (
+              <dl className="px-5 pb-5 pt-3 border-t border-[var(--border-hairline)] space-y-2.5 text-xs">
+                {lines.length === 1 && previewSummary.primary && (
+                  <>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-[var(--text-secondary)]">{t('sellingPricePerUnit', lang)}</dt>
+                      <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                        {formatBDT(previewSummary.primary.unitSellingPrice, lang)}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-[var(--text-secondary)]">{t('remainingStock', lang)}</dt>
+                      <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                        {formatNumber(previewSummary.primary.remainingQty, lang)}{' '}
+                        {previewSummary.primary.prod?.unit
+                          ? getUnitDisplayLabel(previewSummary.primary.prod.unit, lang)
+                          : ''}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-[var(--text-secondary)]">{t('updatedStockValue', lang)}</dt>
+                      <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                        {formatBDT(previewSummary.primary.remainingValue, lang)}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-[var(--text-secondary)]">{t('grossProfitPerUnit', lang)}</dt>
+                      <dd className="font-mono-num font-semibold text-[var(--accent-ink)]">
+                        {formatBDT(previewSummary.primary.grossProfitPerUnit, lang)}
+                      </dd>
+                    </div>
+                  </>
+                )}
                 <div className="flex justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
-                  <dt className="text-[var(--text-secondary)]">{t('contribution', lang)}</dt>
-                  <dd className="font-mono-num font-bold text-[var(--accent-ink)]">
-                    {formatBDT(previewSummary.contribution, lang)}
+                  <dt className="text-[var(--text-secondary)]">
+                    {t('totalSellingPrice', lang)} ({formatNumber(lines.length, lang)} {lang === 'bn' ? 'টি পণ্য' : 'items'})
+                  </dt>
+                  <dd className="font-mono-num font-bold text-[var(--text-primary)]">
+                    {formatBDT(grandTotal, lang)}
                   </dd>
                 </div>
-              )}
-            </dl>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">{t('cogs', lang)}</dt>
+                  <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {formatBDT(previewSummary.totalCogs, lang)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">{t('totalGrossProfit', lang)}</dt>
+                  <dd className="font-mono-num font-bold text-[var(--accent-ink)]">
+                    {formatBDT(previewSummary.totalGp, lang)}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">{t('grossMargin', lang)}</dt>
+                  <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                    {formatPercent(previewSummary.marginPct, lang)}
+                  </dd>
+                </div>
+                {previewSummary.contribution !== null && (
+                  <div className="flex justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                    <dt className="text-[var(--text-secondary)]">{t('contribution', lang)}</dt>
+                    <dd className="font-mono-num font-bold text-[var(--accent-ink)]">
+                      {formatBDT(previewSummary.contribution, lang)}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
           </div>
         </div>
       )}
 
-      {/* Immediate By-Product Information Card */}
+      {/* Immediate By-Product Information Card (Collapsible) */}
       {summaryProduct && summaryStock && (
-        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+          <button
+            type="button"
+            data-testid="sales-byproduct-collapse-toggle"
+            aria-expanded={byProductOpen}
+            onClick={() => setByProductOpen((v) => !v)}
+            className="w-full px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)]/50 transition-colors cursor-pointer"
+          >
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
               {t('byProductSummary', lang)} · {resolveLocalizedRecordField(summaryProduct.name, summaryProduct.nameBn, lang, 'product')}
             </h3>
-            <span className="text-xs text-[var(--text-muted)]">
-              {lang === 'bn' ? 'একক' : 'Unit'}: {getUnitDisplayLabel(summaryProduct.unit, lang)}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-            <div>
-              <div className="text-[var(--text-muted)]">{t('stockQty', lang)}</div>
-              <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
+            <span className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="font-mono-num">
                 {formatNumber(summaryStock.quantity, lang)} {getUnitDisplayLabel(summaryProduct.unit, lang)}
+              </span>
+              {byProductOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </span>
+          </button>
+          {byProductOpen && (
+            <div className="px-5 pb-5 pt-3 border-t border-[var(--border-hairline)] grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+              <div>
+                <div className="text-[var(--text-muted)]">{t('stockQty', lang)}</div>
+                <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
+                  {formatNumber(summaryStock.quantity, lang)} {getUnitDisplayLabel(summaryProduct.unit, lang)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--text-muted)]">{t('totalStockValue', lang)}</div>
+                <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
+                  {formatBDT(summaryStock.totalValue, lang)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--text-muted)]">
+                  {lang === 'bn' ? 'মাসিক বিক্রয় ও গ্রস লাভ' : 'Month Sales & GP'}
+                </div>
+                <div className="mt-1 text-base font-bold font-mono-num text-[var(--accent-ink)]">
+                  {formatBDT(summaryProdRevenue, lang)} · {formatBDT(summaryProdProfit, lang)}
+                </div>
               </div>
             </div>
-            <div>
-              <div className="text-[var(--text-muted)]">{t('totalStockValue', lang)}</div>
-              <div className="mt-1 text-base font-bold font-mono-num text-[var(--text-primary)]">
-                {formatBDT(summaryStock.totalValue, lang)}
-              </div>
-            </div>
-            <div>
-              <div className="text-[var(--text-muted)]">
-                {lang === 'bn' ? 'মাসিক বিক্রয় ও গ্রস লাভ' : 'Month Sales & GP'}
-              </div>
-              <div className="mt-1 text-base font-bold font-mono-num text-[var(--accent-ink)]">
-                {formatBDT(summaryProdRevenue, lang)} · {formatBDT(summaryProdProfit, lang)}
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Sales Ledger Table */}
+      {/* Sales Ledger Table (Collapsible) */}
       <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
-        <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between">
+        <button
+          type="button"
+          data-testid="sales-table-collapse-toggle"
+          aria-expanded={salesTableOpen}
+          onClick={() => setSalesTableOpen((v) => !v)}
+          className="w-full px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between text-left hover:bg-[var(--bg-subtle)]/40 transition-colors cursor-pointer"
+        >
           <h3 className="text-base font-bold text-[var(--text-primary)]">
             {lang === 'bn' ? 'বিক্রয় তালিকা' : 'Recorded Sales'} ({formatNumber(monthSales.length, lang)})
           </h3>
-        </div>
-        {monthSales.length === 0 ? (
+          <span className="inline-flex items-center gap-2 text-xs font-mono-num font-semibold text-[var(--text-secondary)]">
+            {!salesTableOpen && <span>{formatBDT(tableTotals.sales, lang)}</span>}
+            {salesTableOpen ? <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" /> : <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />}
+          </span>
+        </button>
+        {salesTableOpen && (monthSales.length === 0 ? (
           <p className="p-6 text-sm text-[var(--text-muted)] text-center">
             {lang === 'bn' ? 'এই মাসে কোনো বিক্রয় রেকর্ড করা হয়নি।' : 'No sales recorded for this month yet.'}
           </p>
@@ -2168,7 +2259,7 @@ export const SalesView: React.FC<Props> = ({
               </tfoot>
             </table>
           </div>
-        )}
+        ))}
       </div>
 
       {profileCustomerName && (
@@ -2247,6 +2338,7 @@ export const SalesView: React.FC<Props> = ({
               : undefined
           }
           onUpdateInvoiceNote={onUpdateInvoiceNote}
+          onUpdateInvoiceImage={onUpdateInvoiceImage}
           onSaveInlineInvoiceEdit={(edit) =>
             handleSaveInlineInvoiceEdit(livePreviewInvoice, edit)
           }

@@ -621,3 +621,48 @@ test('mergeLedgers combines invoice registries and transactions cleanly across d
   assert.equal(merged.invoiceRegistry?.entries['sale:a'].invoiceNumber, 'INV-S-0003');
   assert.equal(merged.invoiceRegistry?.entries['purchase:b'].invoiceNumber, 'INV-P-0004');
 });
+
+test('sanitizeLedgerForCloud and hydrateCloudLedger preserve extraSignatureBlanks and PDF blank-space images safely', () => {
+  const sampleImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const ledger = createEmptyLedger({ businessName: 'Font & Sig Shop', setupCompleted: true });
+  ledger.profile.fontStyle = 'classic';
+  ledger.profile.reportCustomImageDataUrl = sampleImg;
+  ledger.profile.extraSignatureBlanks = [
+    { id: 'sig-1', label: 'Accounts Officer', labelBn: 'হিসাবরক্ষক' },
+    { id: 'invalid-empty', label: '   ' },
+  ];
+  ledger.invoiceRegistry = {
+    salesSeq: 1,
+    purchasesSeq: 0,
+    entries: {
+      'sale:2026-12-06:rahim': {
+        invoiceNumber: 'INV-S-0001',
+        createdAt: '2026-12-06T08:00:00.000Z',
+        customImageDataUrl: sampleImg,
+      },
+    },
+  };
+
+  const sanitized = sanitizeLedgerForCloud(ledger);
+  assert.equal(findUndefinedPaths(sanitized).length, 0);
+  assert.equal(sanitized.profile.fontStyle, 'classic');
+  assert.equal(sanitized.profile.reportCustomImageDataUrl, sampleImg);
+  assert.equal(sanitized.profile.extraSignatureBlanks?.length, 1);
+  assert.deepEqual(sanitized.profile.extraSignatureBlanks?.[0], {
+    id: 'sig-1',
+    label: 'Accounts Officer',
+    labelBn: 'হিসাবরক্ষক',
+  });
+  assert.equal(
+    sanitized.invoiceRegistry?.entries['sale:2026-12-06:rahim']?.customImageDataUrl,
+    sampleImg
+  );
+
+  const hydrated = hydrateCloudLedger(sanitized);
+  assert.equal(hydrated.profile.reportCustomImageDataUrl, sampleImg);
+  assert.equal(hydrated.profile.extraSignatureBlanks?.length, 1);
+  assert.equal(
+    hydrated.invoiceRegistry?.entries['sale:2026-12-06:rahim']?.customImageDataUrl,
+    sampleImg
+  );
+});

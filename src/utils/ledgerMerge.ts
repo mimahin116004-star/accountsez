@@ -1,6 +1,7 @@
 import type {
   CustomProductCluster,
   CustomThemePalette,
+  ExtraSignatureBlank,
   InvoiceRegistry,
   InvoiceRegistryEntry,
   LedgerData,
@@ -185,6 +186,10 @@ export function sanitizeInvoiceRegistry(reg?: LedgerData['invoiceRegistry']): In
         if (typeof entry.customNote === 'string' && entry.customNote.trim()) {
           cleanEntry.customNote = entry.customNote.trim().slice(0, 1000);
         }
+        const safeImg = sanitizeImageDataUrl(entry.customImageDataUrl);
+        if (safeImg) {
+          cleanEntry.customImageDataUrl = safeImg;
+        }
         cleanEntries[key] = cleanEntry;
       }
     }
@@ -194,6 +199,25 @@ export function sanitizeInvoiceRegistry(reg?: LedgerData['invoiceRegistry']): In
     purchasesSeq: Math.max(0, Math.floor(Number(reg.purchasesSeq) || 0)),
     entries: cleanEntries,
   };
+}
+
+function sanitizeExtraSignatureBlanks(raw: unknown): ExtraSignatureBlank[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ExtraSignatureBlank[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : '';
+    const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 80) : '';
+    const labelBn =
+      typeof obj.labelBn === 'string' && obj.labelBn.trim() ? obj.labelBn.trim().slice(0, 80) : undefined;
+    if (!id || !label || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, label, ...(labelBn ? { labelBn } : {}) });
+    if (out.length >= 6) break;
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /**
@@ -250,11 +274,15 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
     typeof rawProfile.reportCustomNoteBn === 'string' && rawProfile.reportCustomNoteBn.trim()
       ? rawProfile.reportCustomNoteBn.trim().slice(0, 1000)
       : undefined;
+  const safeReportCustomImage = sanitizeImageDataUrl(rawProfile.reportCustomImageDataUrl);
+  const safeExtraSigBlanks = sanitizeExtraSignatureBlanks(rawProfile.extraSignatureBlanks);
   const cleanRawProfile = { ...rawProfile };
   delete cleanRawProfile.businessNameBn;
   delete cleanRawProfile.addressBn;
   delete cleanRawProfile.reportCustomNote;
   delete cleanRawProfile.reportCustomNoteBn;
+  delete cleanRawProfile.reportCustomImageDataUrl;
+  delete cleanRawProfile.extraSignatureBlanks;
   return {
     ...rawLedger,
     profile: {
@@ -265,6 +293,8 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       ...(safeAddressBn ? { addressBn: safeAddressBn } : {}),
       ...(safeReportCustomNote ? { reportCustomNote: safeReportCustomNote } : {}),
       ...(safeReportCustomNoteBn ? { reportCustomNoteBn: safeReportCustomNoteBn } : {}),
+      ...(safeReportCustomImage ? { reportCustomImageDataUrl: safeReportCustomImage } : {}),
+      ...(safeExtraSigBlanks ? { extraSignatureBlanks: safeExtraSigBlanks } : {}),
       ...(safeLogo ? { logoPngDataUrl: safeLogo } : {}),
       ...(safeLogoScale !== undefined ? { logoScale: safeLogoScale } : {}),
       ...(safeSignature ? { signaturePngDataUrl: safeSignature } : {}),
@@ -584,11 +614,16 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       ? String(clean.profile.reportCustomNoteBn).trim().slice(0, 1000)
       : '';
 
+  const cleanReportCustomImage = sanitizeImageDataUrl(clean.profile?.reportCustomImageDataUrl);
+  const cleanExtraSigBlanks = sanitizeExtraSignatureBlanks(clean.profile?.extraSignatureBlanks);
+
   const cleanProfileBase = { ...clean.profile };
   delete cleanProfileBase.businessNameBn;
   delete cleanProfileBase.addressBn;
   delete cleanProfileBase.reportCustomNote;
   delete cleanProfileBase.reportCustomNoteBn;
+  delete cleanProfileBase.reportCustomImageDataUrl;
+  delete cleanProfileBase.extraSignatureBlanks;
   delete cleanProfileBase.email;
   delete cleanProfileBase.address;
   delete cleanProfileBase.logoPngDataUrl;
@@ -619,6 +654,8 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       ...(cleanAddressBn ? { addressBn: cleanAddressBn } : {}),
       ...(cleanReportCustomNote ? { reportCustomNote: cleanReportCustomNote } : {}),
       ...(cleanReportCustomNoteBn ? { reportCustomNoteBn: cleanReportCustomNoteBn } : {}),
+      ...(cleanReportCustomImage ? { reportCustomImageDataUrl: cleanReportCustomImage } : {}),
+      ...(cleanExtraSigBlanks ? { extraSignatureBlanks: cleanExtraSigBlanks } : {}),
       ...(cleanLogo ? { logoPngDataUrl: cleanLogo } : {}),
       ...(cleanLogoScale !== undefined ? { logoScale: cleanLogoScale } : {}),
       ...(cleanSignature ? { signaturePngDataUrl: cleanSignature } : {}),

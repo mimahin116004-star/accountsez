@@ -5,7 +5,7 @@ import { formatDateDDMMYYYY } from './dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from './i18n';
 import {
   getScaledLogoDimensions,
-  getUnifiedSignatureSlotDimensions,
+  getSignatureRowLayout,
   sanitizeImageDataUrl,
 } from './imageAssets';
 import {
@@ -14,6 +14,7 @@ import {
   paginateInvoiceItems,
 } from './invoice';
 import { resolvePdfThemePalette } from './themeStudio';
+import { getFontStyleStack, normalizeFontStyle } from './typography';
 import { getUnitDisplayLabel } from './units';
 
 function escapeHtml(text: string): string {
@@ -74,9 +75,13 @@ export async function downloadConsolidatedInvoicePdf(params: {
   const isRevised = effectiveRevCount > 0;
   const logoPngDataUrl = sanitizeImageDataUrl(businessProfile.logoPngDataUrl);
   const signaturePngDataUrl = sanitizeImageDataUrl(businessProfile.signaturePngDataUrl);
+  const customImageDataUrl = sanitizeImageDataUrl(invoice.customImageDataUrl);
+  const extraSignatureBlanks = businessProfile.extraSignatureBlanks || [];
+  const activeFontFamily = getFontStyleStack(normalizeFontStyle(businessProfile.fontStyle));
   const logoDims = getScaledLogoDimensions(params.logoScale ?? businessProfile.logoScale);
-  const unifiedSigDims = getUnifiedSignatureSlotDimensions(
-    params.signatureScale ?? businessProfile.signatureScale
+  const unifiedSigDims = getSignatureRowLayout(
+    params.signatureScale ?? businessProfile.signatureScale,
+    2 + extraSignatureBlanks.length
   );
   const palette = resolvePdfThemePalette(businessProfile);
   const tableHeaderBgStyle = palette.headerGradient
@@ -537,7 +542,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
             <div style="height:${unifiedSigDims.slotHeightPx}px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:4px;">
               <img src="${escapeHtml(signaturePngDataUrl)}" alt="${escapeHtml(authorizedSigLabel)}" style="max-height:${unifiedSigDims.imgMaxHeightPx}px;max-width:${unifiedSigDims.imgMaxWidthPx}px;object-fit:contain;display:block;margin:0 auto;" />
             </div>
-            <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;">
+            <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
               ${escapeHtml(authorizedSigLabel)}
             </div>
           </div>
@@ -545,22 +550,48 @@ export async function downloadConsolidatedInvoicePdf(params: {
         : `
           <div style="width:${unifiedSigDims.slotWidthPx}px;text-align:center;flex-shrink:0;">
             <div style="height:${unifiedSigDims.slotHeightPx}px;"></div>
-            <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;">
+            <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
               ${escapeHtml(authorizedSigLabel)}
             </div>
           </div>
         `;
 
+      const extraSignatureCellsHtml = extraSignatureBlanks
+        .map((slot) => {
+          const slotLabel =
+            (isBn ? slot.labelBn?.trim() : slot.label?.trim()) ||
+            slot.label ||
+            (isBn ? 'স্বাক্ষর' : 'Signature');
+          return `
+            <div style="width:${unifiedSigDims.slotWidthPx}px;text-align:center;flex-shrink:0;">
+              <div style="height:${unifiedSigDims.slotHeightPx}px;"></div>
+              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                ${escapeHtml(slotLabel)}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
       const customNoteText = (invoice.customNote || '').trim();
       const customNoteHtml =
-        isLastPage && customNoteText
+        isLastPage && (customNoteText || customImageDataUrl)
           ? `
           <div style="margin-top:16px;border:1px solid ${palette.border};border-radius:8px;overflow:hidden;background:#FFFFFF;">
-            <div style="padding:6px 12px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:${palette.accentInk};background:${palette.subtleBg};border-bottom:1px solid ${palette.border};">
+            <div style="padding:6px 12px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:${isBn ? '0' : '0.06em'};color:${palette.accentInk};background:${palette.subtleBg};border-bottom:1px solid ${palette.border};">
               ${isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
             </div>
-            <div style="padding:10px 12px;font-size:12px;color:#1E293B;white-space:pre-wrap;line-height:1.5;min-height:44px;">
-              ${escapeHtml(customNoteText)}
+            <div style="padding:10px 12px;font-size:12px;color:#1E293B;">
+              ${
+                customNoteText
+                  ? `<div style="white-space:pre-wrap;line-height:1.5;min-height:32px;${customImageDataUrl ? 'margin-bottom:10px;' : ''}">${escapeHtml(customNoteText)}</div>`
+                  : ''
+              }
+              ${
+                customImageDataUrl
+                  ? `<div style="display:flex;justify-content:center;"><img src="${escapeHtml(customImageDataUrl)}" alt="${isBn ? 'সংযুক্ত ছবি' : 'Attachment'}" style="max-height:150px;max-width:100%;object-fit:contain;display:block;border-radius:4px;" /></div>`
+                  : ''
+              }
             </div>
           </div>
         `
@@ -568,13 +599,14 @@ export async function downloadConsolidatedInvoicePdf(params: {
 
       const counterPartySignatureHtml = isLastPage
         ? `
-          <div style="margin-top:24px;display:flex;justify-content:space-between;align-items:flex-end;gap:24px;">
+          <div style="margin-top:14px;margin-bottom:20px;display:flex;flex-wrap:nowrap;justify-content:space-between;align-items:flex-end;gap:${unifiedSigDims.gapPx}px;">
             <div style="width:${unifiedSigDims.slotWidthPx}px;text-align:center;flex-shrink:0;">
               <div style="height:${unifiedSigDims.slotHeightPx}px;"></div>
-              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;">
+              <div style="padding-top:4px;border-top:1px solid #94A3B8;font-size:${unifiedSigDims.labelFontSizePx}px;font-weight:600;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                 ${escapeHtml(counterpartySigLabel)}
               </div>
             </div>
+            ${extraSignatureCellsHtml}
             ${authorizedRowCellHtml}
           </div>
         `
@@ -588,7 +620,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
       pageEl.style.padding = '34px 48px 34px 48px';
       pageEl.style.background = '#FFFFFF';
       pageEl.style.color = '#0F172A';
-      pageEl.style.fontFamily = "'Plus Jakarta Sans', 'Hind Siliguri', system-ui, sans-serif";
+      pageEl.style.fontFamily = activeFontFamily;
       pageEl.style.display = 'flex';
       pageEl.style.flexDirection = 'column';
       pageEl.style.justifyContent = 'space-between';
