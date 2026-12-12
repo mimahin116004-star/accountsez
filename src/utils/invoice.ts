@@ -56,6 +56,7 @@ export interface ConsolidatedInvoice {
   contentHash?: string;
   revisionCount?: number;
   isRevised?: boolean;
+  customNote?: string;
 }
 
 export function normalizePartyKey(name: string): string {
@@ -264,6 +265,7 @@ export function buildConsolidatedInvoices(
         contentHash: liveHash,
         revisionCount: hashChanged ? storedRev + 1 : storedRev,
         isRevised: storedRev > 0 || hashChanged,
+        ...(entry?.customNote ? { customNote: entry.customNote } : {}),
       });
     }
 
@@ -382,6 +384,7 @@ export function buildConsolidatedInvoices(
       contentHash: liveHash,
       revisionCount: hashChanged ? storedRev + 1 : storedRev,
       isRevised: storedRev > 0 || hashChanged,
+      ...(entry?.customNote ? { customNote: entry.customNote } : {}),
     });
   }
 

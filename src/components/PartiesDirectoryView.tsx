@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { Language, LedgerData, PartyStatus } from '../types/ledger';
 import type { ComputedLedgerState } from '../utils/accounting';
-import { toBanglaDigits } from '../utils/banglaInput';
+import { toAsciiDigits, toBanglaDigits } from '../utils/banglaInput';
 import { localizeLedgerText, resolveLocalizedRecordField } from '../utils/bilingualEngine';
 import { formatMonthLabel, getDhakaMonthKey } from '../utils/dateDhaka';
 import { formatBDT, formatNumber } from '../utils/i18n';
@@ -631,7 +631,9 @@ export const PartiesDirectoryView: React.FC<Props> = ({
                         {rec.phone && (
                           <div className="inline-flex items-center gap-1.5 font-mono-num mr-3">
                             <Phone className="w-3 h-3 text-[var(--text-muted)]" />
-                            <span>{lang === 'bn' ? toBanglaDigits(rec.phone) : rec.phone}</span>
+                            <span>
+                              {lang === 'bn' ? toBanglaDigits(rec.phone) : toAsciiDigits(rec.phone)}
+                            </span>
                           </div>
                         )}
                         {rec.email && (

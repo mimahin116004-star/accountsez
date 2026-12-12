@@ -390,5 +390,43 @@ test('Propagates locked *Bn fields for product, party name, entity, and address 
   assert.equal(inv.items[0]?.productNameBn, 'বিশেষ সেগুন ফ্রেম');
 });
 
+test('Attaches customNote from invoiceRegistry without forcing isRevised', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.products = [
+    { id: 'p1', name: 'Cement Bag', unit: 'Piece', createdAt: '2026-12-01T00:00:00Z' },
+  ];
+  ledger.sales = [
+    {
+      id: 's1',
+      customerName: 'Karim',
+      date: '2026-12-05',
+      productId: 'p1',
+      quantity: 5,
+      totalPrice: 2500,
+      payments: { cash: 2500, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-12-05T08:00:00Z',
+      updatedAt: '2026-12-05T08:00:00Z',
+    },
+  ];
+  const baseInv = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  const hash = computeInvoiceContentHash(baseInv);
+  const recorded = recordInvoicePreviewOrExport(
+    ledger.invoiceRegistry,
+    'sale',
+    baseInv.groupKey,
+    hash
+  );
+  recorded.registry.entries[baseInv.groupKey] = {
+    ...recorded.registry.entries[baseInv.groupKey],
+    customNote: 'Deliver before 5 PM at gate 2.',
+  };
+  ledger.invoiceRegistry = recorded.registry;
+
+  const invWithNote = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  assert.equal(invWithNote.customNote, 'Deliver before 5 PM at gate 2.');
+  assert.equal(invWithNote.isRevised, false);
+});
+
+
 
 

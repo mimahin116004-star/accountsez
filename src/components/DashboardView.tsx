@@ -22,6 +22,7 @@ import {
   groupReceivablesByPartyDate,
   MonthSnapshot,
 } from '../utils/accounting';
+import { toAsciiDigits, toBanglaDigits } from '../utils/banglaInput';
 import { resolveBusinessEntityInfo, resolveLocalizedRecordField } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY, formatMonthLabel } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, t } from '../utils/i18n';
@@ -238,7 +239,16 @@ export const DashboardView: React.FC<Props> = ({
             </p>
             {(entityInfo.address || entityInfo.phone) && (
               <p className="mt-0.5 text-[11px] text-[var(--text-muted)] truncate">
-                {[entityInfo.address, entityInfo.phone].filter(Boolean).join(' · ')}
+                {[
+                  entityInfo.address,
+                  entityInfo.phone
+                    ? lang === 'bn'
+                      ? toBanglaDigits(entityInfo.phone)
+                      : toAsciiDigits(entityInfo.phone)
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
             )}
           </div>

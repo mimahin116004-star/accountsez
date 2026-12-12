@@ -5,6 +5,8 @@ import {
   BANGLA_ONLY_WARNING,
   isStrictBanglaTextValid,
   normalizeBanglaNFC,
+  toAsciiDigits,
+  toBanglaDigits,
 } from '../utils/banglaInput';
 import { DEFAULT_MFS_ACCOUNTS } from '../utils/demoSeed';
 import {
@@ -16,6 +18,7 @@ import { AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BanglaTextInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FormErrorBanner } from './FormErrorBanner';
 
 export const THEME_PALETTES: Array<{
@@ -61,6 +64,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
   const [phoneWarning, setPhoneWarning] = useState(false);
   const [customMfsWarning, setCustomMfsWarning] = useState(false);
   const [error, setError] = useState<FormFieldError | null>(null);
+  const [pendingDeleteMfs, setPendingDeleteMfs] = useState<{ id: string; label: string } | null>(null);
 
   const reportError = (next: FormFieldError) => {
     setError(next);
@@ -296,7 +300,12 @@ export const BusinessSetupWizard: React.FC<Props> = ({
                   {!['bkash', 'nagad', 'rocket'].includes(m.id) && (
                     <button
                       type="button"
-                      onClick={() => handleRemoveCustom(m.id)}
+                      onClick={() =>
+                        setPendingDeleteMfs({
+                          id: m.id,
+                          label: language === 'bn' && m.nameBn ? m.nameBn : m.name,
+                        })
+                      }
                       aria-label={
                         language === 'bn'
                           ? `${m.nameBn || m.name} মুছুন`
@@ -348,6 +357,7 @@ export const BusinessSetupWizard: React.FC<Props> = ({
                     type="button"
                     onClick={() => {
                       setLanguage(code);
+                      setPhone((prev) => (code === 'bn' ? toBanglaDigits(prev) : toAsciiDigits(prev)));
                       onPreviewLang(code);
                     }}
                     className={`flex-1 min-h-[44px] rounded-lg border text-sm font-medium cursor-pointer ${
@@ -415,6 +425,23 @@ export const BusinessSetupWizard: React.FC<Props> = ({
           </button>
         </form>
       </div>
+
+      <ConfirmDeleteModal
+        open={pendingDeleteMfs !== null}
+        lang={language}
+        message={
+          pendingDeleteMfs
+            ? language === 'bn'
+              ? `আপনি কি "${pendingDeleteMfs.label}" মুছে ফেলতে চান?`
+              : `Are you sure you want to remove "${pendingDeleteMfs.label}"?`
+            : ''
+        }
+        onCancel={() => setPendingDeleteMfs(null)}
+        onConfirm={() => {
+          if (pendingDeleteMfs) handleRemoveCustom(pendingDeleteMfs.id);
+          setPendingDeleteMfs(null);
+        }}
+      />
     </div>
   );
 };

@@ -1,4 +1,10 @@
-import type { CustomThemePalette, InvoiceRegistry, InvoiceRegistryEntry, LedgerData } from '../types/ledger.ts';
+import type {
+  CustomProductCluster,
+  CustomThemePalette,
+  InvoiceRegistry,
+  InvoiceRegistryEntry,
+  LedgerData,
+} from '../types/ledger.ts';
 import {
   clampImageScale,
   clampSignaturePosition,
@@ -176,6 +182,9 @@ export function sanitizeInvoiceRegistry(reg?: LedgerData['invoiceRegistry']): In
         if (typeof entry.updatedAt === 'string' && entry.updatedAt.trim()) {
           cleanEntry.updatedAt = entry.updatedAt.trim().slice(0, 64);
         }
+        if (typeof entry.customNote === 'string' && entry.customNote.trim()) {
+          cleanEntry.customNote = entry.customNote.trim().slice(0, 1000);
+        }
         cleanEntries[key] = cleanEntry;
       }
     }
@@ -233,9 +242,19 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
     typeof rawProfile.addressBn === 'string' && rawProfile.addressBn.trim()
       ? rawProfile.addressBn.trim().slice(0, 300)
       : undefined;
+  const safeReportCustomNote =
+    typeof rawProfile.reportCustomNote === 'string' && rawProfile.reportCustomNote.trim()
+      ? rawProfile.reportCustomNote.trim().slice(0, 1000)
+      : undefined;
+  const safeReportCustomNoteBn =
+    typeof rawProfile.reportCustomNoteBn === 'string' && rawProfile.reportCustomNoteBn.trim()
+      ? rawProfile.reportCustomNoteBn.trim().slice(0, 1000)
+      : undefined;
   const cleanRawProfile = { ...rawProfile };
   delete cleanRawProfile.businessNameBn;
   delete cleanRawProfile.addressBn;
+  delete cleanRawProfile.reportCustomNote;
+  delete cleanRawProfile.reportCustomNoteBn;
   return {
     ...rawLedger,
     profile: {
@@ -244,6 +263,8 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       ...(safeBizNameBn ? { businessNameBn: safeBizNameBn } : {}),
       phone: typeof rawProfile.phone === 'string' ? rawProfile.phone : '',
       ...(safeAddressBn ? { addressBn: safeAddressBn } : {}),
+      ...(safeReportCustomNote ? { reportCustomNote: safeReportCustomNote } : {}),
+      ...(safeReportCustomNoteBn ? { reportCustomNoteBn: safeReportCustomNoteBn } : {}),
       ...(safeLogo ? { logoPngDataUrl: safeLogo } : {}),
       ...(safeLogoScale !== undefined ? { logoScale: safeLogoScale } : {}),
       ...(safeSignature ? { signaturePngDataUrl: safeSignature } : {}),
@@ -291,6 +312,36 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
           else copy.nameBn = cleanNameBn;
           return copy;
         })
+      : [],
+    customProductClusters: Array.isArray(rawLedger.customProductClusters)
+      ? rawLedger.customProductClusters
+          .filter((c): c is CustomProductCluster => Boolean(c && typeof c.id === 'string' && typeof c.name === 'string'))
+          .map((c) => {
+            const nameBn =
+              typeof c.nameBn === 'string' && c.nameBn.trim() ? c.nameBn.trim().slice(0, 120) : undefined;
+            const autoKey =
+              typeof c.autoKey === 'string' && c.autoKey.trim() ? c.autoKey.trim().slice(0, 80) : undefined;
+            return {
+              id: c.id.trim().slice(0, 80),
+              name: c.name.trim().slice(0, 120),
+              ...(nameBn ? { nameBn } : {}),
+              productIds: Array.isArray(c.productIds)
+                ? Array.from(new Set(c.productIds.filter((pid): pid is string => typeof pid === 'string' && pid.trim() !== '')))
+                : [],
+              ...(autoKey ? { autoKey } : {}),
+              createdAt: typeof c.createdAt === 'string' ? c.createdAt : '',
+              updatedAt: typeof c.updatedAt === 'string' ? c.updatedAt : '',
+            };
+          })
+      : [],
+    dismissedAutoClusterKeys: Array.isArray(rawLedger.dismissedAutoClusterKeys)
+      ? Array.from(
+          new Set(
+            rawLedger.dismissedAutoClusterKeys.filter(
+              (k): k is string => typeof k === 'string' && k.trim() !== ''
+            )
+          )
+        )
       : [],
     openingBalances: isPlainObject(rawLedger.openingBalances)
       ? rawLedger.openingBalances
@@ -394,6 +445,14 @@ export function mergeLedgers(
     profile: clientNewer ? safeClient.profile : safeServer.profile,
     openingBalances: clientNewer ? safeClient.openingBalances : safeServer.openingBalances,
     products: mergeCollectionsById(safeServer.products, safeClient.products, deletedMap),
+    customProductClusters: mergeCollectionsById(
+      safeServer.customProductClusters || [],
+      safeClient.customProductClusters || [],
+      deletedMap
+    ),
+    dismissedAutoClusterKeys: clientNewer
+      ? safeClient.dismissedAutoClusterKeys || []
+      : safeServer.dismissedAutoClusterKeys || [],
     openingInventory: mergeCollectionsById(
       safeServer.openingInventory,
       safeClient.openingInventory,
@@ -516,9 +575,20 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       ? String(clean.profile.addressBn).trim().slice(0, 300)
       : '';
 
+  const cleanReportCustomNote =
+    typeof clean.profile?.reportCustomNote === 'string' && clean.profile.reportCustomNote.trim()
+      ? String(clean.profile.reportCustomNote).trim().slice(0, 1000)
+      : '';
+  const cleanReportCustomNoteBn =
+    typeof clean.profile?.reportCustomNoteBn === 'string' && clean.profile.reportCustomNoteBn.trim()
+      ? String(clean.profile.reportCustomNoteBn).trim().slice(0, 1000)
+      : '';
+
   const cleanProfileBase = { ...clean.profile };
   delete cleanProfileBase.businessNameBn;
   delete cleanProfileBase.addressBn;
+  delete cleanProfileBase.reportCustomNote;
+  delete cleanProfileBase.reportCustomNoteBn;
   delete cleanProfileBase.email;
   delete cleanProfileBase.address;
   delete cleanProfileBase.logoPngDataUrl;
@@ -547,6 +617,8 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       ...(hasProfileEmail ? { email: cleanEmail } : {}),
       ...(hasProfileAddress ? { address: cleanAddress } : {}),
       ...(cleanAddressBn ? { addressBn: cleanAddressBn } : {}),
+      ...(cleanReportCustomNote ? { reportCustomNote: cleanReportCustomNote } : {}),
+      ...(cleanReportCustomNoteBn ? { reportCustomNoteBn: cleanReportCustomNoteBn } : {}),
       ...(cleanLogo ? { logoPngDataUrl: cleanLogo } : {}),
       ...(cleanLogoScale !== undefined ? { logoScale: cleanLogoScale } : {}),
       ...(cleanSignature ? { signaturePngDataUrl: cleanSignature } : {}),
@@ -575,6 +647,28 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       else copy.nameBn = cleanNameBn;
       return copy;
     }),
+    customProductClusters: (clean.customProductClusters || []).slice(0, 500).map((c) => {
+      const cleanNameBn = trimOpt(c?.nameBn, 120);
+      const cleanAutoKey = trimOpt(c?.autoKey, 80);
+      return {
+        id: String(c.id || '').slice(0, 80),
+        name: String(c.name || '').slice(0, 120),
+        ...(cleanNameBn ? { nameBn: cleanNameBn } : {}),
+        productIds: Array.from(
+          new Set((c.productIds || []).filter((id): id is string => typeof id === 'string').slice(0, 500))
+        ),
+        ...(cleanAutoKey ? { autoKey: cleanAutoKey } : {}),
+        createdAt: String(c.createdAt || '').slice(0, 64),
+        updatedAt: String(c.updatedAt || '').slice(0, 64),
+      };
+    }),
+    dismissedAutoClusterKeys: Array.from(
+      new Set(
+        (clean.dismissedAutoClusterKeys || [])
+          .filter((k): k is string => typeof k === 'string' && k.trim() !== '')
+          .slice(0, 500)
+      )
+    ),
     openingInventory: (clean.openingInventory || []).slice(0, 2000),
     sales: (clean.sales || []).slice(-5000).map((s) => {
       const copy = { ...s };

@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { Building2, Check, Factory, Mail, MapPin, Phone, Save, Tag, User, X } from 'lucide-react';
 import type { Language, PartyAddressType, PartyStatus, SupplySourceType } from '../types/ledger';
-import { containsEnglishLetters, normalizeBanglaNFC } from '../utils/banglaInput';
+import {
+  containsEnglishLetters,
+  normalizeBanglaNFC,
+  toAsciiDigits,
+  toBanglaDigits,
+} from '../utils/banglaInput';
 import {
   containsBanglaChars,
   localizeLedgerText,
@@ -50,7 +55,13 @@ export const EditPartyModal: React.FC<Props> = ({
       ? resolveLocalizedRecordField(initialParty.entityName, initialParty.entityNameBn, lang, 'business')
       : ''
   );
-  const [phone, setPhone] = useState(initialParty?.phone || '');
+  const [phone, setPhone] = useState(() =>
+    initialParty?.phone
+      ? lang === 'bn'
+        ? toBanglaDigits(initialParty.phone)
+        : toAsciiDigits(initialParty.phone)
+      : ''
+  );
   const [email, setEmail] = useState(initialParty?.email || '');
   const [address, setAddress] = useState(() =>
     initialParty?.address || initialParty?.addressBn
@@ -60,9 +71,27 @@ export const EditPartyModal: React.FC<Props> = ({
   const [addressType, setAddressType] = useState<PartyAddressType>(
     initialParty?.addressType || 'entity'
   );
-  const [nameBnDraft, setNameBnDraft] = useState<string | undefined>(undefined);
-  const [entityNameBnDraft, setEntityNameBnDraft] = useState<string | undefined>(undefined);
-  const [addressBnDraft, setAddressBnDraft] = useState<string | undefined>(undefined);
+  const [nameAltDraft, setNameAltDraft] = useState<string | undefined>(() => {
+    if (initialMode !== 'edit') return undefined;
+    if (lang === 'en') return initialParty?.nameBn;
+    return initialParty?.name && containsEnglishLetters(initialParty.name)
+      ? initialParty.name
+      : undefined;
+  });
+  const [entityNameAltDraft, setEntityNameAltDraft] = useState<string | undefined>(() => {
+    if (initialMode !== 'edit') return undefined;
+    if (lang === 'en') return initialParty?.entityNameBn;
+    return initialParty?.entityName && containsEnglishLetters(initialParty.entityName)
+      ? initialParty.entityName
+      : undefined;
+  });
+  const [addressAltDraft, setAddressAltDraft] = useState<string | undefined>(() => {
+    if (initialMode !== 'edit') return undefined;
+    if (lang === 'en') return initialParty?.addressBn;
+    return initialParty?.address && containsEnglishLetters(initialParty.address)
+      ? initialParty.address
+      : undefined;
+  });
   const [category, setCategory] = useState(initialParty?.category || '');
   const [notes, setNotes] = useState(initialParty?.notes || '');
   const [status, setStatus] = useState<PartyStatus>(
@@ -120,87 +149,95 @@ export const EditPartyModal: React.FC<Props> = ({
     let finalAddress: string | undefined = cleanAddressInput || undefined;
     let finalAddressBn: string | undefined;
 
-    if (initialMode === 'edit') {
-      if (lang === 'bn') {
-        finalName =
-          initialParty?.name && containsEnglishLetters(initialParty.name)
-            ? initialParty.name
-            : cleanNameInput;
-        finalNameBn = cleanNameInput;
-        if (containsEnglishLetters(finalName) && containsBanglaChars(finalNameBn)) {
-          registerBilingualPair(finalName, finalNameBn);
-        }
-        if (cleanEntityInput) {
-          finalEntity =
-            initialParty?.entityName && containsEnglishLetters(initialParty.entityName)
-              ? initialParty.entityName
-              : cleanEntityInput;
-          finalEntityBn = cleanEntityInput;
-          if (containsEnglishLetters(finalEntity) && containsBanglaChars(finalEntityBn)) {
-            registerBilingualPair(finalEntity, finalEntityBn);
-          }
-        } else {
-          finalEntity = undefined;
-          finalEntityBn = undefined;
-        }
-        if (cleanAddressInput) {
-          finalAddress =
-            initialParty?.address && containsEnglishLetters(initialParty.address)
-              ? initialParty.address
-              : cleanAddressInput;
-          finalAddressBn = cleanAddressInput;
-          if (containsEnglishLetters(finalAddress) && containsBanglaChars(finalAddressBn)) {
-            registerBilingualPair(finalAddress, finalAddressBn);
-          }
-        } else {
-          finalAddress = undefined;
-          finalAddressBn = undefined;
-        }
-      } else {
-        finalName = cleanNameInput;
-        finalNameBn = initialParty?.nameBn;
-        if (finalNameBn && containsEnglishLetters(finalName)) {
-          registerBilingualPair(finalName, finalNameBn);
-        }
-        finalEntity = cleanEntityInput || undefined;
-        finalEntityBn = finalEntity ? initialParty?.entityNameBn : undefined;
-        if (finalEntity && finalEntityBn && containsEnglishLetters(finalEntity)) {
-          registerBilingualPair(finalEntity, finalEntityBn);
-        }
-        finalAddress = cleanAddressInput || undefined;
-        finalAddressBn = finalAddress ? initialParty?.addressBn : undefined;
-        if (finalAddress && finalAddressBn && containsEnglishLetters(finalAddress)) {
-          registerBilingualPair(finalAddress, finalAddressBn);
-        }
-      }
-    } else if (lang === 'en') {
+    if (lang === 'en') {
       finalName = cleanNameInput;
-      finalNameBn = nameBnDraft?.trim()
-        ? normalizeBanglaNFC(nameBnDraft.trim())
-        : localizeLedgerText(cleanNameInput, 'bn', nameDomain);
-      if (nameBnDraft?.trim() && containsEnglishLetters(cleanNameInput)) {
+      finalNameBn = nameAltDraft?.trim()
+        ? normalizeBanglaNFC(nameAltDraft.trim())
+        : containsEnglishLetters(cleanNameInput)
+        ? localizeLedgerText(cleanNameInput, 'bn', nameDomain)
+        : initialParty?.nameBn;
+      if (finalNameBn && containsEnglishLetters(cleanNameInput) && containsBanglaChars(finalNameBn)) {
         registerBilingualPair(cleanNameInput, finalNameBn);
       }
+
       if (cleanEntityInput) {
-        finalEntityBn = entityNameBnDraft?.trim()
-          ? normalizeBanglaNFC(entityNameBnDraft.trim())
-          : localizeLedgerText(cleanEntityInput, 'bn', 'business');
-        if (entityNameBnDraft?.trim() && containsEnglishLetters(cleanEntityInput)) {
+        finalEntity = cleanEntityInput;
+        finalEntityBn = entityNameAltDraft?.trim()
+          ? normalizeBanglaNFC(entityNameAltDraft.trim())
+          : containsEnglishLetters(cleanEntityInput)
+          ? localizeLedgerText(cleanEntityInput, 'bn', 'business')
+          : initialParty?.entityNameBn;
+        if (finalEntityBn && containsEnglishLetters(cleanEntityInput) && containsBanglaChars(finalEntityBn)) {
           registerBilingualPair(cleanEntityInput, finalEntityBn);
         }
+      } else {
+        finalEntity = undefined;
+        finalEntityBn = undefined;
       }
+
       if (cleanAddressInput) {
-        finalAddressBn = addressBnDraft?.trim()
-          ? normalizeBanglaNFC(addressBnDraft.trim())
-          : localizeLedgerText(cleanAddressInput, 'bn', 'address');
-        if (addressBnDraft?.trim() && containsEnglishLetters(cleanAddressInput)) {
+        finalAddress = cleanAddressInput;
+        finalAddressBn = addressAltDraft?.trim()
+          ? normalizeBanglaNFC(addressAltDraft.trim())
+          : containsEnglishLetters(cleanAddressInput)
+          ? localizeLedgerText(cleanAddressInput, 'bn', 'address')
+          : initialParty?.addressBn;
+        if (finalAddressBn && containsEnglishLetters(cleanAddressInput) && containsBanglaChars(finalAddressBn)) {
           registerBilingualPair(cleanAddressInput, finalAddressBn);
         }
+      } else {
+        finalAddress = undefined;
+        finalAddressBn = undefined;
       }
     } else {
       finalNameBn = cleanNameInput;
-      if (cleanEntityInput) finalEntityBn = cleanEntityInput;
-      if (cleanAddressInput) finalAddressBn = cleanAddressInput;
+      const resolvedEnName = nameAltDraft?.trim()
+        ? normalizeAndAutoCorrectProfileText(nameAltDraft.trim(), nameDomain).trim()
+        : containsBanglaChars(cleanNameInput)
+        ? localizeLedgerText(cleanNameInput, 'en', nameDomain)
+        : initialParty?.name && containsEnglishLetters(initialParty.name)
+        ? initialParty.name
+        : cleanNameInput;
+      finalName = resolvedEnName || cleanNameInput;
+      if (containsEnglishLetters(finalName) && containsBanglaChars(finalNameBn)) {
+        registerBilingualPair(finalName, finalNameBn);
+      }
+
+      if (cleanEntityInput) {
+        finalEntityBn = cleanEntityInput;
+        const resolvedEnEntity = entityNameAltDraft?.trim()
+          ? normalizeAndAutoCorrectProfileText(entityNameAltDraft.trim(), 'business').trim()
+          : containsBanglaChars(cleanEntityInput)
+          ? localizeLedgerText(cleanEntityInput, 'en', 'business')
+          : initialParty?.entityName && containsEnglishLetters(initialParty.entityName)
+          ? initialParty.entityName
+          : cleanEntityInput;
+        finalEntity = resolvedEnEntity || cleanEntityInput;
+        if (containsEnglishLetters(finalEntity) && containsBanglaChars(finalEntityBn)) {
+          registerBilingualPair(finalEntity, finalEntityBn);
+        }
+      } else {
+        finalEntity = undefined;
+        finalEntityBn = undefined;
+      }
+
+      if (cleanAddressInput) {
+        finalAddressBn = cleanAddressInput;
+        const resolvedEnAddr = addressAltDraft?.trim()
+          ? normalizeAndAutoCorrectProfileText(addressAltDraft.trim(), 'address').trim()
+          : containsBanglaChars(cleanAddressInput)
+          ? localizeLedgerText(cleanAddressInput, 'en', 'address')
+          : initialParty?.address && containsEnglishLetters(initialParty.address)
+          ? initialParty.address
+          : cleanAddressInput;
+        finalAddress = resolvedEnAddr || cleanAddressInput;
+        if (containsEnglishLetters(finalAddress) && containsBanglaChars(finalAddressBn)) {
+          registerBilingualPair(finalAddress, finalAddressBn);
+        }
+      } else {
+        finalAddress = undefined;
+        finalAddressBn = undefined;
+      }
     }
 
     onSave({
@@ -409,7 +446,7 @@ export const EditPartyModal: React.FC<Props> = ({
               value={name}
               onChangeValue={(val) => {
                 setName(val);
-                if (initialMode === 'create') setNameBnDraft(undefined);
+                if (initialMode === 'create') setNameAltDraft(undefined);
                 if (errorMsg) setErrorMsg('');
               }}
               lang={lang}
@@ -429,12 +466,12 @@ export const EditPartyModal: React.FC<Props> = ({
               className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
             <PreRecordBanglaPreview
-              visible={initialMode === 'create'}
+              visible
               lang={lang}
               englishValue={name}
               domainHint={role === 'supplier' && sourceType === 'factory' ? 'business' : 'person'}
-              customBn={nameBnDraft}
-              onChangeCustomBn={setNameBnDraft}
+              customBn={nameAltDraft}
+              onChangeCustomBn={setNameAltDraft}
               testId="edit-party-name-bn-preview"
             />
           </div>
@@ -454,7 +491,7 @@ export const EditPartyModal: React.FC<Props> = ({
               value={entityName}
               onChangeValue={(val) => {
                 setEntityName(val);
-                if (initialMode === 'create') setEntityNameBnDraft(undefined);
+                if (initialMode === 'create') setEntityNameAltDraft(undefined);
               }}
               lang={lang}
               domainHint="business"
@@ -467,12 +504,12 @@ export const EditPartyModal: React.FC<Props> = ({
               className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
             <PreRecordBanglaPreview
-              visible={initialMode === 'create'}
+              visible
               lang={lang}
               englishValue={entityName}
               domainHint="business"
-              customBn={entityNameBnDraft}
-              onChangeCustomBn={setEntityNameBnDraft}
+              customBn={entityNameAltDraft}
+              onChangeCustomBn={setEntityNameAltDraft}
               testId="edit-party-entity-bn-preview"
             />
           </div>
@@ -564,7 +601,7 @@ export const EditPartyModal: React.FC<Props> = ({
               value={address}
               onChangeValue={(val) => {
                 setAddress(val);
-                if (initialMode === 'create') setAddressBnDraft(undefined);
+                if (initialMode === 'create') setAddressAltDraft(undefined);
               }}
               lang={lang}
               domainHint="address"
@@ -579,12 +616,12 @@ export const EditPartyModal: React.FC<Props> = ({
               className="w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
             <PreRecordBanglaPreview
-              visible={initialMode === 'create'}
+              visible
               lang={lang}
               englishValue={address}
               domainHint="address"
-              customBn={addressBnDraft}
-              onChangeCustomBn={setAddressBnDraft}
+              customBn={addressAltDraft}
+              onChangeCustomBn={setAddressAltDraft}
               testId="edit-party-address-bn-preview"
             />
           </div>

@@ -6,7 +6,7 @@ import {
   buildPartyProfileSummary,
   ComputedLedgerState,
 } from '../utils/accounting';
-import { toBanglaDigits } from '../utils/banglaInput';
+import { toAsciiDigits, toBanglaDigits } from '../utils/banglaInput';
 import { localizeLedgerText, resolveLocalizedRecordField } from '../utils/bilingualEngine';
 import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName, t } from '../utils/i18n';
@@ -261,7 +261,11 @@ export const PartyProfileModal: React.FC<Props> = ({
                     className="inline-flex items-center gap-1.5 font-semibold text-[var(--accent-ink)] hover:underline"
                   >
                     <Phone className="w-3.5 h-3.5" />
-                    <span>{lang === 'bn' ? toBanglaDigits(effectivePhone) : effectivePhone}</span>
+                    <span>
+                      {lang === 'bn'
+                        ? toBanglaDigits(effectivePhone)
+                        : toAsciiDigits(effectivePhone)}
+                    </span>
                   </a>
                 )}
                 {effectiveEmail && (
@@ -525,7 +529,7 @@ export const PartyProfileModal: React.FC<Props> = ({
                     const invText = entry.invoiceNumber
                       ? lang === 'bn'
                         ? toBanglaDigits(entry.invoiceNumber)
-                        : entry.invoiceNumber
+                        : toAsciiDigits(entry.invoiceNumber)
                       : '';
                     const prodText = localizeProductList(entry.productSummary);
                     const accText = formatAccountsLabel(entry.accountIds);

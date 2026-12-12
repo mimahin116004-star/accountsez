@@ -1,5 +1,5 @@
 import type { BusinessProfile, Language, SignaturePosition } from '../types/ledger';
-import { toBanglaDigits } from './banglaInput';
+import { toAsciiDigits, toBanglaDigits } from './banglaInput';
 import { resolveBusinessEntityInfo, resolveLocalizedRecordField } from './bilingualEngine';
 import { formatDateDDMMYYYY } from './dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from './i18n';
@@ -143,12 +143,16 @@ export async function downloadConsolidatedInvoicePdf(params: {
     ? 'Customer Name'
     : 'Supplier Name';
   const formattedDate = formatDateDDMMYYYY(invoice.date, lang);
-  const displayInvoiceNumber = isBn ? toBanglaDigits(invoiceNumber) : invoiceNumber;
-  const displayBusinessPhone = isBn ? toBanglaDigits(businessPhone) : businessPhone;
+  const displayInvoiceNumber = isBn ? toBanglaDigits(invoiceNumber) : toAsciiDigits(invoiceNumber);
+  const displayBusinessPhone = businessPhone
+    ? isBn
+      ? toBanglaDigits(businessPhone)
+      : toAsciiDigits(businessPhone)
+    : '';
   const displayPartyPhone = invoice.partyPhone
     ? isBn
       ? toBanglaDigits(invoice.partyPhone)
-      : invoice.partyPhone
+      : toAsciiDigits(invoice.partyPhone)
     : '';
 
   const pages = paginateInvoiceItems(invoice.items, 11, 16);
@@ -547,6 +551,21 @@ export async function downloadConsolidatedInvoicePdf(params: {
           </div>
         `;
 
+      const customNoteText = (invoice.customNote || '').trim();
+      const customNoteHtml =
+        isLastPage && customNoteText
+          ? `
+          <div style="margin-top:16px;border:1px solid ${palette.border};border-radius:8px;overflow:hidden;background:#FFFFFF;">
+            <div style="padding:6px 12px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:${palette.accentInk};background:${palette.subtleBg};border-bottom:1px solid ${palette.border};">
+              ${isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+            </div>
+            <div style="padding:10px 12px;font-size:12px;color:#1E293B;white-space:pre-wrap;line-height:1.5;min-height:44px;">
+              ${escapeHtml(customNoteText)}
+            </div>
+          </div>
+        `
+          : '';
+
       const counterPartySignatureHtml = isLastPage
         ? `
           <div style="margin-top:24px;display:flex;justify-content:space-between;align-items:flex-end;gap:24px;">
@@ -592,6 +611,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
             </tbody>
           </table>
           ${totalsHtml}
+          ${customNoteHtml}
         </div>
         <div>
           ${counterPartySignatureHtml}

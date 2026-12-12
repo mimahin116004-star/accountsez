@@ -17,7 +17,7 @@ import type {
   PaymentAllocation,
 } from '../types/ledger';
 import { emptyPaymentAllocation, round2, sumPaymentAllocation } from '../utils/accounting';
-import { toBanglaDigits } from '../utils/banglaInput';
+import { toAsciiDigits, toBanglaDigits } from '../utils/banglaInput';
 import {
   resolveBusinessEntityInfo,
   resolveLocalizedRecordField,
@@ -41,6 +41,7 @@ import {
 import type { ConsolidatedInvoice } from '../utils/invoice';
 import { resolvePdfThemePalette } from '../utils/themeStudio';
 import { getUnitDisplayLabel } from '../utils/units';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DismissibleOverlay } from './DismissibleOverlay';
 
 export interface InlineInvoiceItemPatch {
@@ -75,6 +76,7 @@ type EditSection =
   | 'party'
   | 'items'
   | 'payments'
+  | 'customNote'
   | 'counterpartySig'
   | 'authorizedSig'
   | 'footer'
@@ -97,6 +99,7 @@ interface Props {
   onUploadSignaturePng?: (dataUrl: string) => void;
   onUpdateBusinessProfile?: (patch: Partial<BusinessProfile>) => void;
   onUpdateInvoiceNumber?: (groupKey: string, nextInvoiceNumber: string) => void;
+  onUpdateInvoiceNote?: (groupKey: string, customNote: string) => void;
   onSaveInlineInvoiceEdit?: (
     payload: InlineInvoiceEditPayload
   ) => { ok: boolean; error?: string };
@@ -143,6 +146,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   onUploadSignaturePng,
   onUpdateBusinessProfile,
   onUpdateInvoiceNumber,
+  onUpdateInvoiceNote,
   onSaveInlineInvoiceEdit,
   onClose,
 }) => {
@@ -212,6 +216,8 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   });
   const [sigCaptionDraft, setSigCaptionDraft] = useState('');
   const [footerDraft, setFooterDraft] = useState('');
+  const [noteDraft, setNoteDraft] = useState('');
+  const [confirmRemoveAsset, setConfirmRemoveAsset] = useState<'logo' | 'signature' | null>(null);
 
   useEffect(() => {
     setLogoScale(clampImageScale(businessProfile.logoScale));
@@ -434,12 +440,16 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     : 'Supplier Name';
 
   const formattedDate = formatDateDDMMYYYY(invoice.date, lang);
-  const displayInvoiceNumber = isBn ? toBanglaDigits(invoiceNumber) : invoiceNumber;
-  const displayBusinessPhone = isBn ? toBanglaDigits(businessPhone) : businessPhone;
+  const displayInvoiceNumber = isBn ? toBanglaDigits(invoiceNumber) : toAsciiDigits(invoiceNumber);
+  const displayBusinessPhone = businessPhone
+    ? isBn
+      ? toBanglaDigits(businessPhone)
+      : toAsciiDigits(businessPhone)
+    : '';
   const displayPartyPhone = invoice.partyPhone
     ? isBn
       ? toBanglaDigits(invoice.partyPhone)
-      : invoice.partyPhone
+      : toAsciiDigits(invoice.partyPhone)
     : '';
 
   const defaultCounterpartyLabel = isBn
@@ -648,6 +658,8 @@ export const InvoicePreviewModal: React.FC<Props> = ({
         otherMfs: mfsStr,
         expectedDate: ps.expectedDates[0] || '',
       });
+    } else if (section === 'customNote') {
+      setNoteDraft(invoice.customNote || '');
     } else if (section === 'counterpartySig') {
       setSigCaptionDraft(counterpartySigLabel);
     } else if (section === 'authorizedSig') {
@@ -872,6 +884,11 @@ export const InvoicePreviewModal: React.FC<Props> = ({
         ? { invoiceFooterNoteBn: trimmed || undefined }
         : { invoiceFooterNote: trimmed || undefined }
     );
+    setActiveEdit(null);
+  };
+
+  const saveCustomNoteEdit = () => {
+    onUpdateInvoiceNote?.(invoice.groupKey, noteDraft.trim());
     setActiveEdit(null);
   };
 
@@ -1316,7 +1333,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                             {businessProfile.logoPngDataUrl && (
                               <button
                                 type="button"
-                                onClick={() => onUpdateBusinessProfile({ logoPngDataUrl: undefined })}
+                                onClick={() => setConfirmRemoveAsset('logo')}
                                 className="px-2 py-1 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 inline-flex items-center gap-1 cursor-pointer"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -1656,19 +1673,36 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                                   {formatNumber(idx + 1, lang)}
                                 </td>
                                 <td className="py-1.5 px-2 border-b border-slate-200">
-                                  <input
-                                    type="text"
-                                    data-testid={`invoice-inline-item-name-${idx}`}
-                                    value={row.productName}
-                                    onChange={(e) =>
-                                      setItemsDraft((prev) =>
-                                        prev.map((it, i) =>
-                                          i === idx ? { ...it, productName: e.target.value } : it
+                                  {isSale ? (
+                                    <div
+                                      data-testid={`invoice-inline-item-name-locked-${idx}`}
+                                      className="flex flex-wrap items-center justify-between gap-1.5 px-2 py-1 rounded bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700"
+                                      title={
+                                        isBn
+                                          ? 'পণ্যের নাম পরিবর্তন করতে মজুদ পণ্য অংশে যান'
+                                          : 'To rename this product, go to Inventory'
+                                      }
+                                    >
+                                      <span>{row.productName}</span>
+                                      <span className="text-[10px] font-normal text-slate-500">
+                                        {isBn ? 'মজুদ পণ্যে পরিবর্তনযোগ্য' : 'Edit in Inventory'}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      data-testid={`invoice-inline-item-name-${idx}`}
+                                      value={row.productName}
+                                      onChange={(e) =>
+                                        setItemsDraft((prev) =>
+                                          prev.map((it, i) =>
+                                            i === idx ? { ...it, productName: e.target.value } : it
+                                          )
                                         )
-                                      )
-                                    }
-                                    className="w-full px-2 py-1 rounded border border-slate-300 text-xs font-semibold text-slate-900"
-                                  />
+                                      }
+                                      className="w-full px-2 py-1 rounded border border-slate-300 text-xs font-semibold text-slate-900"
+                                    />
+                                  )}
                                 </td>
                                 <td className="py-1.5 px-2 border-b border-slate-200 text-right">
                                   <div className="inline-flex items-center justify-end gap-1">
@@ -2027,6 +2061,94 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* 8. Writable Blank-Space Custom Notes Box */}
+                <div
+                  data-testid="invoice-section-custom-note"
+                  onClick={() => {
+                    if (activeEdit !== 'customNote') openSectionEditor('customNote');
+                  }}
+                  title={
+                    isBn
+                      ? 'এই ফাঁকা স্থানে অতিরিক্ত নোট বা মন্তব্য লিখতে ক্লিক করুন'
+                      : 'Click to write notes or remarks in this blank area'
+                  }
+                  className={`mt-5 ${
+                    !invoice.customNote?.trim() && activeEdit !== 'customNote' ? 'no-print print:hidden' : ''
+                  } ${sectionInteractiveClass('customNote')}`}
+                >
+                  {activeEdit === 'customNote' ? (
+                    <div
+                      className="border rounded-lg p-3 bg-white space-y-2"
+                      style={{ borderColor: pdfPalette.border }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div
+                        className="text-[10px] font-bold uppercase tracking-wider"
+                        style={{ color: pdfPalette.accentInk }}
+                      >
+                        {isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+                      </div>
+                      <textarea
+                        rows={3}
+                        data-testid="invoice-inline-custom-note"
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        placeholder={
+                          isBn
+                            ? 'শর্তাবলী, ডেলিভারি নির্দেশনা বা অতিরিক্ত মন্তব্য লিখুন...'
+                            : 'Write delivery instructions, terms, or remarks...'
+                        }
+                        className="w-full px-2.5 py-2 rounded border border-slate-300 text-xs text-slate-800 resize-y"
+                      />
+                      {inlineBar(
+                        saveCustomNoteEdit,
+                        noteDraft.trim() ? (
+                          <button
+                            type="button"
+                            onClick={() => setNoteDraft('')}
+                            className="px-2 py-1 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-600 cursor-pointer"
+                          >
+                            {isBn ? 'মুছুন' : 'Clear'}
+                          </button>
+                        ) : undefined
+                      )}
+                    </div>
+                  ) : invoice.customNote?.trim() ? (
+                    <div
+                      className="border rounded-lg overflow-hidden bg-white"
+                      style={{ borderColor: pdfPalette.border }}
+                    >
+                      <div
+                        className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider border-b"
+                        style={{
+                          color: pdfPalette.accentInk,
+                          backgroundColor: pdfPalette.subtleBg,
+                          borderColor: pdfPalette.border,
+                        }}
+                      >
+                        {isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+                      </div>
+                      <div className="px-3 py-2.5 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed min-h-[44px]">
+                        {invoice.customNote.trim()}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className="border border-dashed rounded-lg px-3 py-3 text-xs text-slate-400 hover:text-slate-600 transition-colors"
+                      style={{ borderColor: pdfPalette.border, backgroundColor: '#FAFCFF' }}
+                    >
+                      <div className="text-[10px] font-bold uppercase tracking-wider mb-0.5" style={{ color: pdfPalette.accentInk }}>
+                        {isBn ? 'অতিরিক্ত নোট / মন্তব্য (ফাঁকা বক্স)' : 'NOTES / REMARKS (WRITABLE BOX)'}
+                      </div>
+                      <div>
+                        {isBn
+                          ? 'এই ফাঁকা স্থানে নোট, শর্ত বা বিশেষ মন্তব্য লিখতে ক্লিক করুন...'
+                          : 'Click to write notes, terms, or remarks in this blank PDF space...'}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Last-Line Fixed Same-Row Signatures & Footer (Locked on Last Line, Same-Volume Scaling) */}
@@ -2119,9 +2241,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                             {businessProfile.signaturePngDataUrl && onUpdateBusinessProfile && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  onUpdateBusinessProfile({ signaturePngDataUrl: undefined })
-                                }
+                                onClick={() => setConfirmRemoveAsset('signature')}
                                 className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer"
                               >
                                 {isBn ? 'সরান' : 'Remove'}
@@ -2206,6 +2326,29 @@ export const InvoicePreviewModal: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      <ConfirmDeleteModal
+        open={confirmRemoveAsset !== null}
+        lang={lang}
+        message={
+          confirmRemoveAsset === 'logo'
+            ? isBn
+              ? 'আপনি কি আপনার প্রতিষ্ঠানের লোগো সরাতে চান?'
+              : 'Are you sure you want to remove the business logo?'
+            : isBn
+            ? 'আপনি কি অনুমোদিত স্বাক্ষরের ছবি সরাতে চান?'
+            : 'Are you sure you want to remove the authorized signature image?'
+        }
+        onCancel={() => setConfirmRemoveAsset(null)}
+        onConfirm={() => {
+          if (confirmRemoveAsset === 'logo') {
+            onUpdateBusinessProfile?.({ logoPngDataUrl: undefined });
+          } else if (confirmRemoveAsset === 'signature') {
+            onUpdateBusinessProfile?.({ signaturePngDataUrl: undefined });
+          }
+          setConfirmRemoveAsset(null);
+        }}
+      />
     </DismissibleOverlay>
   );
 };

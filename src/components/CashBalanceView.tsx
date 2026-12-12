@@ -36,6 +36,7 @@ import { formatBDT, formatDeficitSummary, formatNumber, getAccountDisplayName, t
 import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DismissibleOverlay } from './DismissibleOverlay';
 import { FormErrorBanner } from './FormErrorBanner';
 import { PaymentAllocationInputs } from './PaymentAllocationInputs';
@@ -156,6 +157,11 @@ export const CashBalanceView: React.FC<Props> = ({
   const [settleDate, setSettleDate] = useState(getDhakaToday());
   const [settleError, setSettleError] = useState<FormFieldError | null>(null);
   const [settleWarning, setSettleWarning] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'transfer' | 'adjustment' | 'expense' | 'settlement' | 'category';
+    id: string;
+    label: string;
+  } | null>(null);
 
   const hasOpenBanglaWarning = lang === 'bn' && Object.values(openWarnings).some(Boolean);
   const hasAdjBanglaWarning = lang === 'bn' && (adjWarnings.amount || adjWarnings.reason);
@@ -1168,7 +1174,13 @@ export const CashBalanceView: React.FC<Props> = ({
                       <strong className="font-mono-num">{formatBDT(tr.amount, lang)}</strong>
                       <button
                         type="button"
-                        onClick={() => onDeleteTransfer(tr.id)}
+                        onClick={() =>
+                          setPendingDelete({
+                            kind: 'transfer',
+                            id: tr.id,
+                            label: `${accountOptions.find((a) => a.id === tr.fromAccount)?.label} → ${accountOptions.find((a) => a.id === tr.toAccount)?.label} (${formatBDT(tr.amount, lang)})`,
+                          })
+                        }
                         aria-label={`${lang === 'bn' ? 'ট্রান্সফার মুছুন' : 'Delete transfer'} ${formatBDT(tr.amount, lang)}`}
                         className="text-red-600 hover:bg-red-50 rounded p-1.5 cursor-pointer"
                       >
@@ -1237,7 +1249,13 @@ export const CashBalanceView: React.FC<Props> = ({
                         </strong>
                         <button
                           type="button"
-                          onClick={() => onDeleteAdjustment(adj.id)}
+                          onClick={() =>
+                            setPendingDelete({
+                              kind: 'adjustment',
+                              id: adj.id,
+                              label: `${localizeLedgerText(adj.reason, lang, 'note')} (${formatBDT(adj.amount, lang)})`,
+                            })
+                          }
                           aria-label={`${lang === 'bn' ? 'সমন্বয় মুছুন' : 'Delete adjustment'} ${localizeLedgerText(adj.reason, lang, 'note')}`}
                           className="text-red-600 hover:bg-red-50 rounded p-1.5 cursor-pointer"
                         >
@@ -1343,7 +1361,13 @@ export const CashBalanceView: React.FC<Props> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => onDeleteExpense(fullExp.id)}
+                              onClick={() =>
+                                setPendingDelete({
+                                  kind: 'expense',
+                                  id: fullExp.id,
+                                  label: `${getCategoryDisplayName(item.categoryId, item.categoryName)} (${formatBDT(fullExp.totalAmount, lang)})`,
+                                })
+                              }
                               aria-label={`${lang === 'bn' ? 'ব্যয় মুছুন' : 'Delete expense'} ${getCategoryDisplayName(item.categoryId, item.categoryName)}`}
                               className="p-1.5 text-red-600 cursor-pointer"
                             >
@@ -1391,7 +1415,13 @@ export const CashBalanceView: React.FC<Props> = ({
                       </strong>
                       <button
                         type="button"
-                        onClick={() => onDeleteSettlement(st.id)}
+                        onClick={() =>
+                          setPendingDelete({
+                            kind: 'settlement',
+                            id: st.id,
+                            label: `${parentCatLabel} (${formatBDT(st.amount, lang)})`,
+                          })
+                        }
                         aria-label={`${lang === 'bn' ? 'ব্যয় পরিশোধ মুছুন' : 'Delete expense settlement'} ${parentCatLabel}`}
                         className="p-1.5 text-red-600 hover:bg-red-50 rounded cursor-pointer"
                       >
@@ -1676,7 +1706,13 @@ export const CashBalanceView: React.FC<Props> = ({
                   <span>{lang === 'bn' ? c.nameBn : c.name}</span>
                   <button
                     type="button"
-                    onClick={() => handleDeleteCategory(c.id)}
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: 'category',
+                        id: c.id,
+                        label: lang === 'bn' ? c.nameBn : c.name,
+                      })
+                    }
                     aria-label={`${lang === 'bn' ? 'মুছুন' : 'Remove'} ${lang === 'bn' ? c.nameBn : c.name}`}
                     className="p-1 text-red-600 cursor-pointer"
                   >
@@ -1849,6 +1885,28 @@ export const CashBalanceView: React.FC<Props> = ({
           </div>
         </DismissibleOverlay>
       )}
+
+      <ConfirmDeleteModal
+        open={pendingDelete !== null}
+        lang={lang}
+        message={
+          pendingDelete
+            ? lang === 'bn'
+              ? `আপনি কি "${pendingDelete.label}" মুছে ফেলতে চান? এই কাজটি বাতিল করা যাবে না।`
+              : `Are you sure you want to delete "${pendingDelete.label}"? This action cannot be undone.`
+            : ''
+        }
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          if (pendingDelete.kind === 'transfer') onDeleteTransfer(pendingDelete.id);
+          else if (pendingDelete.kind === 'adjustment') onDeleteAdjustment(pendingDelete.id);
+          else if (pendingDelete.kind === 'expense') onDeleteExpense(pendingDelete.id);
+          else if (pendingDelete.kind === 'settlement') onDeleteSettlement(pendingDelete.id);
+          else if (pendingDelete.kind === 'category') handleDeleteCategory(pendingDelete.id);
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 };

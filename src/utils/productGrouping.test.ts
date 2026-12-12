@@ -94,3 +94,81 @@ test('clusters unseen products dynamically by shared headword and auto-assigns n
   const explicitGroupItem = makeProduct('c1', 'Ghee Special', 'Gram', 'vegetable-oil');
   assert.equal(classifyProductGroup(explicitGroupItem)?.key, 'vegetable-oil');
 });
+
+test('supports custom editable clusters, empty custom groups, dismissed auto-groups, and totalQtyAllUnits', () => {
+  const products: Product[] = [
+    makeProduct('p1', 'Sunflower Oil', 'Liter'),
+    makeProduct('p2', 'Soybean Oil', 'Liter'),
+    makeProduct('p3', 'Mustard Oil', 'Gram'),
+    makeProduct('p4', 'Custom Cable', 'Piece'),
+  ];
+  const stockMap: Record<string, { quantity: number; avgCost: number; totalValue: number }> = {
+    p1: { quantity: 10, avgCost: 200, totalValue: 2000 },
+    p2: { quantity: 20, avgCost: 180, totalValue: 3600 },
+    p3: { quantity: 500, avgCost: 1, totalValue: 500 },
+    p4: { quantity: 5, avgCost: 100, totalValue: 500 },
+  };
+
+  // Promote auto group into custom group with only p1 & p4, leaving p2 & p3 standalone
+  const clusters = buildInventoryClusters(products, (id) => stockMap[id], {
+    customClusters: [
+      {
+        id: 'grp_custom_1',
+        name: 'Cooking Essentials',
+        nameBn: 'রান্নার সামগ্রী',
+        productIds: ['p1', 'p4'],
+        autoKey: 'vegetable-oil',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: 'grp_empty',
+        name: 'New Empty Group',
+        nameBn: 'নতুন খালি গ্রুপ',
+        productIds: [],
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ],
+  });
+
+  const customGrp = clusters.find((c) => c.customClusterId === 'grp_custom_1');
+  assert.ok(customGrp);
+  assert.equal(customGrp.source, 'custom');
+  assert.equal(customGrp.totalQtyAllUnits, 15);
+  assert.equal(customGrp.totalValueAllUnits, 2500);
+  assert.equal(customGrp.items.length, 2);
+
+  // Empty custom cluster stays visible as a group
+  const emptyGrp = clusters.find((c) => c.customClusterId === 'grp_empty');
+  assert.ok(emptyGrp);
+  assert.equal(emptyGrp.isGroup, true);
+  assert.equal(emptyGrp.items.length, 0);
+
+  // p2 & p3 didn't re-spawn duplicate 'vegetable-oil' auto group
+  assert.equal(clusters.some((c) => c.source === 'auto' && c.key === 'vegetable-oil'), false);
+
+  // Dismissed auto-group ungroups all items into standalone without deleting products
+  const afterDismiss = buildInventoryClusters(products, (id) => stockMap[id], {
+    dismissedAutoClusterKeys: ['vegetable-oil'],
+  });
+  assert.equal(afterDismiss.every((c) => !c.isGroup && c.source === 'standalone'), true);
+  assert.equal(afterDismiss.length, 4);
+
+  // New canola oil auto-assigns into the custom cluster owning vegetable-oil
+  const autoTarget = resolveAutoAssignedGroupKey('Canola Oil', products, {
+    customClusters: [
+      {
+        id: 'grp_custom_1',
+        name: 'Cooking Essentials',
+        nameBn: 'রান্নার সামগ্রী',
+        productIds: ['p1', 'p4'],
+        autoKey: 'vegetable-oil',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ],
+  });
+  assert.equal(autoTarget?.key, 'grp_custom_1');
+});
+

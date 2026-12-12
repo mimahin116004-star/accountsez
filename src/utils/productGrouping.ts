@@ -1,4 +1,4 @@
-import type { Language, Product } from '../types/ledger.ts';
+import type { CustomProductCluster, Language, Product } from '../types/ledger.ts';
 import { round2 } from './accounting.ts';
 import { normalizeBanglaNFC } from './banglaInput.ts';
 import { localizeLedgerText } from './bilingualEngine.ts';
@@ -7,6 +7,8 @@ export interface ProductGroupDescriptor {
   key: string;
   labelEn: string;
   labelBn: string;
+  isCustom?: boolean;
+  autoKey?: string;
 }
 
 export interface GroupUnitSummary {
@@ -31,9 +33,18 @@ export interface InventoryCluster {
   labelEn: string;
   labelBn: string;
   isGroup: boolean;
+  source: 'custom' | 'auto' | 'standalone';
+  customClusterId?: string;
+  autoKey?: string;
   items: ProductRowWithStock[];
   unitSummaries: GroupUnitSummary[];
+  totalQtyAllUnits: number;
   totalValueAllUnits: number;
+}
+
+export interface BuildInventoryClustersOptions {
+  customClusters?: CustomProductCluster[];
+  dismissedAutoClusterKeys?: string[];
 }
 
 interface StaticProductFamily {
@@ -293,10 +304,33 @@ export function classifyProductGroup(
  */
 export function resolveAutoAssignedGroupKey(
   productName: string,
-  existingProducts: Product[]
+  existingProducts: Product[],
+  options?: BuildInventoryClustersOptions
 ): ProductGroupDescriptor | null {
   const candidate = classifyProductGroup({ name: productName });
   if (!candidate) return null;
+
+  const customClusters = options?.customClusters || [];
+  const dismissedSet = new Set(options?.dismissedAutoClusterKeys || []);
+
+  // If a custom cluster explicitly owns this auto family key, assign directly into that custom cluster
+  const matchingCustom = customClusters.find((c) => c.autoKey === candidate.key);
+  if (matchingCustom) {
+    return {
+      key: matchingCustom.id,
+      labelEn: matchingCustom.name,
+      labelBn:
+        matchingCustom.nameBn?.trim() ||
+        localizeLedgerText(matchingCustom.name, 'bn', 'product') ||
+        matchingCustom.name,
+      isCustom: true,
+      autoKey: matchingCustom.autoKey,
+    };
+  }
+
+  if (dismissedSet.has(candidate.key)) {
+    return null;
+  }
 
   const matchingExisting = existingProducts.some((p) => {
     const pGroup = classifyProductGroup(p);
@@ -337,21 +371,25 @@ function aggregateUnitSummaries(items: ProductRowWithStock[]): GroupUnitSummary[
 }
 
 /**
- * Clusters products into intelligent groups (when >= 2 products share a group OR
- * a product was explicitly assigned to a group) while keeping unmatched singletons
- * as standalone items, sorted cleanly in order of appearance.
+ * Clusters products into user-customized groups and intelligent auto-groups
+ * (when >= 2 unassigned products share a family or a product was explicitly
+ * assigned to a group), while keeping unmatched or ungrouped singletons as
+ * standalone items.
  */
 export function buildInventoryClusters(
   products: Product[],
-  getStock: (productId: string) => StockSnapshotSlice | undefined
+  getStock: (productId: string) => StockSnapshotSlice | undefined,
+  options?: BuildInventoryClustersOptions
 ): InventoryCluster[] {
-  const buckets = new Map<
-    string,
-    { descriptor: ProductGroupDescriptor; items: ProductRowWithStock[] }
-  >();
-  const orderedKeys: string[] = [];
-  const ungroupedRows: ProductRowWithStock[] = [];
+  const customClusters = options?.customClusters || [];
+  const dismissedSet = new Set(options?.dismissedAutoClusterKeys || []);
+  const customById = new Map(customClusters.map((c) => [c.id, c]));
+  const supersededAutoKeys = new Set<string>();
+  for (const c of customClusters) {
+    if (c.autoKey) supersededAutoKeys.add(c.autoKey);
+  }
 
+  const rowByProductId = new Map<string, ProductRowWithStock>();
   for (const product of products) {
     const rawStock = getStock(product.id);
     const stock: StockSnapshotSlice = rawStock
@@ -361,28 +399,100 @@ export function buildInventoryClusters(
           totalValue: rawStock.totalValue,
         }
       : { quantity: 0, avgCost: 0, totalValue: 0 };
-    const row: ProductRowWithStock = { product, stock };
-    const desc = classifyProductGroup(product);
-    if (!desc) {
-      ungroupedRows.push(row);
+    rowByProductId.set(product.id, { product, stock });
+  }
+
+  // Assign each product to at most one custom cluster (explicit productIds list first, then groupKey)
+  const assignedCustomByProductId = new Map<string, string>();
+  for (const c of customClusters) {
+    for (const pid of c.productIds) {
+      if (rowByProductId.has(pid) && !assignedCustomByProductId.has(pid)) {
+        assignedCustomByProductId.set(pid, c.id);
+      }
+    }
+  }
+  for (const product of products) {
+    if (
+      !assignedCustomByProductId.has(product.id) &&
+      product.groupKey &&
+      customById.has(product.groupKey)
+    ) {
+      assignedCustomByProductId.set(product.id, product.groupKey);
+    }
+  }
+
+  const customBuckets = new Map<string, ProductRowWithStock[]>();
+  for (const c of customClusters) {
+    customBuckets.set(c.id, []);
+  }
+
+  const autoBuckets = new Map<
+    string,
+    { descriptor: ProductGroupDescriptor; items: ProductRowWithStock[] }
+  >();
+  const orderedAutoKeys: string[] = [];
+  const standaloneRows: ProductRowWithStock[] = [];
+
+  for (const product of products) {
+    const row = rowByProductId.get(product.id)!;
+    const customId = assignedCustomByProductId.get(product.id);
+    if (customId) {
+      customBuckets.get(customId)?.push(row);
       continue;
     }
-    let bucket = buckets.get(desc.key);
+
+    const desc = classifyProductGroup(product);
+    if (
+      !desc ||
+      dismissedSet.has(desc.key) ||
+      supersededAutoKeys.has(desc.key)
+    ) {
+      standaloneRows.push(row);
+      continue;
+    }
+
+    let bucket = autoBuckets.get(desc.key);
     if (!bucket) {
       bucket = { descriptor: desc, items: [] };
-      buckets.set(desc.key, bucket);
-      orderedKeys.push(desc.key);
+      autoBuckets.set(desc.key, bucket);
+      orderedAutoKeys.push(desc.key);
     }
     bucket.items.push(row);
   }
 
   const clusters: InventoryCluster[] = [];
 
-  for (const key of orderedKeys) {
-    const bucket = buckets.get(key)!;
+  // 1. Custom groups first so user-created/edited groups are easy to manage at top
+  for (const c of customClusters) {
+    const items = customBuckets.get(c.id) || [];
+    const unitSummaries = aggregateUnitSummaries(items);
+    const totalQtyAllUnits = round2(unitSummaries.reduce((acc, u) => acc + u.totalQty, 0));
+    const totalValueAllUnits = round2(items.reduce((acc, r) => acc + r.stock.totalValue, 0));
+    const labelEn = c.name.trim() || 'Group';
+    const labelBn =
+      c.nameBn?.trim() || localizeLedgerText(labelEn, 'bn', 'product') || labelEn;
+    clusters.push({
+      key: c.id,
+      labelEn,
+      labelBn,
+      isGroup: true,
+      source: 'custom',
+      customClusterId: c.id,
+      ...(c.autoKey ? { autoKey: c.autoKey } : {}),
+      items,
+      unitSummaries,
+      totalQtyAllUnits,
+      totalValueAllUnits,
+    });
+  }
+
+  // 2. Auto-detected clusters
+  for (const key of orderedAutoKeys) {
+    const bucket = autoBuckets.get(key)!;
     const hasExplicitGroup = bucket.items.some((r) => Boolean(r.product.groupKey));
     if (bucket.items.length >= 2 || hasExplicitGroup) {
       const unitSummaries = aggregateUnitSummaries(bucket.items);
+      const totalQtyAllUnits = round2(unitSummaries.reduce((acc, u) => acc + u.totalQty, 0));
       const totalValueAllUnits = round2(
         bucket.items.reduce((acc, r) => acc + r.stock.totalValue, 0)
       );
@@ -391,33 +501,33 @@ export function buildInventoryClusters(
         labelEn: bucket.descriptor.labelEn,
         labelBn: bucket.descriptor.labelBn,
         isGroup: true,
+        source: 'auto',
+        autoKey: bucket.descriptor.key,
         items: bucket.items,
         unitSummaries,
+        totalQtyAllUnits,
         totalValueAllUnits,
       });
     } else {
-      // Single standalone item — keep as standalone item/group
-      const row = bucket.items[0];
-      clusters.push({
-        key: `standalone:${row.product.id}`,
-        labelEn: row.product.name,
-        labelBn: localizeLedgerText(row.product.name, 'bn', 'product'),
-        isGroup: false,
-        items: [row],
-        unitSummaries: aggregateUnitSummaries([row]),
-        totalValueAllUnits: round2(row.stock.totalValue),
-      });
+      standaloneRows.push(bucket.items[0]);
     }
   }
 
-  for (const row of ungroupedRows) {
+  // 3. Standalone items
+  for (const row of standaloneRows) {
+    const unitSummaries = aggregateUnitSummaries([row]);
+    const totalQtyAllUnits = round2(unitSummaries.reduce((acc, u) => acc + u.totalQty, 0));
     clusters.push({
       key: `standalone:${row.product.id}`,
       labelEn: row.product.name,
-      labelBn: localizeLedgerText(row.product.name, 'bn', 'product'),
+      labelBn:
+        row.product.nameBn?.trim() ||
+        localizeLedgerText(row.product.name, 'bn', 'product'),
       isGroup: false,
+      source: 'standalone',
       items: [row],
-      unitSummaries: aggregateUnitSummaries([row]),
+      unitSummaries,
+      totalQtyAllUnits,
       totalValueAllUnits: round2(row.stock.totalValue),
     });
   }

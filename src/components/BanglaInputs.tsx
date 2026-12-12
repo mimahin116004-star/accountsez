@@ -8,6 +8,7 @@ import {
   sanitizeStrictBanglaNumber,
   sanitizeStrictBanglaPhone,
   sanitizeStrictBanglaText,
+  toAsciiDigits,
   toBanglaDigits,
 } from '../utils/banglaInput';
 import {
@@ -117,8 +118,10 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
   const displayedValue =
     draftValue !== null
       ? draftValue
-      : isStrict && validationMode === 'phone'
-      ? toBanglaDigits(value)
+      : validationMode === 'phone'
+      ? isStrict
+        ? toBanglaDigits(value)
+        : toAsciiDigits(value)
       : value;
 
   const gboardSuggestion = useMemo(() => {
@@ -190,7 +193,9 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
         return;
       }
       setDraftValue(null);
-      if (isEnglishAutoFormat) {
+      if (validationMode === 'phone') {
+        onChangeValue(toAsciiDigits(raw));
+      } else if (isEnglishAutoFormat) {
         const el = e.target;
         const caretAtEnd =
           el.selectionStart === null || el.selectionStart === raw.length;
@@ -232,7 +237,9 @@ export const BanglaTextInput: React.FC<BanglaTextInputProps> = ({
     setDraftValue(null);
     if (!isStrict) {
       onChangeValue(
-        isEnglishAutoFormat
+        validationMode === 'phone'
+          ? toAsciiDigits(raw)
+          : isEnglishAutoFormat
           ? autoCapitalizeCompletedWordsLive(raw, resolvedProfileDomain)
           : raw
       );

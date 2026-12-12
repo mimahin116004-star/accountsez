@@ -7,7 +7,11 @@ import {
   isStrictBanglaTextValid,
   normalizeBanglaNFC,
 } from '../utils/banglaInput';
-import { type BilingualDomainHint, localizeLedgerText } from '../utils/bilingualEngine';
+import {
+  type BilingualDomainHint,
+  containsBanglaChars,
+  localizeLedgerText,
+} from '../utils/bilingualEngine';
 import { BanglaTextInput } from './BanglaInputs';
 
 interface Props {
@@ -34,12 +38,22 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
   const [hasWarning, setHasWarning] = useState(false);
   const [errMsg, setErrMsg] = useState('');
 
-  const cleanEn = englishValue.trim();
-  const shouldShow = visible && lang === 'en' && cleanEn.length > 0 && containsEnglishLetters(cleanEn);
+  const targetLang: Language = lang === 'en' ? 'bn' : 'en';
+  const cleanPrimary = englishValue.trim();
+  const shouldShow =
+    visible &&
+    cleanPrimary.length > 0 &&
+    (lang === 'en'
+      ? containsEnglishLetters(cleanPrimary)
+      : containsBanglaChars(cleanPrimary));
 
-  const autoBn = shouldShow ? localizeLedgerText(cleanEn, 'bn', domainHint) : '';
+  const autoAlt = shouldShow ? localizeLedgerText(cleanPrimary, targetLang, domainHint) : '';
   const hasCustomOverride = Boolean(customBn && customBn.trim());
-  const effectiveBn = hasCustomOverride ? normalizeBanglaNFC(customBn!.trim()) : autoBn;
+  const effectiveAlt = hasCustomOverride
+    ? targetLang === 'bn'
+      ? normalizeBanglaNFC(customBn!.trim())
+      : customBn!.trim()
+    : autoAlt;
 
   useEffect(() => {
     if (!shouldShow && editing) {
@@ -49,39 +63,47 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
     }
   }, [shouldShow, editing]);
 
-  if (!shouldShow || !effectiveBn) return null;
+  if (!shouldShow || !effectiveAlt) return null;
 
   const openEditor = () => {
-    setDraft(effectiveBn);
+    setDraft(effectiveAlt);
     setHasWarning(false);
     setErrMsg('');
     setEditing(true);
   };
 
   const handleApply = () => {
-    const cleaned = normalizeBanglaNFC(draft.trim());
+    const trimmed = draft.trim();
+    const cleaned = targetLang === 'bn' ? normalizeBanglaNFC(trimmed) : trimmed;
     if (!cleaned) {
       onChangeCustomBn(undefined);
       setEditing(false);
       setErrMsg('');
       return;
     }
-    if (hasWarning || !isStrictBanglaTextValid(cleaned)) {
-      setErrMsg(BANGLA_ONLY_WARNING);
+    if (targetLang === 'bn') {
+      if (hasWarning || !isStrictBanglaTextValid(cleaned)) {
+        setErrMsg(BANGLA_ONLY_WARNING);
+        return;
+      }
+    } else if (containsBanglaChars(cleaned)) {
+      setErrMsg('অনুগ্রহ করে ইংরেজি অক্ষরে বানান লিখুন (বাংলা অক্ষর নয়)।');
       return;
     }
-    onChangeCustomBn(cleaned === autoBn ? undefined : cleaned);
+    onChangeCustomBn(cleaned === autoAlt ? undefined : cleaned);
     setEditing(false);
     setErrMsg('');
   };
 
   const handleReset = () => {
     onChangeCustomBn(undefined);
-    setDraft(autoBn);
+    setDraft(autoAlt);
     setEditing(false);
     setHasWarning(false);
     setErrMsg('');
   };
+
+  const profileDomain = domainHint === 'generic' ? 'note' : domainHint;
 
   return (
     <div
@@ -91,16 +113,18 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
       {!editing ? (
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex items-center gap-1.5 text-[var(--text-secondary)]">
-            <span className="shrink-0 font-bold text-[var(--accent-ink)]">বাং:</span>
+            <span className="shrink-0 font-bold text-[var(--accent-ink)]">
+              {targetLang === 'bn' ? 'বাং:' : 'EN:'}
+            </span>
             <span
               data-testid={testId ? `${testId}-value` : undefined}
               className="font-medium text-[var(--text-primary)] truncate"
             >
-              {effectiveBn}
+              {effectiveAlt}
             </span>
             {hasCustomOverride && (
               <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-ink)]">
-                Edited
+                {lang === 'bn' ? 'সংশোধিত' : 'Edited'}
               </span>
             )}
           </div>
@@ -110,8 +134,16 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
                 type="button"
                 data-testid={testId ? `${testId}-reset` : undefined}
                 onClick={handleReset}
-                title="Reset to auto-translation"
-                aria-label="Reset Bangla translation"
+                title={
+                  lang === 'bn'
+                    ? 'স্বয়ংক্রিয় ইংরেজি বানানে ফিরে যান'
+                    : 'Reset to auto-translation'
+                }
+                aria-label={
+                  lang === 'bn'
+                    ? 'স্বয়ংক্রিয় ইংরেজি বানান রিসেট'
+                    : 'Reset Bangla translation'
+                }
                 className="p-1 rounded hover:bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -121,12 +153,18 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
               type="button"
               data-testid={testId ? `${testId}-edit` : undefined}
               onClick={openEditor}
-              title="Edit Bangla spelling before recording"
-              aria-label="Edit Bangla translation"
+              title={
+                lang === 'bn'
+                  ? 'সংরক্ষণের আগে ইংরেজি বানান পরিবর্তন করুন'
+                  : 'Edit Bangla spelling before recording'
+              }
+              aria-label={
+                lang === 'bn' ? 'ইংরেজি বানান পরিবর্তন' : 'Edit Bangla translation'
+              }
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--accent-soft)] text-[11px] font-semibold text-[var(--accent-ink)] cursor-pointer"
             >
               <Pencil className="w-3 h-3" />
-              <span>Edit</span>
+              <span>{lang === 'bn' ? 'সংশোধন' : 'Edit'}</span>
             </button>
           </div>
         </div>
@@ -134,7 +172,9 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
             <span className="font-semibold text-[var(--accent-ink)]">
-              Edit Bangla before recording (locks once saved)
+              {targetLang === 'bn'
+                ? 'Edit Bangla spelling (saved for future records)'
+                : 'ইংরেজি বানান পরিবর্তন করুন (পরবর্তীতে সংরক্ষিত থাকবে)'}
             </span>
             <button
               type="button"
@@ -144,7 +184,7 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
               }}
               className="hover:underline cursor-pointer"
             >
-              Cancel
+              {lang === 'bn' ? 'বাতিল' : 'Cancel'}
             </button>
           </div>
           <div className="flex items-start gap-1.5">
@@ -156,11 +196,15 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
                   setDraft(val);
                   if (errMsg) setErrMsg('');
                 }}
-                lang="bn"
+                lang={targetLang}
                 domainHint={domainHint}
+                profileDomain={profileDomain}
                 onWarningChange={setHasWarning}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !containsEnglishLetters(draft)) {
+                  if (
+                    e.key === 'Enter' &&
+                    !(targetLang === 'bn' && containsEnglishLetters(draft))
+                  ) {
                     e.preventDefault();
                     handleApply();
                   } else if (e.key === 'Escape') {
@@ -168,7 +212,9 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
                     setEditing(false);
                   }
                 }}
-                placeholder="বাংলা বানান লিখুন..."
+                placeholder={
+                  targetLang === 'bn' ? 'বাংলা বানান লিখুন...' : 'Enter English spelling...'
+                }
                 className="w-full min-h-[34px] px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
               />
             </div>
@@ -176,11 +222,11 @@ export const PreRecordBanglaPreview: React.FC<Props> = ({
               type="button"
               data-testid={testId ? `${testId}-apply` : undefined}
               onClick={handleApply}
-              disabled={hasWarning}
+              disabled={targetLang === 'bn' && hasWarning}
               className="min-h-[34px] px-2.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer shrink-0"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>Apply</span>
+              <span>{lang === 'bn' ? 'প্রয়োগ' : 'Apply'}</span>
             </button>
           </div>
           {errMsg && (

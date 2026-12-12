@@ -18,6 +18,7 @@ import {
   BANGLA_ONLY_WARNING,
   isStrictBanglaTextValid,
   normalizeBanglaNFC,
+  toAsciiDigits,
   toBanglaDigits,
 } from '../utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
@@ -706,7 +707,9 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                           className="inline-flex items-center gap-1 text-[var(--accent-ink)] font-medium hover:underline"
                         >
                           <Phone className="w-3.5 h-3.5" />
-                          <span>{lang === 'bn' ? toBanglaDigits(r.phone) : r.phone}</span>
+                          <span>
+                            {lang === 'bn' ? toBanglaDigits(r.phone) : toAsciiDigits(r.phone)}
+                          </span>
                         </a>
                       ) : (
                         '—'

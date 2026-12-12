@@ -19,7 +19,7 @@ import {
   round2,
   sumAllAccountBalances,
 } from '../utils/accounting';
-import { toBanglaDigits } from '../utils/banglaInput';
+import { toAsciiDigits, toBanglaDigits } from '../utils/banglaInput';
 import {
   localizeLedgerText,
   resolveBusinessEntityInfo,
@@ -47,6 +47,7 @@ import { getUnitDisplayLabel } from '../utils/units';
 import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DateInput } from './DateInput';
 import { DismissibleOverlay } from './DismissibleOverlay';
 
@@ -80,6 +81,7 @@ type ReportMode = 'individual' | 'multi' | 'full12' | 'custom';
 type ReportPreviewEditTarget =
   | { kind: 'business' }
   | { kind: 'period' }
+  | { kind: 'customNote' }
   | { kind: 'footer' }
   | { kind: 'sale'; id: string }
   | { kind: 'purchase'; id: string }
@@ -116,8 +118,13 @@ export const ReportsView: React.FC<Props> = ({
   const [bizDraft, setBizDraft] = useState({ name: '', phone: '', address: '' });
   const [rowDraft, setRowDraft] = useState({ party: '', quantity: '', totalPrice: '' });
   const [footerDraft, setFooterDraft] = useState('');
+  const [customNoteDraft, setCustomNoteDraft] = useState('');
+  const [confirmRemoveLogo, setConfirmRemoveLogo] = useState(false);
   const [previewUploadErr, setPreviewUploadErr] = useState('');
   const secNum = (n: string) => (lang === 'bn' ? toBanglaDigits(n) : n);
+  const activeReportCustomNote =
+    (lang === 'bn' ? ledger.profile.reportCustomNoteBn : ledger.profile.reportCustomNote)?.trim() ||
+    '';
 
   const entityInfo = resolveBusinessEntityInfo(ledger.profile, lang);
   const pdfPalette = useMemo(
@@ -704,7 +711,11 @@ export const ReportsView: React.FC<Props> = ({
                 {entityInfo.businessName || t('appName', lang)}
               </h1>
               <p className="text-xs text-slate-600">
-                {lang === 'bn' ? toBanglaDigits(entityInfo.phone) : entityInfo.phone}
+                {entityInfo.phone
+                  ? lang === 'bn'
+                    ? toBanglaDigits(entityInfo.phone)
+                    : toAsciiDigits(entityInfo.phone)
+                  : ''}
                 {entityInfo.address ? ` · ${entityInfo.address}` : ''} ·{' '}
                 {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
               </p>
@@ -1216,6 +1227,27 @@ export const ReportsView: React.FC<Props> = ({
           </table>
         </section>
 
+        {activeReportCustomNote && (
+          <section
+            className="print-section border rounded-lg overflow-hidden bg-white"
+            style={{ borderColor: pdfPalette.border }}
+          >
+            <div
+              className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider border-b"
+              style={{
+                color: pdfPalette.accentInk,
+                backgroundColor: pdfPalette.subtleBg,
+                borderColor: pdfPalette.border,
+              }}
+            >
+              {lang === 'bn' ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+            </div>
+            <div className="px-3 py-2.5 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed min-h-[44px]">
+              {activeReportCustomNote}
+            </div>
+          </section>
+        )}
+
         <footer
           className="pt-4 border-t flex justify-between text-[11px] text-slate-500"
           style={{ borderColor: pdfPalette.border }}
@@ -1309,6 +1341,18 @@ export const ReportsView: React.FC<Props> = ({
               lang === 'bn'
                 ? { reportFooterNoteBn: clean || undefined }
                 : { reportFooterNote: clean || undefined }
+            );
+          }
+          setPreviewEdit(null);
+        };
+
+        const saveCustomNoteEdit = () => {
+          if (onUpdateProfilePatch) {
+            const clean = customNoteDraft.trim();
+            onUpdateProfilePatch(
+              lang === 'bn'
+                ? { reportCustomNoteBn: clean || undefined }
+                : { reportCustomNote: clean || undefined }
             );
           }
           setPreviewEdit(null);
@@ -1499,7 +1543,7 @@ export const ReportsView: React.FC<Props> = ({
                                 {entityInfo.logoPngDataUrl && onUpdateProfilePatch && (
                                   <button
                                     type="button"
-                                    onClick={() => onUpdateProfilePatch({ logoPngDataUrl: undefined })}
+                                    onClick={() => setConfirmRemoveLogo(true)}
                                     className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] text-red-700 cursor-pointer"
                                   >
                                     <Trash2 className="w-2.5 h-2.5" />
@@ -1533,7 +1577,11 @@ export const ReportsView: React.FC<Props> = ({
                               {entityInfo.businessName || t('appName', lang)}
                             </div>
                             <div className="text-xs text-slate-600">
-                              {lang === 'bn' ? toBanglaDigits(entityInfo.phone) : entityInfo.phone}
+                              {entityInfo.phone
+                                ? lang === 'bn'
+                                  ? toBanglaDigits(entityInfo.phone)
+                                  : toAsciiDigits(entityInfo.phone)
+                                : ''}
                               {entityInfo.address ? ` · ${entityInfo.address}` : ''} ·{' '}
                               {lang === 'bn' ? 'আর্থিক ও ব্যবসায়িক প্রতিবেদন' : 'Financial & Business Statement'}
                             </div>
@@ -2009,6 +2057,120 @@ export const ReportsView: React.FC<Props> = ({
                       </div>
                     </div>
 
+                    {/* Writable Blank-Space Custom Notes Box */}
+                    <div
+                      data-testid="reports-preview-section-custom-note"
+                      onClick={() => {
+                        if (previewEdit?.kind !== 'customNote') {
+                          setCustomNoteDraft(activeReportCustomNote);
+                          setPreviewEdit({ kind: 'customNote' });
+                        }
+                      }}
+                      title={
+                        lang === 'bn'
+                          ? 'এই ফাঁকা স্থানে অতিরিক্ত নোট বা মন্তব্য লিখতে ক্লিক করুন'
+                          : 'Click to write notes or remarks in this blank area'
+                      }
+                      className={`rounded-lg cursor-pointer transition-shadow ${
+                        previewEdit?.kind === 'customNote'
+                          ? 'ring-2 ring-[var(--accent)]'
+                          : 'hover:ring-2 hover:ring-[var(--accent)]/40'
+                      }`}
+                    >
+                      {previewEdit?.kind === 'customNote' ? (
+                        <div
+                          className="border rounded-lg p-3 bg-white space-y-2"
+                          style={{ borderColor: pdfPalette.border }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div
+                            className="text-[10px] font-bold uppercase tracking-wider"
+                            style={{ color: pdfPalette.accentInk }}
+                          >
+                            {lang === 'bn' ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+                          </div>
+                          <textarea
+                            rows={3}
+                            data-testid="reports-inline-custom-note"
+                            value={customNoteDraft}
+                            onChange={(e) => setCustomNoteDraft(e.target.value)}
+                            placeholder={
+                              lang === 'bn'
+                                ? 'প্রতিবেদনের অতিরিক্ত মন্তব্য, সারসংক্ষেপ বা নির্দেশনা লিখুন...'
+                                : 'Write report notes, audit remarks, or observations...'
+                            }
+                            className="w-full px-2.5 py-2 rounded border border-slate-300 text-xs text-slate-800 resize-y"
+                          />
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {customNoteDraft.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => setCustomNoteDraft('')}
+                                className="px-2 py-0.5 rounded border border-slate-300 bg-white text-[11px] font-semibold text-slate-600 cursor-pointer"
+                              >
+                                {lang === 'bn' ? 'মুছুন' : 'Clear'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setPreviewEdit(null)}
+                              className="px-2 py-0.5 rounded border border-slate-300 text-[11px] text-slate-600 cursor-pointer"
+                            >
+                              {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="reports-inline-custom-note-save"
+                              onClick={saveCustomNoteEdit}
+                              className="px-2.5 py-0.5 rounded text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                              style={{ backgroundColor: pdfPalette.accent }}
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>{lang === 'bn' ? 'সংরক্ষণ' : 'Save'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : activeReportCustomNote ? (
+                        <div
+                          className="border rounded-lg overflow-hidden bg-white"
+                          style={{ borderColor: pdfPalette.border }}
+                        >
+                          <div
+                            className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider border-b"
+                            style={{
+                              color: pdfPalette.accentInk,
+                              backgroundColor: pdfPalette.subtleBg,
+                              borderColor: pdfPalette.border,
+                            }}
+                          >
+                            {lang === 'bn' ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
+                          </div>
+                          <div className="px-3 py-2.5 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed min-h-[44px]">
+                            {activeReportCustomNote}
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          className="border border-dashed rounded-lg px-3 py-2.5 text-xs text-slate-400 hover:text-slate-600 transition-colors"
+                          style={{ borderColor: pdfPalette.border, backgroundColor: '#FAFCFF' }}
+                        >
+                          <div
+                            className="text-[10px] font-bold uppercase tracking-wider mb-0.5"
+                            style={{ color: pdfPalette.accentInk }}
+                          >
+                            {lang === 'bn'
+                              ? 'অতিরিক্ত নোট / মন্তব্য (ফাঁকা বক্স)'
+                              : 'NOTES / REMARKS (WRITABLE BOX)'}
+                          </div>
+                          <div>
+                            {lang === 'bn'
+                              ? 'এই ফাঁকা স্থানে অতিরিক্ত মন্তব্য বা নোট লিখতে ক্লিক করুন...'
+                              : 'Click to write additional notes or remarks in this blank PDF space...'}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
                     <footer
                       data-testid="reports-preview-section-footer"
                       onClick={() => {
@@ -2057,6 +2219,21 @@ export const ReportsView: React.FC<Props> = ({
           </DismissibleOverlay>
         );
       })()}
+
+      <ConfirmDeleteModal
+        open={confirmRemoveLogo}
+        lang={lang}
+        message={
+          lang === 'bn'
+            ? 'আপনি কি আপনার প্রতিষ্ঠানের লোগো সরাতে চান?'
+            : 'Are you sure you want to remove the business logo?'
+        }
+        onCancel={() => setConfirmRemoveLogo(false)}
+        onConfirm={() => {
+          onUpdateProfilePatch?.({ logoPngDataUrl: undefined });
+          setConfirmRemoveLogo(false);
+        }}
+      />
     </div>
   );
 };

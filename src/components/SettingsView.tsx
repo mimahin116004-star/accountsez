@@ -39,6 +39,7 @@ import {
   isStrictBanglaTextValid,
   isValidFlexibleEmail,
   normalizeBanglaNFC,
+  toAsciiDigits,
   toBanglaDigits,
 } from '../utils/banglaInput';
 import {
@@ -79,6 +80,7 @@ import {
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BanglaTextInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FormErrorBanner } from './FormErrorBanner';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -115,7 +117,7 @@ export const SettingsView: React.FC<Props> = ({
     lang === 'bn' ? ledger.profile.businessNameBn || '' : ledger.profile.businessName || ''
   );
   const [phone, setPhone] = useState(() =>
-    lang === 'bn' ? toBanglaDigits(ledger.profile.phone) : ledger.profile.phone
+    lang === 'bn' ? toBanglaDigits(ledger.profile.phone) : toAsciiDigits(ledger.profile.phone)
   );
   const [email, setEmail] = useState(ledger.profile.email || '');
   const [address, setAddress] = useState(() =>
@@ -167,6 +169,11 @@ export const SettingsView: React.FC<Props> = ({
   const [profileError, setProfileError] = useState<FormFieldError | null>(null);
   const [profileSaved, setProfileSaved] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'logo' | 'signature' | 'mfs' | 'pair';
+    id: string;
+    label: string;
+  } | null>(null);
   const profileSavedTimerRef = useRef<number | null>(null);
 
   const hasBanglaProfileWarning =
@@ -234,7 +241,9 @@ export const SettingsView: React.FC<Props> = ({
     setBusinessName(
       lang === 'bn' ? ledger.profile.businessNameBn || '' : ledger.profile.businessName || ''
     );
-    setPhone(lang === 'bn' ? toBanglaDigits(ledger.profile.phone) : ledger.profile.phone);
+    setPhone(
+      lang === 'bn' ? toBanglaDigits(ledger.profile.phone) : toAsciiDigits(ledger.profile.phone)
+    );
     setEmail(ledger.profile.email || '');
     setAddress(lang === 'bn' ? ledger.profile.addressBn || '' : ledger.profile.address || '');
     setLogoPngDataUrl(ledger.profile.logoPngDataUrl);
@@ -1034,7 +1043,13 @@ export const SettingsView: React.FC<Props> = ({
                   <button
                     type="button"
                     data-testid="settings-logo-remove"
-                    onClick={() => setLogoPngDataUrl(undefined)}
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: 'logo',
+                        id: 'logo',
+                        label: lang === 'bn' ? 'ব্যবসার লোগো' : 'Business Logo',
+                      })
+                    }
                     className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
                   >
                     {lang === 'bn' ? 'সরান' : 'Remove'}
@@ -1097,7 +1112,13 @@ export const SettingsView: React.FC<Props> = ({
                   <button
                     type="button"
                     data-testid="settings-signature-remove"
-                    onClick={() => setSignaturePngDataUrl(undefined)}
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: 'signature',
+                        id: 'signature',
+                        label: lang === 'bn' ? 'অনুমোদিত স্বাক্ষর' : 'Authorized Signature',
+                      })
+                    }
                     className="text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
                   >
                     {lang === 'bn' ? 'সরান' : 'Remove'}
@@ -1182,7 +1203,16 @@ export const SettingsView: React.FC<Props> = ({
                 {m.id !== 'bkash' && (
                   <button
                     type="button"
-                    onClick={() => handleRemoveMfs(m.id)}
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: 'mfs',
+                        id: m.id,
+                        label:
+                          lang === 'bn'
+                            ? m.nameBn || localizeLedgerText(m.name, 'bn', 'business')
+                            : localizeLedgerText(m.name, 'en', 'business'),
+                      })
+                    }
                     aria-label={
                       lang === 'bn'
                         ? `${m.nameBn || localizeLedgerText(m.name, 'bn', 'business')} মুছুন`
@@ -1588,7 +1618,13 @@ export const SettingsView: React.FC<Props> = ({
                   <span className="font-medium text-[var(--accent-ink)]">{pair.bn}</span>
                   <button
                     type="button"
-                    onClick={() => handleRemoveCustomPair(pair.en)}
+                    onClick={() =>
+                      setPendingDelete({
+                        kind: 'pair',
+                        id: pair.en,
+                        label: `${pair.en} ↔ ${pair.bn}`,
+                      })
+                    }
                     aria-label={`Remove ${pair.en}`}
                     className="ml-0.5 text-red-600 hover:text-red-800 cursor-pointer"
                   >
@@ -2106,6 +2142,27 @@ export const SettingsView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      <ConfirmDeleteModal
+        open={pendingDelete !== null}
+        lang={lang}
+        message={
+          pendingDelete
+            ? lang === 'bn'
+              ? `আপনি কি "${pendingDelete.label}" মুছে ফেলতে চান?`
+              : `Are you sure you want to remove "${pendingDelete.label}"?`
+            : ''
+        }
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (!pendingDelete) return;
+          if (pendingDelete.kind === 'logo') setLogoPngDataUrl(undefined);
+          else if (pendingDelete.kind === 'signature') setSignaturePngDataUrl(undefined);
+          else if (pendingDelete.kind === 'mfs') handleRemoveMfs(pendingDelete.id);
+          else if (pendingDelete.kind === 'pair') handleRemoveCustomPair(pendingDelete.id);
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 };

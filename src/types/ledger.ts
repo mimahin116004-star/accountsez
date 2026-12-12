@@ -83,6 +83,16 @@ export interface Product {
   createdAt: string;
 }
 
+export interface CustomProductCluster {
+  id: string;
+  name: string;
+  nameBn?: string;
+  productIds: string[];
+  autoKey?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface OpeningBalanceEntry {
   monthKey: string; // YYYY-MM (first recorded month)
   cash: number;
@@ -271,6 +281,8 @@ export interface BusinessProfile {
   invoiceFooterNoteBn?: string;
   reportFooterNote?: string;
   reportFooterNoteBn?: string;
+  reportCustomNote?: string;
+  reportCustomNoteBn?: string;
   customBilingualPairs?: CustomBilingualPair[];
   mfsAccounts: MfsAccount[];
   language: Language;
@@ -294,6 +306,7 @@ export interface InvoiceRegistryEntry {
   contentHash?: string;
   revisionCount?: number;
   updatedAt?: string;
+  customNote?: string;
 }
 
 export interface InvoiceRegistry {
@@ -305,6 +318,8 @@ export interface InvoiceRegistry {
 export interface LedgerData {
   profile: BusinessProfile;
   products: Product[];
+  customProductClusters?: CustomProductCluster[];
+  dismissedAutoClusterKeys?: string[];
   openingBalances: OpeningBalanceEntry;
   openingInventory: OpeningInventoryItem[];
   sales: SaleTransaction[];
