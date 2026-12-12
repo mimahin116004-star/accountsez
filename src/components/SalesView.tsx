@@ -24,6 +24,7 @@ import {
   isStrictBanglaTextValid,
   isValidFlexibleEmail,
   normalizeBanglaNFC,
+  toAsciiDigits,
   toBanglaDigits,
 } from '../utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaToday } from '../utils/dateDhaka';
@@ -55,6 +56,7 @@ import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { DateInput } from './DateInput';
 import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
 import { InlineInvoiceEditPayload, InvoicePreviewModal } from './InvoicePreviewModal';
@@ -106,6 +108,7 @@ interface Props {
     nextInvoiceNumber: string,
     nextGroupKey?: string
   ) => void;
+  onUpdateInvoiceNote?: (groupKey: string, customNote: string) => void;
   onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
   onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
@@ -119,9 +122,10 @@ export const SalesView: React.FC<Props> = ({
   onSaveSales,
   onDeleteSale,
   onGoToInventory,
-  onQuickEditProduct,
+  onQuickEditProduct: _onQuickEditProduct,
   onEnsureInvoiceRevision,
   onUpdateInvoiceNumber,
+  onUpdateInvoiceNote,
   onUpdateProfilePatch,
   onUpdatePartyProfile,
 }) => {
@@ -158,6 +162,11 @@ export const SalesView: React.FC<Props> = ({
   } | null>(null);
   const [generatingInvoiceKey, setGeneratingInvoiceKey] = useState<string | null>(null);
   const [invoiceFeedback, setInvoiceFeedback] = useState<string>('');
+  const [pendingDeleteSale, setPendingDeleteSale] = useState<{
+    id: string;
+    label: string;
+  } | null>(null);
+  const [pendingRemoveLineKey, setPendingRemoveLineKey] = useState<string | null>(null);
 
   const makeLine = (prodId: string): SaleLineDraft => ({
     key: `sl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -270,21 +279,45 @@ export const SalesView: React.FC<Props> = ({
       ].some((candidate) => candidate.trim().toLowerCase() === normVal)
     );
     if (match) {
-      setCustomerNameBnDraft(match.nameBn);
+      setCustomerNameBnDraft(
+        lang === 'en'
+          ? match.nameBn
+          : containsEnglishLetters(match.name)
+          ? match.name
+          : localizeLedgerText(resolveLocalizedRecordField(match.name, match.nameBn, 'bn', 'person'), 'en', 'person')
+      );
       setCustomerEntity(
-        match.entityName
+        match.entityName || match.entityNameBn
           ? resolveLocalizedRecordField(match.entityName, match.entityNameBn, lang, 'business')
           : ''
       );
-      setCustomerEntityBnDraft(match.entityNameBn);
-      setPhone(match.phone || '');
+      setCustomerEntityBnDraft(
+        lang === 'en'
+          ? match.entityNameBn
+          : match.entityName && containsEnglishLetters(match.entityName)
+          ? match.entityName
+          : undefined
+      );
+      setPhone(
+        match.phone
+          ? lang === 'bn'
+            ? toBanglaDigits(match.phone)
+            : toAsciiDigits(match.phone)
+          : ''
+      );
       setCustomerEmail(match.email || '');
       setCustomerAddress(
-        match.address
+        match.address || match.addressBn
           ? resolveLocalizedRecordField(match.address, match.addressBn, lang, 'address')
           : ''
       );
-      setCustomerAddressBnDraft(match.addressBn);
+      setCustomerAddressBnDraft(
+        lang === 'en'
+          ? match.addressBn
+          : match.address && containsEnglishLetters(match.address)
+          ? match.address
+          : undefined
+      );
       setCustomerAddressType(match.addressType);
       setSaveAsFrequent(true);
     } else if (!isEditing) {
@@ -494,26 +527,7 @@ export const SalesView: React.FC<Props> = ({
       }
     }
 
-    // Apply product name edits if changed
-    if (edit.items && onQuickEditProduct) {
-      for (const patch of edit.items) {
-        const origProd = ledger.products.find((p) => p.id === patch.productId);
-        if (origProd) {
-          const origDisplay = resolveLocalizedRecordField(
-            origProd.name,
-            origProd.nameBn,
-            lang,
-            'product'
-          );
-          if (patch.productName.trim() && patch.productName.trim() !== origDisplay) {
-            onQuickEditProduct(origProd.id, {
-              name: patch.productName.trim(),
-              unit: origProd.unit,
-            });
-          }
-        }
-      }
-    }
+    // Product names remain locked during sales; edits are managed in Inventory.
 
     const nextRowAmounts = rows.map((r) => {
       const patch = itemPatchMap.get(r.id);
@@ -768,16 +782,40 @@ export const SalesView: React.FC<Props> = ({
       address: sale.customerAddress,
       addressBn: knownAddressBn,
     });
-    setCustomerNameBnDraft(undefined);
-    setCustomerEntityBnDraft(undefined);
-    setCustomerAddressBnDraft(undefined);
+    setCustomerNameBnDraft(
+      lang === 'en'
+        ? knownNameBn
+        : containsEnglishLetters(sale.customerName)
+        ? sale.customerName
+        : undefined
+    );
+    setCustomerEntityBnDraft(
+      lang === 'en'
+        ? knownEntityBn
+        : sale.customerEntity && containsEnglishLetters(sale.customerEntity)
+        ? sale.customerEntity
+        : undefined
+    );
+    setCustomerAddressBnDraft(
+      lang === 'en'
+        ? knownAddressBn
+        : sale.customerAddress && containsEnglishLetters(sale.customerAddress)
+        ? sale.customerAddress
+        : undefined
+    );
     setCustomerName(resolveLocalizedRecordField(sale.customerName, knownNameBn, lang, 'person'));
     setCustomerEntity(
       sale.customerEntity || knownEntityBn
         ? resolveLocalizedRecordField(sale.customerEntity, knownEntityBn, lang, 'business')
         : ''
     );
-    setPhone(sale.phone || '');
+    setPhone(
+      sale.phone
+        ? lang === 'bn'
+          ? toBanglaDigits(sale.phone)
+          : toAsciiDigits(sale.phone)
+        : ''
+    );
     setCustomerEmail(sale.customerEmail || '');
     setCustomerAddress(
       sale.customerAddress || knownAddressBn
@@ -826,16 +864,40 @@ export const SalesView: React.FC<Props> = ({
       address: invoice.partyAddress,
       addressBn: knownAddressBn,
     });
-    setCustomerNameBnDraft(undefined);
-    setCustomerEntityBnDraft(undefined);
-    setCustomerAddressBnDraft(undefined);
+    setCustomerNameBnDraft(
+      lang === 'en'
+        ? knownNameBn
+        : containsEnglishLetters(invoice.partyName)
+        ? invoice.partyName
+        : undefined
+    );
+    setCustomerEntityBnDraft(
+      lang === 'en'
+        ? knownEntityBn
+        : invoice.partyEntity && containsEnglishLetters(invoice.partyEntity)
+        ? invoice.partyEntity
+        : undefined
+    );
+    setCustomerAddressBnDraft(
+      lang === 'en'
+        ? knownAddressBn
+        : invoice.partyAddress && containsEnglishLetters(invoice.partyAddress)
+        ? invoice.partyAddress
+        : undefined
+    );
     setCustomerName(resolveLocalizedRecordField(invoice.partyName, knownNameBn, lang, 'person'));
     setCustomerEntity(
       invoice.partyEntity || knownEntityBn
         ? resolveLocalizedRecordField(invoice.partyEntity, knownEntityBn, lang, 'business')
         : ''
     );
-    setPhone(invoice.partyPhone || '');
+    setPhone(
+      invoice.partyPhone
+        ? lang === 'bn'
+          ? toBanglaDigits(invoice.partyPhone)
+          : toAsciiDigits(invoice.partyPhone)
+        : ''
+    );
     setCustomerEmail(invoice.partyEmail || '');
     setCustomerAddress(
       invoice.partyAddress || knownAddressBn
@@ -882,7 +944,7 @@ export const SalesView: React.FC<Props> = ({
     setLines((prev) => [...prev, makeLine(sellableProducts[0]?.id || '')]);
   };
 
-  const handleRemoveLine = (key: string) => {
+  const commitRemoveLine = (key: string) => {
     setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.key !== key) : prev));
     setBanglaWarnings((prev) => {
       const next = { ...prev };
@@ -891,6 +953,14 @@ export const SalesView: React.FC<Props> = ({
       delete next[`varCost:${key}`];
       return next;
     });
+  };
+
+  const handleRemoveLine = (key: string) => {
+    if (isEditing && editingIds.includes(key)) {
+      setPendingRemoveLineKey(key);
+      return;
+    }
+    commitRemoveLine(key);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -1085,9 +1155,18 @@ export const SalesView: React.FC<Props> = ({
     const groupId =
       existingGroupId || (lineComputations.length > 1 ? `inv_s_${Date.now()}` : undefined);
 
-    const trimmedName = normalizeBanglaNFC(customerName).trim();
-    const trimmedEntity = normalizeBanglaNFC(customerEntity).trim();
-    const trimmedAddress = normalizeBanglaNFC(customerAddress).trim();
+    const trimmedName =
+      lang === 'en'
+        ? normalizeAndAutoCorrectProfileText(customerName, 'person').trim()
+        : normalizeBanglaNFC(customerName).trim();
+    const trimmedEntity =
+      lang === 'en'
+        ? normalizeAndAutoCorrectProfileText(customerEntity, 'business').trim()
+        : normalizeBanglaNFC(customerEntity).trim();
+    const trimmedAddress =
+      lang === 'en'
+        ? normalizeAndAutoCorrectProfileText(customerAddress, 'address').trim()
+        : normalizeBanglaNFC(customerAddress).trim();
 
     let finalCustomerName = trimmedName;
     let finalCustomerNameBn: string | undefined;
@@ -1098,19 +1177,21 @@ export const SalesView: React.FC<Props> = ({
 
     if (isEditing && editOrigParty) {
       if (lang === 'bn') {
-        finalCustomerName =
-          editOrigParty.name && containsEnglishLetters(editOrigParty.name)
-            ? editOrigParty.name
-            : trimmedName;
+        finalCustomerName = customerNameBnDraft?.trim()
+          ? normalizeAndAutoCorrectProfileText(customerNameBnDraft.trim(), 'person').trim()
+          : editOrigParty.name && containsEnglishLetters(editOrigParty.name)
+          ? editOrigParty.name
+          : localizeLedgerText(trimmedName, 'en', 'person');
         finalCustomerNameBn = trimmedName;
         if (containsEnglishLetters(finalCustomerName) && containsBanglaChars(finalCustomerNameBn)) {
           registerBilingualPair(finalCustomerName, finalCustomerNameBn);
         }
         if (trimmedEntity) {
-          finalCustomerEntity =
-            editOrigParty.entityName && containsEnglishLetters(editOrigParty.entityName)
-              ? editOrigParty.entityName
-              : trimmedEntity;
+          finalCustomerEntity = customerEntityBnDraft?.trim()
+            ? normalizeAndAutoCorrectProfileText(customerEntityBnDraft.trim(), 'business').trim()
+            : editOrigParty.entityName && containsEnglishLetters(editOrigParty.entityName)
+            ? editOrigParty.entityName
+            : localizeLedgerText(trimmedEntity, 'en', 'business');
           finalCustomerEntityBn = trimmedEntity;
           if (containsEnglishLetters(finalCustomerEntity) && containsBanglaChars(finalCustomerEntityBn)) {
             registerBilingualPair(finalCustomerEntity, finalCustomerEntityBn);
@@ -1120,10 +1201,11 @@ export const SalesView: React.FC<Props> = ({
           finalCustomerEntityBn = undefined;
         }
         if (trimmedAddress) {
-          finalCustomerAddress =
-            editOrigParty.address && containsEnglishLetters(editOrigParty.address)
-              ? editOrigParty.address
-              : trimmedAddress;
+          finalCustomerAddress = customerAddressBnDraft?.trim()
+            ? normalizeAndAutoCorrectProfileText(customerAddressBnDraft.trim(), 'address').trim()
+            : editOrigParty.address && containsEnglishLetters(editOrigParty.address)
+            ? editOrigParty.address
+            : localizeLedgerText(trimmedAddress, 'en', 'address');
           finalCustomerAddressBn = trimmedAddress;
           if (containsEnglishLetters(finalCustomerAddress) && containsBanglaChars(finalCustomerAddressBn)) {
             registerBilingualPair(finalCustomerAddress, finalCustomerAddressBn);
@@ -1134,17 +1216,27 @@ export const SalesView: React.FC<Props> = ({
         }
       } else {
         finalCustomerName = trimmedName;
-        finalCustomerNameBn = editOrigParty.nameBn;
+        finalCustomerNameBn = customerNameBnDraft?.trim()
+          ? normalizeBanglaNFC(customerNameBnDraft.trim())
+          : editOrigParty.nameBn || localizeLedgerText(trimmedName, 'bn', 'person');
         if (finalCustomerNameBn && containsEnglishLetters(finalCustomerName)) {
           registerBilingualPair(finalCustomerName, finalCustomerNameBn);
         }
         finalCustomerEntity = trimmedEntity || undefined;
-        finalCustomerEntityBn = finalCustomerEntity ? editOrigParty.entityNameBn : undefined;
+        finalCustomerEntityBn = finalCustomerEntity
+          ? customerEntityBnDraft?.trim()
+            ? normalizeBanglaNFC(customerEntityBnDraft.trim())
+            : editOrigParty.entityNameBn || localizeLedgerText(finalCustomerEntity, 'bn', 'business')
+          : undefined;
         if (finalCustomerEntity && finalCustomerEntityBn && containsEnglishLetters(finalCustomerEntity)) {
           registerBilingualPair(finalCustomerEntity, finalCustomerEntityBn);
         }
         finalCustomerAddress = trimmedAddress || undefined;
-        finalCustomerAddressBn = finalCustomerAddress ? editOrigParty.addressBn : undefined;
+        finalCustomerAddressBn = finalCustomerAddress
+          ? customerAddressBnDraft?.trim()
+            ? normalizeBanglaNFC(customerAddressBnDraft.trim())
+            : editOrigParty.addressBn || localizeLedgerText(finalCustomerAddress, 'bn', 'address')
+          : undefined;
         if (finalCustomerAddress && finalCustomerAddressBn && containsEnglishLetters(finalCustomerAddress)) {
           registerBilingualPair(finalCustomerAddress, finalCustomerAddressBn);
         }
@@ -1154,14 +1246,14 @@ export const SalesView: React.FC<Props> = ({
       finalCustomerNameBn = customerNameBnDraft?.trim()
         ? normalizeBanglaNFC(customerNameBnDraft.trim())
         : localizeLedgerText(trimmedName, 'bn', 'person');
-      if (customerNameBnDraft?.trim() && containsEnglishLetters(trimmedName)) {
+      if (containsEnglishLetters(trimmedName) && containsBanglaChars(finalCustomerNameBn)) {
         registerBilingualPair(trimmedName, finalCustomerNameBn);
       }
       if (trimmedEntity) {
         finalCustomerEntityBn = customerEntityBnDraft?.trim()
           ? normalizeBanglaNFC(customerEntityBnDraft.trim())
           : localizeLedgerText(trimmedEntity, 'bn', 'business');
-        if (customerEntityBnDraft?.trim() && containsEnglishLetters(trimmedEntity)) {
+        if (containsEnglishLetters(trimmedEntity) && containsBanglaChars(finalCustomerEntityBn)) {
           registerBilingualPair(trimmedEntity, finalCustomerEntityBn);
         }
       }
@@ -1169,14 +1261,36 @@ export const SalesView: React.FC<Props> = ({
         finalCustomerAddressBn = customerAddressBnDraft?.trim()
           ? normalizeBanglaNFC(customerAddressBnDraft.trim())
           : localizeLedgerText(trimmedAddress, 'bn', 'address');
-        if (customerAddressBnDraft?.trim() && containsEnglishLetters(trimmedAddress)) {
+        if (containsEnglishLetters(trimmedAddress) && containsBanglaChars(finalCustomerAddressBn)) {
           registerBilingualPair(trimmedAddress, finalCustomerAddressBn);
         }
       }
     } else {
       finalCustomerNameBn = trimmedName;
-      if (trimmedEntity) finalCustomerEntityBn = trimmedEntity;
-      if (trimmedAddress) finalCustomerAddressBn = trimmedAddress;
+      finalCustomerName = customerNameBnDraft?.trim()
+        ? normalizeAndAutoCorrectProfileText(customerNameBnDraft.trim(), 'person').trim()
+        : localizeLedgerText(trimmedName, 'en', 'person');
+      if (containsEnglishLetters(finalCustomerName) && containsBanglaChars(finalCustomerNameBn)) {
+        registerBilingualPair(finalCustomerName, finalCustomerNameBn);
+      }
+      if (trimmedEntity) {
+        finalCustomerEntityBn = trimmedEntity;
+        finalCustomerEntity = customerEntityBnDraft?.trim()
+          ? normalizeAndAutoCorrectProfileText(customerEntityBnDraft.trim(), 'business').trim()
+          : localizeLedgerText(trimmedEntity, 'en', 'business');
+        if (containsEnglishLetters(finalCustomerEntity) && containsBanglaChars(finalCustomerEntityBn)) {
+          registerBilingualPair(finalCustomerEntity, finalCustomerEntityBn);
+        }
+      }
+      if (trimmedAddress) {
+        finalCustomerAddressBn = trimmedAddress;
+        finalCustomerAddress = customerAddressBnDraft?.trim()
+          ? normalizeAndAutoCorrectProfileText(customerAddressBnDraft.trim(), 'address').trim()
+          : localizeLedgerText(trimmedAddress, 'en', 'address');
+        if (containsEnglishLetters(finalCustomerAddress) && containsBanglaChars(finalCustomerAddressBn)) {
+          registerBilingualPair(finalCustomerAddress, finalCustomerAddressBn);
+        }
+      }
     }
 
     const records: SaleTransaction[] = lineComputations.map((c, idx) => {
@@ -1328,7 +1442,11 @@ export const SalesView: React.FC<Props> = ({
                         c.entityName
                           ? resolveLocalizedRecordField(c.entityName, c.entityNameBn, lang, 'business')
                           : '',
-                        c.phone || '',
+                        c.phone
+                          ? lang === 'bn'
+                            ? toBanglaDigits(c.phone)
+                            : toAsciiDigits(c.phone)
+                          : '',
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -1336,7 +1454,7 @@ export const SalesView: React.FC<Props> = ({
                   ))}
                 </datalist>
                 <PreRecordBanglaPreview
-                  visible={!isEditing}
+                  visible={true}
                   lang={lang}
                   englishValue={customerName}
                   domainHint="person"
@@ -1363,7 +1481,7 @@ export const SalesView: React.FC<Props> = ({
                   className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-entity', error?.fieldId)}`}
                 />
                 <PreRecordBanglaPreview
-                  visible={!isEditing}
+                  visible={true}
                   lang={lang}
                   englishValue={customerEntity}
                   domainHint="business"
@@ -1466,7 +1584,7 @@ export const SalesView: React.FC<Props> = ({
                   className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass('sale-address', error?.fieldId)}`}
                 />
                 <PreRecordBanglaPreview
-                  visible={!isEditing}
+                  visible={true}
                   lang={lang}
                   englishValue={customerAddress}
                   domainHint="address"
@@ -1489,10 +1607,20 @@ export const SalesView: React.FC<Props> = ({
 
             {/* Multi-Product Line Items */}
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
                   {lang === 'bn' ? 'পণ্য সমূহ' : 'Products'} ({formatNumber(lines.length, lang)})
                 </span>
+                <button
+                  type="button"
+                  onClick={onGoToInventory}
+                  data-testid="sale-rename-in-inventory-hint"
+                  className="text-[11px] font-medium text-[var(--accent-ink)] hover:underline cursor-pointer"
+                >
+                  {lang === 'bn'
+                    ? 'পণ্যের নাম পরিবর্তন করতে ইনভেন্টরিতে যান →'
+                    : 'To rename products, edit in Inventory →'}
+                </button>
               </div>
 
               {sellableProducts.length === 0 && !isEditing && (
@@ -1553,9 +1681,6 @@ export const SalesView: React.FC<Props> = ({
                           corpusWords={productCorpusWords}
                           selectedId={line.productId}
                           onSelect={(item) => updateLine(line.key, { productId: item.id })}
-                          onEditItem={(item, patch) => {
-                            onQuickEditProduct?.(item.id, patch);
-                          }}
                           lang={lang}
                           required
                           ariaLabel={`${t('goodsName', lang)} ${formatNumber(idx + 1, lang)}`}
@@ -1998,7 +2123,12 @@ export const SalesView: React.FC<Props> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onDeleteSale(s.id)}
+                          onClick={() =>
+                            setPendingDeleteSale({
+                              id: s.id,
+                              label: `${dispCustomer}${prod ? ` · ${resolveLocalizedRecordField(prod.name, prod.nameBn, lang, 'product')}` : ''}`,
+                            })
+                          }
                           aria-label={
                             lang === 'bn'
                               ? `${dispCustomerBn}-এর বিক্রয় মুছুন`
@@ -2116,12 +2246,40 @@ export const SalesView: React.FC<Props> = ({
                 }
               : undefined
           }
+          onUpdateInvoiceNote={onUpdateInvoiceNote}
           onSaveInlineInvoiceEdit={(edit) =>
             handleSaveInlineInvoiceEdit(livePreviewInvoice, edit)
           }
           onClose={() => setPreviewState(null)}
         />
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteSale || pendingRemoveLineKey)}
+        lang={lang}
+        message={
+          pendingRemoveLineKey
+            ? lang === 'bn'
+              ? 'আপনি কি নিশ্চিতভাবে এই পণ্যটি বিক্রয় ইনভয়েস থেকে সরাতে চান?'
+              : 'Are you sure you want to remove this product item from the sale invoice?'
+            : lang === 'bn'
+            ? `আপনি কি নিশ্চিতভাবে "${pendingDeleteSale?.label}" বিক্রয় রেকর্ডটি মুছে ফেলতে চান? এটি মজুদের হিসাবকেও প্রভাবিত করবে।`
+            : `Are you sure you want to delete the sale "${pendingDeleteSale?.label}"? This will also restore stock balances.`
+        }
+        onCancel={() => {
+          setPendingDeleteSale(null);
+          setPendingRemoveLineKey(null);
+        }}
+        onConfirm={() => {
+          if (pendingRemoveLineKey) {
+            commitRemoveLine(pendingRemoveLineKey);
+            setPendingRemoveLineKey(null);
+          } else if (pendingDeleteSale) {
+            onDeleteSale(pendingDeleteSale.id);
+            setPendingDeleteSale(null);
+          }
+        }}
+      />
     </div>
   );
 };

@@ -807,6 +807,35 @@ export default function App() {
           createdAt: existing?.createdAt || nowIso,
           contentHash: existing?.contentHash,
           revisionCount: existing?.revisionCount ?? 0,
+          ...(existing?.customNote ? { customNote: existing.customNote } : {}),
+          updatedAt: nowIso,
+        };
+        return {
+          ...prev,
+          invoiceRegistry: {
+            ...base,
+            entries,
+          },
+        };
+      });
+    },
+    [mutateLedger]
+  );
+
+  const handleUpdateInvoiceNote = useCallback(
+    (groupKey: string, customNote: string) => {
+      const cleanNote = customNote.trim().slice(0, 800);
+      const nowIso = new Date().toISOString();
+      mutateLedger((prev) => {
+        const base = prev.invoiceRegistry || { salesSeq: 0, purchasesSeq: 0, entries: {} };
+        const entries = { ...(base.entries || {}) };
+        const existing = entries[groupKey];
+        entries[groupKey] = {
+          invoiceNumber: existing?.invoiceNumber || '',
+          createdAt: existing?.createdAt || nowIso,
+          contentHash: existing?.contentHash,
+          revisionCount: existing?.revisionCount ?? 0,
+          ...(cleanNote ? { customNote: cleanNote } : {}),
           updatedAt: nowIso,
         };
         return {
@@ -905,6 +934,33 @@ export default function App() {
           ],
         };
       });
+    },
+    [mutateLedger]
+  );
+
+  const handleUpdateProductGrouping = useCallback(
+    (payload: {
+      customProductClusters: NonNullable<LedgerData['customProductClusters']>;
+      dismissedAutoClusterKeys: string[];
+      products?: Product[];
+      auditSummary: string;
+    }) => {
+      mutateLedger((prev) => ({
+        ...prev,
+        ...(payload.products ? { products: payload.products } : {}),
+        customProductClusters: payload.customProductClusters,
+        dismissedAutoClusterKeys: payload.dismissedAutoClusterKeys,
+        auditLog: [
+          ...prev.auditLog,
+          {
+            id: `aud_${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            action: 'edit',
+            entityType: 'ProductGroup',
+            summary: payload.auditSummary,
+          },
+        ],
+      }));
     },
     [mutateLedger]
   );
@@ -1369,6 +1425,7 @@ export default function App() {
           onQuickEditProduct={handleQuickEditProduct}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
+          onUpdateInvoiceNote={handleUpdateInvoiceNote}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onUpdatePartyProfile={handleUpdatePartyProfile}
           onSaveSales={(
@@ -1492,6 +1549,7 @@ export default function App() {
           onNewProductIntentConsumed={() => setOpenNewProductInPurchase(false)}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
+          onUpdateInvoiceNote={handleUpdateInvoiceNote}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onUpdatePartyProfile={handleUpdatePartyProfile}
           onDismissOutOfStockReminder={(productId: string) => {
@@ -1585,6 +1643,27 @@ export default function App() {
                   : prev.savedSuppliers;
                 const sumPrice = round2(purchaseList.reduce((acc, p) => acc + p.totalPrice, 0));
 
+                const customGroupProductAdds = new Map<string, string[]>();
+                for (const np of newProducts) {
+                  if (np.groupKey && (prev.customProductClusters || []).some((c) => c.id === np.groupKey)) {
+                    const list = customGroupProductAdds.get(np.groupKey) || [];
+                    list.push(np.id);
+                    customGroupProductAdds.set(np.groupKey, list);
+                  }
+                }
+                const nextCustomProductClusters =
+                  customGroupProductAdds.size > 0
+                    ? (prev.customProductClusters || []).map((c) => {
+                        const additions = customGroupProductAdds.get(c.id);
+                        if (!additions || additions.length === 0) return c;
+                        return {
+                          ...c,
+                          productIds: Array.from(new Set([...c.productIds, ...additions])),
+                          updatedAt: new Date().toISOString(),
+                        };
+                      })
+                    : prev.customProductClusters;
+
                 return {
                   ...prev,
                   profile: {
@@ -1592,6 +1671,9 @@ export default function App() {
                     dismissedOutOfStockIds: nextDismissed,
                   },
                   products: mergedProducts,
+                  ...(nextCustomProductClusters !== undefined
+                    ? { customProductClusters: nextCustomProductClusters }
+                    : {}),
                   purchases: nextPurchases,
                   settlements: nextSettlements,
                   savedSuppliers: nextSavedSuppliers,
@@ -1654,6 +1736,7 @@ export default function App() {
           }}
           onQuickEditProduct={handleQuickEditProduct}
           onUpdatePartyProfile={handleUpdatePartyProfile}
+          onUpdateProductGrouping={handleUpdateProductGrouping}
           onAddProduct={(product: Product) => {
             mutateLedger((prev) => ({
               ...prev,

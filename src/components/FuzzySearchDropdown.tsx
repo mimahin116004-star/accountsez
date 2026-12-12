@@ -6,6 +6,7 @@ import {
   containsEnglishLetters,
   normalizeBanglaNFC,
   sanitizeStrictBanglaText,
+  toAsciiDigits,
   toBanglaDigits,
 } from '../utils/banglaInput';
 import {
@@ -652,7 +653,7 @@ export function FuzzySearchDropdown<T extends FuzzySearchItem>({
                           {lang === 'bn' ? 'পণ্য সম্পাদনা' : 'Edit Product'}
                         </span>
                         <span className="text-[10px] font-mono-num text-[var(--text-muted)]">
-                          {lang === 'bn' ? toBanglaDigits(item.code) : item.code}
+                          {lang === 'bn' ? toBanglaDigits(item.code) : toAsciiDigits(item.code)}
                         </span>
                       </div>
 
@@ -809,7 +810,7 @@ export function FuzzySearchDropdown<T extends FuzzySearchItem>({
 
                       <div className="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)] font-mono-num text-[10px] font-semibold text-[var(--text-secondary)]">
-                          {lang === 'bn' ? toBanglaDigits(item.code) : item.code}
+                          {lang === 'bn' ? toBanglaDigits(item.code) : toAsciiDigits(item.code)}
                         </span>
                         <span>
                           {lang === 'bn' ? 'একক' : 'Unit'}: {getUnitDisplayLabel(item.unit, lang)}

@@ -4,7 +4,9 @@ import type { Product } from '../types/ledger.ts';
 import {
   buildInventoryClusters,
   classifyProductGroup,
+  deleteOrDismissProductCluster,
   resolveAutoAssignedGroupKey,
+  upsertCustomProductCluster,
 } from './productGrouping.ts';
 
 function makeProduct(id: string, name: string, unit: string, groupKey?: string): Product {
@@ -171,4 +173,58 @@ test('supports custom editable clusters, empty custom groups, dismissed auto-gro
   });
   assert.equal(autoTarget?.key, 'grp_custom_1');
 });
+
+test('upsertCustomProductCluster and deleteOrDismissProductCluster manage custom and auto groups safely without deleting products', () => {
+  const products: Product[] = [
+    makeProduct('p1', 'Sunflower Oil', 'Liter'),
+    makeProduct('p2', 'Soybean Oil', 'Liter'),
+    makeProduct('p3', 'Miniket Rice', 'KG'),
+  ];
+
+  // Create a custom group containing p1 and p3
+  const created = upsertCustomProductCluster({
+    name: 'Kitchen Pack',
+    nameBn: 'রান্নার প্যাক',
+    productIds: ['p1', 'p3'],
+    customClusters: [],
+    dismissedAutoClusterKeys: [],
+    products,
+    nowIso: '2026-12-01T10:00:00Z',
+  });
+  assert.equal(created.customProductClusters.length, 1);
+  const newGrpId = created.customProductClusters[0].id;
+  assert.deepEqual(created.customProductClusters[0].productIds, ['p1', 'p3']);
+  assert.equal(created.products.find((p) => p.id === 'p1')?.groupKey, newGrpId);
+  assert.equal(created.products.find((p) => p.id === 'p3')?.groupKey, newGrpId);
+
+  // Move p1 to a newly promoted auto group (rice -> Grain Pack) and verify p1 leaves Kitchen Pack
+  const promoted = upsertCustomProductCluster({
+    autoKeyToPromote: 'rice',
+    name: 'Grain Pack',
+    nameBn: 'শস্য প্যাক',
+    productIds: ['p1', 'p3'],
+    customClusters: created.customProductClusters,
+    dismissedAutoClusterKeys: created.dismissedAutoClusterKeys,
+    products: created.products,
+    nowIso: '2026-12-01T11:00:00Z',
+  });
+  assert.equal(promoted.customProductClusters.length, 2);
+  const oldGrp = promoted.customProductClusters.find((c) => c.id === newGrpId)!;
+  const grainGrp = promoted.customProductClusters.find((c) => c.autoKey === 'rice')!;
+  assert.deepEqual(oldGrp.productIds, []);
+  assert.deepEqual(grainGrp.productIds, ['p1', 'p3']);
+
+  // Deleting Grain Pack keeps all 3 products intact and dismisses autoKey 'rice'
+  const deleted = deleteOrDismissProductCluster({
+    clusterId: grainGrp.id,
+    customClusters: promoted.customProductClusters,
+    dismissedAutoClusterKeys: promoted.dismissedAutoClusterKeys,
+    products: promoted.products,
+  });
+  assert.equal(deleted.products.length, 3);
+  assert.equal(deleted.customProductClusters.some((c) => c.id === grainGrp.id), false);
+  assert.equal(deleted.dismissedAutoClusterKeys.includes('rice'), true);
+  assert.equal(deleted.products.find((p) => p.id === 'p3')?.groupKey, undefined);
+});
+
 

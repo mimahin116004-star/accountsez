@@ -534,3 +534,152 @@ export function buildInventoryClusters(
 
   return clusters;
 }
+
+export interface UpsertCustomClusterParams {
+  clusterId?: string;
+  autoKeyToPromote?: string;
+  name: string;
+  nameBn?: string;
+  productIds: string[];
+  customClusters: CustomProductCluster[];
+  dismissedAutoClusterKeys: string[];
+  products: Product[];
+  nowIso?: string;
+}
+
+export interface ProductGroupingMutationResult {
+  customProductClusters: CustomProductCluster[];
+  dismissedAutoClusterKeys: string[];
+  products: Product[];
+}
+
+/**
+ * Creates a new custom product group, edits an existing custom group, or
+ * promotes an auto-detected group into a customized group with the selected
+ * products while keeping each product in at most one custom cluster.
+ */
+export function upsertCustomProductCluster({
+  clusterId,
+  autoKeyToPromote,
+  name,
+  nameBn,
+  productIds,
+  customClusters,
+  dismissedAutoClusterKeys,
+  products,
+  nowIso = new Date().toISOString(),
+}: UpsertCustomClusterParams): ProductGroupingMutationResult {
+  const cleanName = name.trim();
+  const cleanNameBn = nameBn?.trim() ? normalizeBanglaNFC(nameBn.trim()) : undefined;
+  const validProductIdSet = new Set(products.map((p) => p.id));
+  const selectedIds = Array.from(
+    new Set(productIds.filter((id) => validProductIdSet.has(id)))
+  );
+  const selectedSet = new Set(selectedIds);
+
+  let targetId = clusterId;
+  let nextClusters = customClusters.map((c) => ({
+    ...c,
+    productIds: c.productIds.filter((pid) => !selectedSet.has(pid)),
+  }));
+
+  if (targetId && nextClusters.some((c) => c.id === targetId)) {
+    nextClusters = nextClusters.map((c) => {
+      if (c.id !== targetId) return c;
+      return {
+        ...c,
+        name: cleanName || c.name,
+        ...(cleanNameBn ? { nameBn: cleanNameBn } : { nameBn: undefined }),
+        productIds: selectedIds,
+        updatedAt: nowIso,
+      };
+    });
+  } else {
+    targetId = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newCluster: CustomProductCluster = {
+      id: targetId,
+      name: cleanName || 'Custom Group',
+      ...(cleanNameBn ? { nameBn: cleanNameBn } : {}),
+      productIds: selectedIds,
+      ...(autoKeyToPromote ? { autoKey: autoKeyToPromote } : {}),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    nextClusters = [newCluster, ...nextClusters];
+  }
+
+  const nextDismissed = autoKeyToPromote
+    ? dismissedAutoClusterKeys.filter((k) => k !== autoKeyToPromote)
+    : [...dismissedAutoClusterKeys];
+
+  const nextProducts = products.map((p) => {
+    if (selectedSet.has(p.id)) {
+      return { ...p, groupKey: targetId };
+    }
+    if (p.groupKey === targetId || (autoKeyToPromote && p.groupKey === autoKeyToPromote)) {
+      const rest = { ...p };
+      delete rest.groupKey;
+      return rest;
+    }
+    return p;
+  });
+
+  return {
+    customProductClusters: nextClusters,
+    dismissedAutoClusterKeys: nextDismissed,
+    products: nextProducts,
+  };
+}
+
+export interface DeleteOrDismissClusterParams {
+  clusterId?: string;
+  autoKey?: string;
+  customClusters: CustomProductCluster[];
+  dismissedAutoClusterKeys: string[];
+  products: Product[];
+}
+
+/**
+ * Deletes a custom product cluster or ungroups/dismisses an auto-detected group
+ * while keeping all underlying inventory products completely intact.
+ */
+export function deleteOrDismissProductCluster({
+  clusterId,
+  autoKey,
+  customClusters,
+  dismissedAutoClusterKeys,
+  products,
+}: DeleteOrDismissClusterParams): ProductGroupingMutationResult {
+  const existingCustom = clusterId
+    ? customClusters.find((c) => c.id === clusterId)
+    : undefined;
+  const resolvedAutoKey = autoKey || existingCustom?.autoKey;
+
+  const nextClusters = clusterId
+    ? customClusters.filter((c) => c.id !== clusterId)
+    : [...customClusters];
+
+  const dismissedSet = new Set(dismissedAutoClusterKeys);
+  if (resolvedAutoKey) {
+    dismissedSet.add(resolvedAutoKey);
+  }
+
+  const nextProducts = products.map((p) => {
+    if (
+      (clusterId && p.groupKey === clusterId) ||
+      (resolvedAutoKey && p.groupKey === resolvedAutoKey)
+    ) {
+      const rest = { ...p };
+      delete rest.groupKey;
+      return rest;
+    }
+    return p;
+  });
+
+  return {
+    customProductClusters: nextClusters,
+    dismissedAutoClusterKeys: Array.from(dismissedSet),
+    products: nextProducts,
+  };
+}
+

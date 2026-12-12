@@ -1,6 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, Edit2, Factory, History, Layers, Plus, Trash2, Users, X } from 'lucide-react';
-import type { Language, LedgerData, OpeningInventoryItem, Product, SupplySourceType, UnitType } from '../types/ledger';
+import { ChevronDown, Edit2, Factory, FolderPlus, History, Layers, Plus, Trash2, Users, X } from 'lucide-react';
+import type {
+  CustomProductCluster,
+  Language,
+  LedgerData,
+  OpeningInventoryItem,
+  Product,
+  SupplySourceType,
+  UnitType,
+} from '../types/ledger';
 import type { ComputedLedgerState, MonthSnapshot } from '../utils/accounting';
 import { round2 } from '../utils/accounting';
 import {
@@ -27,9 +35,13 @@ import {
 import { normalizePartyKey } from '../utils/invoice';
 import {
   buildInventoryClusters,
+  deleteOrDismissProductCluster,
   getGroupDisplayLabel,
+  type InventoryCluster,
   type ProductGroupDescriptor,
+  upsertCustomProductCluster,
 } from '../utils/productGrouping';
+import { normalizeAndAutoCorrectProfileText } from '../utils/textNormalization';
 import { getUnitDisplayLabel, isPresetUnit } from '../utils/units';
 import { extractVocabularyWords } from '../utils/wordAutocomplete';
 import {
@@ -37,8 +49,9 @@ import {
   FormFieldError,
   scrollAndFocusField,
 } from '../utils/formErrorHelper';
-import { LocalizedNumberInput } from './BanglaInputs';
+import { BanglaTextInput, LocalizedNumberInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DismissibleOverlay } from './DismissibleOverlay';
 import { FormErrorBanner } from './FormErrorBanner';
 import { FuzzySearchDropdown } from './FuzzySearchDropdown';
@@ -61,6 +74,12 @@ interface Props {
   onQuickEditProduct?: (productId: string, patch: { name: string; unit: UnitType }) => void;
   onDeleteProduct: (productId: string) => void;
   onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
+  onUpdateProductGrouping?: (payload: {
+    customProductClusters: CustomProductCluster[];
+    dismissedAutoClusterKeys: string[];
+    products?: Product[];
+    auditSummary: string;
+  }) => void;
 }
 
 export const InventoryView: React.FC<Props> = ({
@@ -75,6 +94,7 @@ export const InventoryView: React.FC<Props> = ({
   onQuickEditProduct,
   onDeleteProduct,
   onUpdatePartyProfile,
+  onUpdateProductGrouping,
 }) => {
   const [showOpeningModal, setShowOpeningModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -84,6 +104,18 @@ export const InventoryView: React.FC<Props> = ({
     role: 'customer' | 'supplier';
     name: string;
   } | null>(null);
+
+  // Customizable Product Group modal / delete state
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [editingClusterId, setEditingClusterId] = useState<string | undefined>(undefined);
+  const [promotingAutoKey, setPromotingAutoKey] = useState<string | undefined>(undefined);
+  const [groupNameDraft, setGroupNameDraft] = useState('');
+  const [groupNameAltDraft, setGroupNameAltDraft] = useState<string | undefined>(undefined);
+  const [groupSelectedProductIds, setGroupSelectedProductIds] = useState<string[]>([]);
+  const [groupNameWarning, setGroupNameWarning] = useState(false);
+  const [groupModalError, setGroupModalError] = useState<FormFieldError | null>(null);
+  const [groupMemberSearch, setGroupMemberSearch] = useState('');
+  const [deletingCluster, setDeletingCluster] = useState<InventoryCluster | null>(null);
 
   const [selectedProductId, setSelectedProductId] = useState<string | null>(
     ledger.products[0]?.id || null
@@ -105,6 +137,7 @@ export const InventoryView: React.FC<Props> = ({
 
   // Edit product modal state
   const [editName, setEditName] = useState('');
+  const [editNameBnDraft, setEditNameBnDraft] = useState<string | undefined>(undefined);
   const [editUnit, setEditUnit] = useState<UnitType>('Piece');
   const [editOpeningId, setEditOpeningId] = useState<string | null>(null);
   const [editOpeningQty, setEditOpeningQty] = useState('');
@@ -237,6 +270,12 @@ export const InventoryView: React.FC<Props> = ({
         localizeLedgerText(p.name, 'bn', 'product'),
       ].some((cand) => normalizeBanglaNFC(cand.trim()).toLowerCase() === target);
     });
+    const resolvedOpenEn =
+      lang === 'en'
+        ? normalizedGoodName
+        : openGoodNameBn?.trim()
+        ? normalizeAndAutoCorrectProfileText(openGoodNameBn.trim(), 'product').trim()
+        : localizeLedgerText(normalizedGoodName, 'en', 'product');
     const resolvedOpenBn =
       lang === 'en'
         ? normalizeBanglaNFC(
@@ -244,17 +283,16 @@ export const InventoryView: React.FC<Props> = ({
           )
         : normalizedGoodName;
     if (
-      lang === 'en' &&
-      containsEnglishLetters(normalizedGoodName) &&
+      containsEnglishLetters(resolvedOpenEn) &&
       resolvedOpenBn &&
       containsBanglaChars(resolvedOpenBn)
     ) {
-      registerBilingualPair(normalizedGoodName, resolvedOpenBn);
+      registerBilingualPair(resolvedOpenEn, resolvedOpenBn);
     }
     const now = new Date().toISOString();
     const product: Product = existingProd || {
       id: `prod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      name: normalizedGoodName,
+      name: resolvedOpenEn,
       ...(resolvedOpenBn ? { nameBn: resolvedOpenBn } : {}),
       unit: normalizedUnit,
       createdAt: now,
@@ -283,6 +321,13 @@ export const InventoryView: React.FC<Props> = ({
     const existingOpen = ledger.openingInventory.find((o) => o.productId === product.id);
     setEditingProduct(product);
     setEditName(resolveLocalizedRecordField(product.name, product.nameBn, lang, 'product'));
+    setEditNameBnDraft(
+      lang === 'en'
+        ? product.nameBn
+        : containsEnglishLetters(product.name)
+        ? product.name
+        : undefined
+    );
     setEditUnit(
       isPresetUnit(product.unit)
         ? product.unit
@@ -380,16 +425,21 @@ export const InventoryView: React.FC<Props> = ({
       return;
     }
 
-    const preserveEnName =
-      lang === 'bn' &&
-      containsBanglaChars(trimmedName) &&
-      containsEnglishLetters(editingProduct.name);
-    const nextPrimaryName = preserveEnName ? editingProduct.name : trimmedName;
+    const nextPrimaryName =
+      lang === 'en'
+        ? trimmedName
+        : editNameBnDraft?.trim()
+        ? normalizeAndAutoCorrectProfileText(editNameBnDraft.trim(), 'product').trim()
+        : containsBanglaChars(trimmedName) && containsEnglishLetters(editingProduct.name)
+        ? editingProduct.name
+        : localizeLedgerText(trimmedName, 'en', 'product');
     const nextNameBn =
       lang === 'bn' && containsBanglaChars(trimmedName)
         ? trimmedName
         : lang === 'en'
-        ? editingProduct.nameBn || localizeLedgerText(trimmedName, 'bn', 'product')
+        ? editNameBnDraft?.trim()
+          ? normalizeBanglaNFC(editNameBnDraft.trim())
+          : editingProduct.nameBn || localizeLedgerText(trimmedName, 'bn', 'product')
         : editingProduct.nameBn;
 
     if (
@@ -464,14 +514,151 @@ export const InventoryView: React.FC<Props> = ({
     [ledger.products, lang]
   );
 
+  const customProductClusters = useMemo(
+    () => ledger.customProductClusters || [],
+    [ledger.customProductClusters]
+  );
+  const dismissedAutoClusterKeys = useMemo(
+    () => ledger.dismissedAutoClusterKeys || [],
+    [ledger.dismissedAutoClusterKeys]
+  );
+
   const inventoryClusters = useMemo(
     () =>
       buildInventoryClusters(
         ledger.products,
-        (id) => monthSnapshot.closingInventoryByProduct[id]
+        (id) => monthSnapshot.closingInventoryByProduct[id],
+        {
+          customClusters: customProductClusters,
+          dismissedAutoClusterKeys,
+        }
       ),
-    [ledger.products, monthSnapshot.closingInventoryByProduct]
+    [ledger.products, monthSnapshot.closingInventoryByProduct, customProductClusters, dismissedAutoClusterKeys]
   );
+
+  const openCreateGroupModal = () => {
+    setEditingClusterId(undefined);
+    setPromotingAutoKey(undefined);
+    setGroupNameDraft('');
+    setGroupNameAltDraft(undefined);
+    setGroupSelectedProductIds([]);
+    setGroupNameWarning(false);
+    setGroupModalError(null);
+    setGroupMemberSearch('');
+    setGroupModalOpen(true);
+  };
+
+  const openEditGroupModal = (cluster: InventoryCluster) => {
+    const customCluster =
+      cluster.source === 'custom' && cluster.customClusterId
+        ? customProductClusters.find((c) => c.id === cluster.customClusterId)
+        : undefined;
+    setEditingClusterId(customCluster?.id);
+    setPromotingAutoKey(cluster.source === 'auto' ? cluster.autoKey : customCluster?.autoKey);
+    const primaryLabel = lang === 'bn' ? cluster.labelBn : cluster.labelEn;
+    setGroupNameDraft(primaryLabel);
+    setGroupNameAltDraft(
+      lang === 'en'
+        ? cluster.labelBn
+        : containsEnglishLetters(cluster.labelEn)
+        ? cluster.labelEn
+        : undefined
+    );
+    setGroupSelectedProductIds(cluster.items.map((it) => it.product.id));
+    setGroupNameWarning(false);
+    setGroupModalError(null);
+    setGroupMemberSearch('');
+    setGroupModalOpen(true);
+  };
+
+  const handleSaveGroupModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateProductGrouping) return;
+    setGroupModalError(null);
+    const cleanInput = normalizeBanglaNFC(groupNameDraft.trim());
+    if (
+      lang === 'bn' &&
+      (groupNameWarning || (cleanInput && !isStrictBanglaTextValid(cleanInput)))
+    ) {
+      setGroupModalError({
+        fieldId: 'group-modal-name-input',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'গ্রুপের নাম শুধুমাত্র বাংলায় লিখুন।',
+      });
+      return;
+    }
+    if (!cleanInput) {
+      setGroupModalError({
+        fieldId: 'group-modal-name-input',
+        message: lang === 'bn' ? 'গ্রুপের নাম আবশ্যক।' : 'Group name is required.',
+        suggestion:
+          lang === 'bn'
+            ? 'গ্রুপের জন্য একটি নাম লিখুন।'
+            : 'Enter a name for this product group.',
+      });
+      return;
+    }
+
+    const nameEn =
+      lang === 'en'
+        ? cleanInput
+        : groupNameAltDraft?.trim()
+        ? normalizeAndAutoCorrectProfileText(groupNameAltDraft.trim(), 'product').trim()
+        : localizeLedgerText(cleanInput, 'en', 'product');
+    const nameBn =
+      lang === 'bn'
+        ? cleanInput
+        : groupNameAltDraft?.trim()
+        ? normalizeBanglaNFC(groupNameAltDraft.trim())
+        : localizeLedgerText(cleanInput, 'bn', 'product');
+
+    if (containsEnglishLetters(nameEn) && containsBanglaChars(nameBn)) {
+      registerBilingualPair(nameEn, nameBn);
+    }
+
+    const result = upsertCustomProductCluster({
+      clusterId: editingClusterId,
+      autoKeyToPromote: promotingAutoKey,
+      name: nameEn,
+      nameBn,
+      productIds: groupSelectedProductIds,
+      customClusters: customProductClusters,
+      dismissedAutoClusterKeys,
+      products: ledger.products,
+    });
+
+    onUpdateProductGrouping({
+      ...result,
+      auditSummary: `${editingClusterId ? 'Updated' : 'Created'} product group "${nameEn}" (${groupSelectedProductIds.length} products)`,
+    });
+
+    const createdOrUpdated = result.customProductClusters.find(
+      (c) =>
+        (editingClusterId && c.id === editingClusterId) ||
+        (!editingClusterId && promotingAutoKey && c.autoKey === promotingAutoKey) ||
+        c.name === nameEn
+    );
+    if (createdOrUpdated) {
+      setExpandedGroups((prev) => ({ ...prev, [createdOrUpdated.id]: true }));
+    }
+    setGroupModalOpen(false);
+  };
+
+  const handleConfirmDeleteCluster = () => {
+    if (!deletingCluster || !onUpdateProductGrouping) return;
+    const result = deleteOrDismissProductCluster({
+      clusterId: deletingCluster.customClusterId,
+      autoKey: deletingCluster.autoKey,
+      customClusters: customProductClusters,
+      dismissedAutoClusterKeys,
+      products: ledger.products,
+    });
+    onUpdateProductGrouping({
+      ...result,
+      auditSummary: `${deletingCluster.source === 'custom' ? 'Deleted' : 'Ungrouped'} product group "${deletingCluster.labelEn}"`,
+    });
+    setDeletingCluster(null);
+  };
 
   const groupClusters = useMemo(
     () => inventoryClusters.filter((c) => c.isGroup),
@@ -676,7 +863,7 @@ export const InventoryView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setAllGroupsExpanded(!allGroupsExpanded)}
-                className="text-xs font-semibold px-2.5 py-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] cursor-pointer"
+                className="text-xs font-semibold px-2.5 py-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-surface)] text-[var(--text-secondary)] cursor-pointer whitespace-nowrap"
               >
                 {allGroupsExpanded
                   ? lang === 'bn'
@@ -685,6 +872,17 @@ export const InventoryView: React.FC<Props> = ({
                   : lang === 'bn'
                   ? 'সব প্রসারিত করুন'
                   : 'Expand All'}
+              </button>
+            )}
+            {onUpdateProductGrouping && (
+              <button
+                type="button"
+                data-testid="inventory-new-group-btn"
+                onClick={openCreateGroupModal}
+                className="text-xs font-semibold px-2.5 py-1.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)]/70 hover:bg-[var(--accent-soft)] text-[var(--accent-ink)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'নতুন গ্রুপ' : 'New Group'}</span>
               </button>
             )}
           </div>
@@ -725,7 +923,7 @@ export const InventoryView: React.FC<Props> = ({
             />
           )}
         </div>
-        {ledger.products.length === 0 ? (
+        {ledger.products.length === 0 && customProductClusters.length === 0 ? (
           <p className="p-6 text-sm text-[var(--text-muted)] text-center rounded-b-2xl">
             {lang === 'bn'
               ? 'কোনো পণ্য যুক্ত করা হয়নি। শুরু করতে "প্রারম্ভিক ব্যালেন্স" অথবা "নতুন পণ্য যোগ করুন" বাটনে ক্লিক করুন।'
@@ -831,47 +1029,138 @@ export const InventoryView: React.FC<Props> = ({
                     <React.Fragment key={cluster.key}>
                       <tr className="bg-[var(--bg-subtle)]/75 hover:bg-[var(--bg-subtle)]">
                         <td colSpan={6} className="p-0">
-                          <button
-                            type="button"
-                            data-testid={`inventory-group-bar-${cluster.key}`}
-                            aria-expanded={expanded}
-                            onClick={() => toggleGroup(cluster.key)}
-                            className="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-left cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <ChevronDown
-                                className={`w-4 h-4 shrink-0 text-[var(--accent-ink)] transition-transform duration-150 ${
-                                  expanded ? 'rotate-0' : '-rotate-90'
-                                }`}
-                              />
-                              <Layers className="w-4 h-4 shrink-0 text-[var(--accent-ink)]" />
-                              <span className="font-bold text-sm text-[var(--text-primary)]">
-                                {groupTitle}
-                              </span>
-                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
-                                {formatNumber(cluster.items.length, lang)}{' '}
-                                {lang === 'bn' ? 'টি পণ্য' : cluster.items.length === 1 ? 'item' : 'items'}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num">
-                              {cluster.unitSummaries.map((us) => (
-                                <span
-                                  key={us.unit}
-                                  data-testid={`group-unit-summary-${cluster.key}-${us.unit.toLowerCase()}`}
-                                  className="px-2.5 py-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold whitespace-nowrap"
-                                >
-                                  {getUnitDisplayLabel(us.unit, lang)} —{' '}
-                                  {formatNumber(us.totalQty, lang)} —{' '}
-                                  <span className="text-[var(--accent-ink)] font-bold">
-                                    {formatBDT(us.totalValue, lang)}
-                                  </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              data-testid={`inventory-group-bar-${cluster.key}`}
+                              aria-expanded={expanded}
+                              onClick={() => toggleGroup(cluster.key)}
+                              className="flex-1 min-w-0 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-left cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <ChevronDown
+                                  className={`w-4 h-4 shrink-0 text-[var(--accent-ink)] transition-transform duration-150 ${
+                                    expanded ? 'rotate-0' : '-rotate-90'
+                                  }`}
+                                />
+                                <Layers className="w-4 h-4 shrink-0 text-[var(--accent-ink)]" />
+                                <span className="font-bold text-sm text-[var(--text-primary)] truncate">
+                                  {groupTitle}
                                 </span>
-                              ))}
-                            </div>
-                          </button>
+                                <span className="text-xs text-[var(--text-muted)] font-medium whitespace-nowrap tabular-nums">
+                                  · {formatNumber(cluster.items.length, lang)}{' '}
+                                  {lang === 'bn'
+                                    ? 'টি পণ্য'
+                                    : cluster.items.length === 1
+                                    ? 'item'
+                                    : 'items'}
+                                  {cluster.source === 'custom'
+                                    ? lang === 'bn'
+                                      ? ' · কাস্টম'
+                                      : ' · Custom'
+                                    : ''}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-num">
+                                {cluster.unitSummaries.length === 0 ? (
+                                  <span
+                                    data-testid={`group-total-summary-${cluster.key}`}
+                                    className="text-[var(--text-muted)] font-semibold whitespace-nowrap"
+                                  >
+                                    {formatNumber(0, lang)} {lang === 'bn' ? 'টি' : 'qty'} ·{' '}
+                                    <span className="text-[var(--accent-ink)] font-bold">
+                                      {formatBDT(0, lang)}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <>
+                                    {cluster.unitSummaries.map((us) => (
+                                      <span
+                                        key={us.unit}
+                                        data-testid={`group-unit-summary-${cluster.key}-${us.unit.toLowerCase()}`}
+                                        className="px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold whitespace-nowrap"
+                                      >
+                                        {getUnitDisplayLabel(us.unit, lang)} ·{' '}
+                                        {formatNumber(us.totalQty, lang)} ·{' '}
+                                        <span className="text-[var(--accent-ink)] font-bold">
+                                          {formatBDT(us.totalValue, lang)}
+                                        </span>
+                                      </span>
+                                    ))}
+                                    {cluster.unitSummaries.length > 1 && (
+                                      <span
+                                        data-testid={`group-total-summary-${cluster.key}`}
+                                        className="text-[var(--text-secondary)] font-bold whitespace-nowrap"
+                                      >
+                                        {lang === 'bn' ? 'মোট:' : 'Total:'}{' '}
+                                        {formatNumber(cluster.totalQtyAllUnits, lang)} ·{' '}
+                                        <span className="text-[var(--accent-ink)]">
+                                          {formatBDT(cluster.totalValueAllUnits, lang)}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </button>
+
+                            {onUpdateProductGrouping && (
+                              <div className="flex items-center gap-1 pr-3 shrink-0">
+                                <button
+                                  type="button"
+                                  data-testid={`group-edit-btn-${cluster.key}`}
+                                  onClick={() => openEditGroupModal(cluster)}
+                                  aria-label={
+                                    lang === 'bn'
+                                      ? `${groupTitle} গ্রুপ সম্পাদনা করুন`
+                                      : `Edit ${groupTitle} group`
+                                  }
+                                  title={lang === 'bn' ? 'গ্রুপ ও পণ্য সম্পাদনা' : 'Edit group & items'}
+                                  className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`group-delete-btn-${cluster.key}`}
+                                  onClick={() => setDeletingCluster(cluster)}
+                                  aria-label={
+                                    lang === 'bn'
+                                      ? `${groupTitle} গ্রুপ মুছুন`
+                                      : `Delete or ungroup ${groupTitle}`
+                                  }
+                                  title={
+                                    cluster.source === 'custom'
+                                      ? lang === 'bn'
+                                        ? 'গ্রুপ মুছুন (পণ্য থাকবে)'
+                                        : 'Delete group (keeps products)'
+                                      : lang === 'bn'
+                                      ? 'স্বয়ংক্রিয় গ্রুপ আলাদা করুন'
+                                      : 'Ungroup items'
+                                  }
+                                  className="p-2 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </td>
                       </tr>
+
+                      {expanded && cluster.items.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan={6}
+                            className="py-3 pl-9 sm:pl-11 pr-4 text-xs text-[var(--text-muted)] italic"
+                          >
+                            {lang === 'bn'
+                              ? 'এই গ্রুপে এখনো কোনো পণ্য যোগ করা হয়নি।'
+                              : 'No products assigned to this group yet.'}
+                          </td>
+                        </tr>
+                      )}
 
                       {expanded &&
                         cluster.items.map((item) =>
@@ -881,25 +1170,42 @@ export const InventoryView: React.FC<Props> = ({
                       {expanded && (
                         <tr className="bg-[var(--bg-subtle)]/25">
                           <td colSpan={6} className="py-2 pl-9 sm:pl-11 pr-4">
-                            <button
-                              type="button"
-                              data-testid={`group-add-product-${cluster.key}`}
-                              onClick={() =>
-                                onGoToPurchaseNewProduct?.({
-                                  key: cluster.key,
-                                  labelEn: cluster.labelEn,
-                                  labelBn: cluster.labelBn,
-                                })
-                              }
-                              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-dashed border-[var(--accent-border)] bg-[var(--accent-soft)]/50 hover:bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>
-                                {lang === 'bn'
-                                  ? `${groupTitle} গ্রুপে পণ্য যোগ করুন`
-                                  : `Add Product to ${groupTitle}`}
-                              </span>
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                data-testid={`group-add-product-${cluster.key}`}
+                                onClick={() =>
+                                  onGoToPurchaseNewProduct?.({
+                                    key: cluster.key,
+                                    labelEn: cluster.labelEn,
+                                    labelBn: cluster.labelBn,
+                                    isCustom: cluster.source === 'custom',
+                                    autoKey: cluster.autoKey,
+                                  })
+                                }
+                                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-dashed border-[var(--accent-border)] bg-[var(--accent-soft)]/50 hover:bg-[var(--accent-soft)] text-[var(--accent-ink)] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>
+                                  {lang === 'bn'
+                                    ? `${groupTitle} গ্রুপে নতুন পণ্য যোগ করুন`
+                                    : `Add New Product to ${groupTitle}`}
+                                </span>
+                              </button>
+                              {onUpdateProductGrouping && ledger.products.length > 0 && (
+                                <button
+                                  type="button"
+                                  data-testid={`group-manage-items-${cluster.key}`}
+                                  onClick={() => openEditGroupModal(cluster)}
+                                  className="min-h-[36px] px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    {lang === 'bn' ? 'পণ্য বাছাই ও নাম পরিবর্তন' : 'Edit Group / Assign Items'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       )}
@@ -1140,7 +1446,7 @@ export const InventoryView: React.FC<Props> = ({
                   className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('open-good-name', openError?.fieldId)}`}
                   belowInput={
                     <PreRecordBanglaPreview
-                      visible={lang === 'en'}
+                      visible={true}
                       lang={lang}
                       englishValue={openGoodName}
                       domainHint="product"
@@ -1254,6 +1560,17 @@ export const InventoryView: React.FC<Props> = ({
                   lang={lang}
                   onWarningChange={(w) => setEditWarnings((p) => ({ ...p, name: w }))}
                   className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm ${fieldHighlightClass('edit-prod-name', editError?.fieldId)}`}
+                  belowInput={
+                    <PreRecordBanglaPreview
+                      visible={true}
+                      lang={lang}
+                      englishValue={editName}
+                      domainHint="product"
+                      customBn={editNameBnDraft}
+                      onChangeCustomBn={setEditNameBnDraft}
+                      testId="edit-good-bn-preview"
+                    />
+                  }
                 />
               </div>
               <div>
@@ -1330,57 +1647,245 @@ export const InventoryView: React.FC<Props> = ({
         </DismissibleOverlay>
       )}
 
-      {/* Delete Product Confirmation Modal */}
-      {deletingProduct && (
+      {/* Create / Edit Custom Product Group Modal */}
+      {groupModalOpen && (
         <DismissibleOverlay
-          onClose={() => setDeletingProduct(null)}
-          ariaLabelledBy="delete-product-title"
+          onClose={() => setGroupModalOpen(false)}
+          ariaLabel={
+            editingClusterId || promotingAutoKey
+              ? lang === 'bn'
+                ? 'পণ্যের গ্রুপ সম্পাদনা'
+                : 'Edit Product Group'
+              : lang === 'bn'
+              ? 'নতুন পণ্যের গ্রুপ তৈরি'
+              : 'Create Product Group'
+          }
         >
-          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4">
+          <div
+            data-testid="inventory-group-modal"
+            className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 shadow-xl space-y-4"
+          >
             <div className="flex items-center justify-between">
-              <h3 id="delete-product-title" className="text-base font-bold text-red-700">
-                {lang === 'bn' ? 'পণ্য মুছে ফেলুন' : 'Delete Product'}
+              <h3 className="text-base font-bold text-[var(--text-primary)]">
+                {editingClusterId || promotingAutoKey
+                  ? lang === 'bn'
+                    ? 'পণ্যের গ্রুপ সম্পাদনা করুন'
+                    : 'Edit Product Group'
+                  : lang === 'bn'
+                  ? 'নতুন পণ্যের গ্রুপ তৈরি করুন'
+                  : 'Create Product Group'}
               </h3>
               <button
                 type="button"
-                onClick={() => setDeletingProduct(null)}
+                onClick={() => setGroupModalOpen(false)}
                 aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-2 rounded-lg hover:bg-[var(--bg-subtle)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-sm text-[var(--text-primary)]">
-              {lang === 'bn'
-                ? `আপনি কি নিশ্চিতভাবে "${resolveLocalizedRecordField(deletingProduct.name, deletingProduct.nameBn, 'bn', 'product')}" (${getUnitDisplayLabel(deletingProduct.unit, lang)}) মুছে ফেলতে চান?`
-                : `Are you sure you want to delete "${resolveLocalizedRecordField(deletingProduct.name, deletingProduct.nameBn, 'en', 'product')}" (${deletingProduct.unit})?`}
-            </p>
-            {(deletingStats.purchasesCount > 0 || deletingStats.salesCount > 0) && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                {lang === 'bn'
-                  ? `সতর্কতা: এই পণ্যের সাথে ${formatNumber(deletingStats.purchasesCount, lang)}টি ক্রয় ও ${formatNumber(deletingStats.salesCount, lang)}টি বিক্রয় রেকর্ড রয়েছে। মুছে ফেললে সেগুলোও মুছে যাবে।`
-                  : `Notice: This item has ${deletingStats.purchasesCount} purchase(s) and ${deletingStats.salesCount} sale(s). Deleting it will also remove those linked records.`}
+
+            <FormErrorBanner error={groupModalError} lang={lang} />
+
+            <form onSubmit={handleSaveGroupModal} noValidate className="space-y-4">
+              <div>
+                <label
+                  htmlFor="group-modal-name-input"
+                  className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  {lang === 'bn' ? 'গ্রুপের নাম *' : 'Group Name *'}
+                </label>
+                <BanglaTextInput
+                  id="group-modal-name-input"
+                  data-testid="group-modal-name-input"
+                  type="text"
+                  required
+                  lang={lang}
+                  domainHint="product"
+                  value={groupNameDraft}
+                  onChangeValue={setGroupNameDraft}
+                  onWarningChange={setGroupNameWarning}
+                  placeholder={
+                    lang === 'bn'
+                      ? 'যেমন: দরজা ও কাঠ বা রান্নার তেল'
+                      : 'e.g. Doors & Frames or Cooking Oils'
+                  }
+                  className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm ${fieldHighlightClass(
+                    'group-modal-name-input',
+                    groupModalError?.fieldId
+                  )}`}
+                />
+                <PreRecordBanglaPreview
+                  visible={true}
+                  lang={lang}
+                  englishValue={groupNameDraft}
+                  domainHint="product"
+                  customBn={groupNameAltDraft}
+                  onChangeCustomBn={setGroupNameAltDraft}
+                  testId="group-modal-alt-preview"
+                />
               </div>
-            )}
-            <div className="flex gap-2.5">
-              <button
-                type="button"
-                onClick={() => setDeletingProduct(null)}
-                className="flex-1 min-h-[44px] rounded-lg border border-[var(--border-hairline)] text-sm font-medium cursor-pointer"
-              >
-                {t('cancel', lang)}
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                className="flex-1 min-h-[44px] rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer"
-              >
-                {t('delete', lang)}
-              </button>
-            </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[var(--text-secondary)]">
+                    {lang === 'bn'
+                      ? `গ্রুপে পণ্য নির্বাচন করুন (${formatNumber(groupSelectedProductIds.length, lang)}টি নির্বাচিত)`
+                      : `Select products for this group (${groupSelectedProductIds.length} selected)`}
+                  </span>
+                  {groupSelectedProductIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setGroupSelectedProductIds([])}
+                      className="text-xs font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
+                    >
+                      {lang === 'bn' ? 'সব বাদ দিন' : 'Clear all'}
+                    </button>
+                  )}
+                </div>
+
+                {ledger.products.length > 5 && (
+                  <input
+                    type="text"
+                    value={groupMemberSearch}
+                    onChange={(e) => setGroupMemberSearch(e.target.value)}
+                    placeholder={lang === 'bn' ? 'পণ্য খুঁজুন...' : 'Filter products...'}
+                    className="w-full min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs"
+                  />
+                )}
+
+                {ledger.products.length === 0 ? (
+                  <p className="text-xs text-[var(--text-muted)] py-2">
+                    {lang === 'bn'
+                      ? 'এখনো কোনো পণ্য নেই। খালি গ্রুপ তৈরি করে পরে পণ্য যোগ করতে পারেন।'
+                      : 'No products yet. You can create an empty group now and add products later.'}
+                  </p>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto rounded-xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
+                    {ledger.products
+                      .filter((p) => {
+                        const q = groupMemberSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        const labelEn = resolveLocalizedRecordField(p.name, p.nameBn, 'en', 'product').toLowerCase();
+                        const labelBn = resolveLocalizedRecordField(p.name, p.nameBn, 'bn', 'product').toLowerCase();
+                        return labelEn.includes(q) || labelBn.includes(q);
+                      })
+                      .map((p) => {
+                        const checked = groupSelectedProductIds.includes(p.id);
+                        const dispName = resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product');
+                        const st = monthSnapshot.closingInventoryByProduct[p.id];
+                        return (
+                          <label
+                            key={p.id}
+                            data-testid={`group-member-checkbox-${p.id}`}
+                            className="flex items-center justify-between gap-3 px-3 py-2.5 hover:bg-[var(--bg-subtle)]/60 cursor-pointer text-xs"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  setGroupSelectedProductIds((prev) =>
+                                    prev.includes(p.id)
+                                      ? prev.filter((id) => id !== p.id)
+                                      : [...prev, p.id]
+                                  );
+                                }}
+                                className="w-4 h-4 accent-[var(--accent)] rounded shrink-0"
+                              />
+                              <span className="font-semibold text-[var(--text-primary)] truncate">
+                                {dispName}
+                              </span>
+                            </div>
+                            <span className="font-mono-num text-[var(--text-muted)] shrink-0">
+                              {formatNumber(st?.quantity || 0, lang)} {getUnitDisplayLabel(p.unit, lang)}
+                            </span>
+                          </label>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setGroupModalOpen(false)}
+                  className="flex-1 min-h-[44px] rounded-lg border border-[var(--border-hairline)] text-sm font-medium cursor-pointer"
+                >
+                  {t('cancel', lang)}
+                </button>
+                <button
+                  type="submit"
+                  data-testid="group-modal-save-btn"
+                  disabled={lang === 'bn' && groupNameWarning}
+                  className="flex-1 min-h-[44px] rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {t('save', lang)}
+                </button>
+              </div>
+            </form>
           </div>
         </DismissibleOverlay>
       )}
+
+      {/* Delete Product Warning Modal */}
+      <ConfirmDeleteModal
+        open={Boolean(deletingProduct)}
+        lang={lang}
+        title={lang === 'bn' ? 'পণ্য মুছে ফেলার সতর্কতা' : 'Delete Product Warning'}
+        message={
+          deletingProduct
+            ? `${
+                lang === 'bn'
+                  ? `আপনি কি নিশ্চিতভাবে "${resolveLocalizedRecordField(deletingProduct.name, deletingProduct.nameBn, 'bn', 'product')}" (${getUnitDisplayLabel(deletingProduct.unit, lang)}) মুছে ফেলতে চান?`
+                  : `Are you sure you want to delete "${resolveLocalizedRecordField(deletingProduct.name, deletingProduct.nameBn, 'en', 'product')}" (${deletingProduct.unit})?`
+              }${
+                deletingStats.purchasesCount > 0 || deletingStats.salesCount > 0
+                  ? lang === 'bn'
+                    ? ` সতর্কতা: এই পণ্যের সাথে ${formatNumber(deletingStats.purchasesCount, lang)}টি ক্রয় ও ${formatNumber(deletingStats.salesCount, lang)}টি বিক্রয় রেকর্ড রয়েছে, সেগুলোও মুছে যাবে।`
+                    : ` Warning: This item has ${deletingStats.purchasesCount} purchase(s) and ${deletingStats.salesCount} sale(s) that will also be deleted.`
+                  : ''
+              }`
+            : ''
+        }
+        confirmLabel={t('delete', lang)}
+        onCancel={() => setDeletingProduct(null)}
+        onConfirm={handleConfirmDelete}
+      />
+
+      {/* Delete / Ungroup Product Group Warning Modal */}
+      <ConfirmDeleteModal
+        open={Boolean(deletingCluster)}
+        lang={lang}
+        title={
+          deletingCluster?.source === 'custom'
+            ? lang === 'bn'
+              ? 'গ্রুপ মুছে ফেলার সতর্কতা'
+              : 'Delete Product Group'
+            : lang === 'bn'
+            ? 'গ্রুপ আলাদা করার সতর্কতা'
+            : 'Ungroup Products'
+        }
+        message={
+          deletingCluster
+            ? lang === 'bn'
+              ? `আপনি কি নিশ্চিতভাবে "${getGroupDisplayLabel(deletingCluster, 'bn')}" গ্রুপটি সরাতে চান? গ্রুপের ভেতরের পণ্যগুলো মুছে যাবে না, শুধু তালিকা থেকে আলাদা দেখাবে।`
+              : `Are you sure you want to remove the group "${getGroupDisplayLabel(deletingCluster, 'en')}"? The products inside it will NOT be deleted—they will remain in inventory as standalone items.`
+            : ''
+        }
+        confirmLabel={
+          deletingCluster?.source === 'custom'
+            ? lang === 'bn'
+              ? 'হ্যাঁ, গ্রুপ মুছুন'
+              : 'Yes, Delete Group'
+            : lang === 'bn'
+            ? 'হ্যাঁ, আলাদা করুন'
+            : 'Yes, Ungroup'
+        }
+        onCancel={() => setDeletingCluster(null)}
+        onConfirm={handleConfirmDeleteCluster}
+      />
 
       {profileParty && (
         <PartyProfileModal
