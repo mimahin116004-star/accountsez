@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 export interface DismissibleOverlayProps {
   isOpen?: boolean;
   onClose: () => void;
-  variant?: 'modal' | 'drawer-bottom';
+  variant?: 'modal' | 'drawer-bottom' | 'drawer-right';
   ariaLabel?: string;
   ariaLabelledBy?: string;
   overlayClassName?: string;
@@ -53,6 +53,8 @@ export const DismissibleOverlay: React.FC<DismissibleOverlayProps> = ({
   const baseOverlayClass =
     variant === 'drawer-bottom'
       ? 'fixed inset-0 z-50 flex items-end bg-black/55 backdrop-blur-[2px] transition-opacity'
+      : variant === 'drawer-right'
+      ? 'fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-[2px] transition-opacity'
       : 'fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4 transition-opacity';
 
   const overlayNode = (

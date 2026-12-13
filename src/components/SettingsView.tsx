@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import {
   BookOpen,
+  Building2,
   Check,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
+  HardDriveDownload,
   ImagePlus,
   KeyRound,
   Palette,
@@ -77,6 +79,13 @@ import {
   normalizeFontSize,
   normalizeFontStyle,
 } from '../utils/typography';
+import {
+  SETTINGS_BOX_DESCRIPTORS,
+  type SettingsBoxId,
+  getThemeSummaryLabel,
+  isProfileSettingsBox,
+  resolveSettingsBoxForFieldError,
+} from '../utils/settingsSections';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BanglaTextInput } from './BanglaInputs';
 import { CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
@@ -169,15 +178,14 @@ export const SettingsView: React.FC<Props> = ({
   const [profileError, setProfileError] = useState<FormFieldError | null>(null);
   const [profileSaved, setProfileSaved] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const [activeBox, setActiveBox] = useState<SettingsBoxId>('business');
+  const activePanelRef = useRef<HTMLDivElement | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{
     kind: 'logo' | 'signature' | 'mfs' | 'pair';
     id: string;
     label: string;
   } | null>(null);
   const profileSavedTimerRef = useRef<number | null>(null);
-
-  const hasBanglaProfileWarning =
-    lang === 'bn' && (bizNameWarning || phoneWarning || addressWarning);
 
   // Account email & password setup state (no old password required)
   const [accountEmail, setAccountEmail] = useState(user.email);
@@ -209,16 +217,28 @@ export const SettingsView: React.FC<Props> = ({
     if (profileError) setProfileError(null);
   };
 
+  const handleSelectBox = (boxId: SettingsBoxId) => {
+    setActiveBox(boxId);
+    window.requestAnimationFrame(() => {
+      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+        activePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  };
+
   const reportProfileError = (err: FormFieldError) => {
+    const targetBox = resolveSettingsBoxForFieldError(err.fieldId);
+    setActiveBox(targetBox);
     setProfileError(err);
     setProfileSaved(false);
-    scrollAndFocusField(err.fieldId);
+    window.requestAnimationFrame(() => scrollAndFocusField(err.fieldId));
   };
 
   const reportCredError = (
     err: FormFieldError,
     opts?: { needsEmailProviderEnable?: boolean; requiresRecentLogin?: boolean }
   ) => {
+    setActiveBox('credentials');
     setCredFieldError(err);
     setCredSaved(false);
     setCredNotice({
@@ -227,7 +247,7 @@ export const SettingsView: React.FC<Props> = ({
       needsEmailProviderEnable: opts?.needsEmailProviderEnable,
       requiresRecentLogin: opts?.requiresRecentLogin,
     });
-    scrollAndFocusField(err.fieldId);
+    window.requestAnimationFrame(() => scrollAndFocusField(err.fieldId));
   };
 
   // Sync language selection if toggled from the global header while Settings is open
@@ -265,6 +285,10 @@ export const SettingsView: React.FC<Props> = ({
     ledger.profile.customBilingualPairs,
     lang,
   ]);
+
+  useEffect(() => {
+    setSavedNotice('');
+  }, [lang]);
 
   // Keep email field synchronized with signed-in user profile
   useEffect(() => {
@@ -868,8 +892,96 @@ export const SettingsView: React.FC<Props> = ({
     (lang === 'bn' ? businessName.trim() : (ledger.profile.businessNameBn || '').trim()) ||
     'একাউন্টস ইজি শপ';
 
+  const activeBoxDescriptor =
+    SETTINGS_BOX_DESCRIPTORS.find((b) => b.id === activeBox) ?? SETTINGS_BOX_DESCRIPTORS[0];
+
+  const themeSummary = getThemeSummaryLabel({
+    themeMode,
+    theme,
+    themeGradient,
+    customTheme,
+    lang,
+  });
+
+  const activeThemeDotStyle: React.CSSProperties | undefined = (() => {
+    if (themeMode === 'none') return undefined;
+    if (themeMode === 'gradient' && themeGradient !== 'none') {
+      const gradCss = resolveGradientCss(theme, themeGradient, customTheme);
+      if (gradCss) return { background: gradCss };
+    }
+    if (theme === 'custom' && customTheme) {
+      return { backgroundColor: customTheme.accentHex };
+    }
+    const solid = SOLID_THEME_OPTIONS.find((s) => s.id === theme);
+    if (solid) return { backgroundColor: solid.swatch };
+    return undefined;
+  })();
+
+  const getBoxIcon = (boxId: SettingsBoxId) => {
+    switch (boxId) {
+      case 'business':
+        return <Building2 className="w-5 h-5" />;
+      case 'dictionary':
+        return <BookOpen className="w-5 h-5" />;
+      case 'typography':
+        return <Type className="w-5 h-5" />;
+      case 'theme':
+        return <Palette className="w-5 h-5" />;
+      case 'credentials':
+        return <KeyRound className="w-5 h-5" />;
+      case 'backup':
+        return <HardDriveDownload className="w-5 h-5" />;
+    }
+  };
+
+  const getBoxSummary = (boxId: SettingsBoxId): React.ReactNode => {
+    switch (boxId) {
+      case 'business': {
+        const displayBiz =
+          lang === 'bn'
+            ? businessName.trim() ||
+              ledger.profile.businessNameBn?.trim() ||
+              ledger.profile.businessName?.trim() ||
+              'Accounts EZ Shop'
+            : sampleBizNameEn;
+        const langLabel = language === 'bn' ? 'বাংলা' : 'English';
+        return `${displayBiz} · ${langLabel}`;
+      }
+      case 'dictionary':
+        return customPairs.length > 0
+          ? lang === 'bn'
+            ? `${toBanglaDigits(customPairs.length)}টি শব্দজোড়া সংরক্ষিত`
+            : `${customPairs.length} saved ${customPairs.length === 1 ? 'pair' : 'pairs'} · EN ↔ BN`
+          : lang === 'bn'
+          ? 'নিজস্ব ইংরেজি ↔ বাংলা শব্দ যোগ করুন'
+          : 'Add EN ↔ BN word pairs';
+      case 'typography':
+        return lang === 'bn'
+          ? `${toBanglaDigits(previewBasePx)} পিক্সেল · ${selectedStyleMeta.labelBn}`
+          : `${previewBasePx}px · ${selectedStyleMeta.labelEn}`;
+      case 'theme':
+        return (
+          <span className="inline-flex items-center gap-1.5 min-w-0">
+            {activeThemeDotStyle && (
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0"
+                style={activeThemeDotStyle}
+              />
+            )}
+            <span className="truncate">{themeSummary}</span>
+          </span>
+        );
+      case 'credentials':
+        return accountEmail || user.email;
+      case 'backup':
+        return lang === 'bn'
+          ? 'জেসন ব্যাকআপ, পুনরুদ্ধার ও অফলাইন'
+          : 'JSON Export, Restore & App Install';
+    }
+  };
+
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-6 max-w-5xl">
       <div>
         <h2 className="text-xl font-bold text-[var(--text-primary)]">{t('settings', lang)}</h2>
         <PageHeaderBrush />
@@ -887,17 +999,115 @@ export const SettingsView: React.FC<Props> = ({
         </div>
       )}
 
-      <form
-        noValidate
-        onSubmit={handleSaveProfile}
-        className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-6"
+      {/* 6 Distinct Selectable Setting Boxes */}
+      <div
+        role="region"
+        aria-label={lang === 'bn' ? 'সেটিংস বিভাগ সমূহ' : 'Settings Categories'}
+        data-testid="settings-box-grid"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
       >
-        <CardBrushAccents corners="tr" tone="subtle" />
-        <h3 className="relative z-10 text-base font-bold text-[var(--text-primary)]">
-          {lang === 'bn' ? 'ব্যবসা ও পছন্দসমূহ' : 'Business & Preferences'}
-        </h3>
+        {SETTINGS_BOX_DESCRIPTORS.map((box) => {
+          const isActive = activeBox === box.id;
+          return (
+            <button
+              key={box.id}
+              type="button"
+              data-testid={`settings-box-${box.id}`}
+              aria-pressed={isActive}
+              onClick={() => handleSelectBox(box.id)}
+              className={`min-h-[76px] p-3.5 rounded-xl border text-left cursor-pointer flex items-start gap-3 ${
+                isActive
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]/70 ring-1 ring-[var(--accent)]/25'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--accent-border)] hover:bg-[var(--bg-subtle)]/50'
+              }`}
+            >
+              <span
+                className={`w-9 h-9 rounded-lg shrink-0 flex items-center justify-center ${
+                  isActive
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'bg-[var(--bg-subtle)] text-[var(--accent-ink)]'
+                }`}
+              >
+                {getBoxIcon(box.id)}
+              </span>
 
-        <FormErrorBanner error={profileError} lang={lang} />
+              <span className="min-w-0 flex-1 block">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[var(--text-primary)] leading-snug truncate">
+                    {lang === 'bn' ? box.titleBn : box.titleEn}
+                  </span>
+                  {isActive && (
+                    <span className="text-[11px] font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1 shrink-0">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{lang === 'bn' ? 'নির্বাচিত' : 'Open'}</span>
+                    </span>
+                  )}
+                </span>
+                <span className="block text-xs text-[var(--text-muted)] mt-1 truncate">
+                  {getBoxSummary(box.id)}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Active Box Workspace */}
+      <div ref={activePanelRef} data-testid="settings-active-panel">
+        {isProfileSettingsBox(activeBox) && (
+          <form
+            noValidate
+            onSubmit={handleSaveProfile}
+            className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-6"
+          >
+            <CardBrushAccents corners="tr" tone="subtle" />
+
+            <div className="relative z-10 flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)] flex items-center justify-center shrink-0">
+                  {getBoxIcon(activeBox)}
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-[var(--text-primary)]">
+                    {lang === 'bn' ? activeBoxDescriptor.titleBn : activeBoxDescriptor.titleEn}
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                    {lang === 'bn'
+                      ? activeBoxDescriptor.descriptionBn
+                      : activeBoxDescriptor.descriptionEn}
+                  </p>
+                </div>
+              </div>
+
+              {activeBox === 'typography' && (fontSize !== 'medium' || fontStyle !== 'modern') && (
+                <button
+                  type="button"
+                  onClick={handleResetTypography}
+                  className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'ডিফল্ট রিসেট' : 'Reset to Default'}</span>
+                </button>
+              )}
+
+              {activeBox === 'theme' &&
+                (theme !== 'emerald' || themeGradient !== 'none' || Boolean(customTheme)) && (
+                  <button
+                    type="button"
+                    data-testid="settings-theme-reset"
+                    onClick={handleResetThemeStudio}
+                    className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'ডিফল্ট থিম' : 'Reset Theme'}</span>
+                  </button>
+                )}
+            </div>
+
+            <FormErrorBanner error={profileError} lang={lang} />
+
+            {activeBox === 'business' && (
+              <div data-testid="settings-business-panel" className="space-y-6">
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -1261,7 +1471,7 @@ export const SettingsView: React.FC<Props> = ({
         </div>
 
         {/* Language Selector */}
-        <div>
+        <div className="pt-4 border-t border-[var(--border-hairline)]">
           <span className="block text-xs font-medium text-[var(--text-secondary)] mb-2">
             {lang === 'bn' ? 'ভাষা' : 'Language'}
           </span>
@@ -1271,7 +1481,10 @@ export const SettingsView: React.FC<Props> = ({
                 key={code}
                 type="button"
                 aria-pressed={language === code}
-                onClick={() => setLanguage(code)}
+                onClick={() => {
+                  setLanguage(code);
+                  markProfileDirty();
+                }}
                 className={`flex-1 min-h-[44px] rounded-lg border text-sm font-medium cursor-pointer ${
                   language === code
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
@@ -1283,36 +1496,15 @@ export const SettingsView: React.FC<Props> = ({
             ))}
           </div>
         </div>
+              </div>
+            )}
 
         {/* Expanded Theme Color Studio */}
-        <div
-          data-testid="settings-theme-studio"
-          className="pt-4 border-t border-[var(--border-hairline)] space-y-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 className="text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
-                <Palette className="w-4 h-4 text-[var(--accent-ink)]" />
-                <span>{lang === 'bn' ? 'থিম কালার স্টুডিও' : 'Theme Colour Studio'}</span>
-              </h4>
-              <p className="text-xs text-[var(--text-muted)]">
-                {lang === 'bn'
-                  ? 'একরঙা প্রিসেট, ছবি থেকে স্বয়ংক্রিয় থিম অথবা রঙের গ্রেডিয়েন্ট বেছে নিন'
-                  : 'Choose classic & expanded solid presets, auto-extract a palette from any image, or apply color gradients.'}
-              </p>
-            </div>
-            {(theme !== 'emerald' || themeGradient !== 'none' || Boolean(customTheme)) && (
-              <button
-                type="button"
-                data-testid="settings-theme-reset"
-                onClick={handleResetThemeStudio}
-                className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'ডিফল্ট থিম' : 'Reset Theme'}</span>
-              </button>
-            )}
-          </div>
+        {activeBox === 'theme' && (
+          <div
+            data-testid="settings-theme-studio"
+            className="space-y-5"
+          >
 
           {/* 1. Auto-Generate Theme from Uploaded Image */}
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-4 space-y-3">
@@ -1562,23 +1754,12 @@ export const SettingsView: React.FC<Props> = ({
               </span>
             </div>
           </div>
-        </div>
+          </div>
+        )}
 
         {/* Custom EN <-> BN Dictionary Pairs */}
-        <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
-          <div>
-            <h4 className="text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
-              <BookOpen className="w-4 h-4 text-[var(--accent-ink)]" />
-              <span>
-                {lang === 'bn' ? 'কাস্টম শব্দকোষ (ইংরেজি ↔ বাংলা)' : 'Custom Dictionary (English ↔ বাংলা)'}
-              </span>
-            </h4>
-            <p className="text-xs text-[var(--text-muted)]">
-              {lang === 'bn'
-                ? 'বিশেষ পণ্য, এলাকার নাম বা ব্যক্তির নামের নিজস্ব অনুবাদ যোগ করুন।'
-                : 'Add custom translations for specialty items, local area names, or party names.'}
-            </p>
-          </div>
+        {activeBox === 'dictionary' && (
+          <div data-testid="settings-dictionary-panel" className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
             <input
               type="text"
@@ -1634,35 +1815,19 @@ export const SettingsView: React.FC<Props> = ({
               ))}
             </div>
           )}
+          {customPairs.length === 0 && (
+            <p className="text-xs text-[var(--text-muted)]">
+              {lang === 'bn'
+                ? 'এখনো কোনো কাস্টম শব্দজোড়া যোগ করা হয়নি। উপরে ইংরেজি ও বাংলা শব্দ লিখে "যোগ" চাপুন।'
+                : 'No custom pairs added yet. Enter an English term and its বাংলা translation above to add your first pair.'}
+            </p>
+          )}
         </div>
+        )}
 
         {/* Font Size & Font Style with Bilingual Live Preview */}
-        <div className="pt-5 border-t border-[var(--border-hairline)] space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 className="text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
-                <Type className="w-4 h-4 text-[var(--accent-ink)]" />
-                <span>
-                  {lang === 'bn' ? 'ফন্টের আকার ও ধরন' : 'Font Size & Style'}
-                </span>
-              </h4>
-              <p className="text-xs text-[var(--text-muted)]">
-                {lang === 'bn'
-                  ? 'ইংরেজি ও বাংলা উভয় ভাষার জন্য পছন্দমতো ফন্ট এবং লেখা ছোট-বড় করুন'
-                  : 'Adjust text size and typeface across both English and Bangla screens'}
-              </p>
-            </div>
-            {(fontSize !== 'medium' || fontStyle !== 'modern') && (
-              <button
-                type="button"
-                onClick={handleResetTypography}
-                className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{lang === 'bn' ? 'ডিফল্ট রিসেট' : 'Reset to Default'}</span>
-              </button>
-            )}
-          </div>
+        {activeBox === 'typography' && (
+          <div data-testid="settings-typography-panel" className="space-y-5">
 
           {/* Font Size Options */}
           <div>
@@ -1879,55 +2044,69 @@ export const SettingsView: React.FC<Props> = ({
               )}
             </div>
           </div>
-        </div>
+          </div>
+        )}
 
-        <button
-          type="submit"
-          data-testid="settings-save-profile-btn"
-          disabled={hasBanglaProfileWarning}
-          className={`min-h-[44px] px-6 rounded-lg text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
-            profileSaved
-              ? 'bg-emerald-600 hover:bg-emerald-700'
-              : 'aez-btn-brush bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
-          }`}
-        >
-          {profileSaved && <Check className="w-4 h-4" />}
-          <span>{profileSaved ? (lang === 'bn' ? 'সংরক্ষিত' : 'Saved') : t('save', lang)}</span>
-        </button>
-      </form>
+            <div className="pt-4 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-[var(--text-muted)] m-0">
+                {lang === 'bn'
+                  ? 'পরিবর্তন স্থায়ী করতে সংরক্ষণ বোতামে ক্লিক করুন।'
+                  : 'Click Save to apply changes permanently across your ledger.'}
+              </p>
+              <button
+                type="submit"
+                data-testid="settings-save-profile-btn"
+                className={`min-h-[44px] px-6 rounded-lg text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                  profileSaved
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'aez-btn-brush bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
+                }`}
+              >
+                {profileSaved && <Check className="w-4 h-4" />}
+                <span>{profileSaved ? (lang === 'bn' ? 'সংরক্ষিত' : 'Saved') : t('save', lang)}</span>
+              </button>
+            </div>
+          </form>
+        )}
 
-      {/* Account Email & Password Login + Data Backup */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {/* Account Email & Password Login */}
+      {activeBox === 'credentials' && (
         <form
           noValidate
           onSubmit={handleSaveCredentials}
-          className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3.5"
+          data-testid="settings-credentials-panel"
+          className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4"
         >
-          <div>
-            <h3 className="text-sm font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[var(--accent-ink)]" />
-              <span>{lang === 'bn' ? 'ইমেইল ও পাসওয়ার্ড লগইন' : 'Email & Password Login'}</span>
-            </h3>
-            <p className="text-xs text-[var(--text-muted)] mt-1">
-              {lang === 'bn'
-                ? 'পুরোনো পাসওয়ার্ড ছাড়াই নতুন ইমেইল ও পাসওয়ার্ড সেট করুন—তারপর ইমেইল-পাসওয়ার্ড বা গুগল যেকোনোভাবে লগইন করুন।'
-                : 'Set or change your login email and password without an old password—sign in anytime with Email & Password or Google.'}
-            </p>
-            {!isLocalMode && (
-              <p className="text-[11px] font-medium text-[var(--text-secondary)] mt-1.5">
-                {lang === 'bn' ? 'সক্রিয় লগইন পদ্ধতি: ' : 'Active sign-in: '}
-                {[
-                  hasGoogleProvider ? (lang === 'bn' ? 'গুগল' : 'Google') : null,
-                  hasPasswordProvider
-                    ? lang === 'bn'
-                      ? 'ইমেইল ও পাসওয়ার্ড'
-                      : 'Email & Password'
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ') || (lang === 'bn' ? 'সক্রিয়' : 'Active')}
+          <CardBrushAccents corners="tr" tone="subtle" />
+          <div className="relative z-10 flex items-start gap-3 pb-4 border-b border-[var(--border-hairline)]">
+            <span className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)] flex items-center justify-center shrink-0">
+              {getBoxIcon('credentials')}
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-[var(--text-primary)]">
+                {lang === 'bn' ? activeBoxDescriptor.titleBn : activeBoxDescriptor.titleEn}
+              </h3>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                {lang === 'bn'
+                  ? 'পুরোনো পাসওয়ার্ড ছাড়াই নতুন ইমেইল ও পাসওয়ার্ড সেট করুন—তারপর ইমেইল-পাসওয়ার্ড বা গুগল যেকোনোভাবে লগইন করুন।'
+                  : 'Set or change your login email and password without an old password—sign in anytime with Email & Password or Google.'}
               </p>
-            )}
+              {!isLocalMode && (
+                <p className="text-[11px] font-medium text-[var(--text-secondary)] mt-1.5">
+                  {lang === 'bn' ? 'সক্রিয় লগইন পদ্ধতি: ' : 'Active sign-in: '}
+                  {[
+                    hasGoogleProvider ? (lang === 'bn' ? 'গুগল' : 'Google') : null,
+                    hasPasswordProvider
+                      ? lang === 'bn'
+                        ? 'ইমেইল ও পাসওয়ার্ড'
+                        : 'Email & Password'
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || (lang === 'bn' ? 'সক্রিয়' : 'Active')}
+                </p>
+              )}
+            </div>
           </div>
 
           <FormErrorBanner error={credFieldError} lang={lang} testId="settings-cred-error-banner" />
@@ -2096,51 +2275,79 @@ export const SettingsView: React.FC<Props> = ({
             )}
           </div>
         </form>
+      )}
 
-        <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-3">
-          <h3 className="text-sm font-bold">
-            {lang === 'bn' ? 'তথ্য ব্যাকআপ ও অ্যাপ ইনস্টল' : 'Data Backup & Offline App'}
-          </h3>
-          <p className="text-xs text-[var(--text-secondary)]">
-            {lang === 'bn'
-              ? 'আপনার সকল ব্যবসার তথ্য ব্যাকআপ ফাইল হিসেবে সংরক্ষণ বা পুনরুদ্ধার করুন।'
-              : 'Export or restore your full business ledger as a JSON backup.'}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="min-h-[42px] px-3.5 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>{lang === 'bn' ? 'ব্যাকআপ ডাউনলোড' : 'Export Backup'}</span>
-            </button>
-            <label className="min-h-[42px] px-3.5 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
-              {importingBackup ? (
-                <AccountsEZLoader
-                  variant="button"
-                  tone="brand"
-                  label={lang === 'bn' ? 'পুনরুদ্ধার হচ্ছে...' : 'Importing...'}
-                />
-              ) : (
-                <>
-                  <Upload className="w-4 h-4" />
-                  <span>{lang === 'bn' ? 'ব্যাকআপ পুনরুদ্ধার' : 'Import Backup'}</span>
-                </>
-              )}
-              <input
-                type="file"
-                accept="application/json"
-                disabled={importingBackup}
-                onChange={handleImportFile}
-                className="sr-only"
-              />
-            </label>
+      {activeBox === 'backup' && (
+        <div
+          data-testid="settings-backup-panel"
+          className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5"
+        >
+          <CardBrushAccents corners="tr" tone="subtle" />
+          <div className="relative z-10 flex items-start gap-3 pb-4 border-b border-[var(--border-hairline)]">
+            <span className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-ink)] flex items-center justify-center shrink-0">
+              {getBoxIcon('backup')}
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-[var(--text-primary)]">
+                {lang === 'bn' ? activeBoxDescriptor.titleBn : activeBoxDescriptor.titleEn}
+              </h3>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                {lang === 'bn'
+                  ? 'আপনার সকল ব্যবসার তথ্য ব্যাকআপ ফাইল হিসেবে সংরক্ষণ বা পুনরুদ্ধার করুন এবং অফলাইন ব্যবহারের জন্য অ্যাপ ইনস্টল করুন।'
+                  : 'Export or restore your full business ledger as a JSON backup and install for offline access.'}
+              </p>
+            </div>
           </div>
-          <div className="pt-1">
-            <PWAInstallButton lang={lang} />
+
+          <div className="space-y-2.5">
+            <span className="block text-xs font-medium text-[var(--text-secondary)]">
+              {lang === 'bn' ? 'জেসন ব্যাকআপ ও পুনরুদ্ধার' : 'JSON Ledger Backup & Restore'}
+            </span>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                data-testid="settings-export-backup-btn"
+                onClick={handleExportJson}
+                className="min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[var(--accent-ink)]" />
+                <span>{lang === 'bn' ? 'ব্যাকআপ ডাউনলোড' : 'Export Backup'}</span>
+              </button>
+              <label className="min-h-[44px] px-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-2 cursor-pointer">
+                {importingBackup ? (
+                  <AccountsEZLoader
+                    variant="button"
+                    tone="brand"
+                    label={lang === 'bn' ? 'পুনরুদ্ধার হচ্ছে...' : 'Importing...'}
+                  />
+                ) : (
+                  <>
+                    <Upload className="w-4 h-4 text-[var(--accent-ink)]" />
+                    <span>{lang === 'bn' ? 'ব্যাকআপ পুনরুদ্ধার' : 'Import Backup'}</span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="application/json"
+                  data-testid="settings-import-backup-input"
+                  disabled={importingBackup}
+                  onChange={handleImportFile}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-[var(--border-hairline)] space-y-2">
+            <span className="block text-xs font-medium text-[var(--text-secondary)]">
+              {lang === 'bn' ? 'অফলাইন অ্যাপ ইনস্টল' : 'Offline App Installation'}
+            </span>
+            <div>
+              <PWAInstallButton lang={lang} />
+            </div>
           </div>
         </div>
+      )}
       </div>
 
       <ConfirmDeleteModal

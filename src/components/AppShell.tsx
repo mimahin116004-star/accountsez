@@ -84,7 +84,7 @@ export const AppShell: React.FC<Props> = ({
   onLogout,
   children,
 }) => {
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [rightMenuOpen, setRightMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1';
@@ -131,9 +131,9 @@ export const AppShell: React.FC<Props> = ({
     { id: 'settings', label: t('settings', lang), icon: <Settings className="w-4 h-4 shrink-0" /> },
   ];
 
-  const handleMobileNav = (id: ModuleId) => {
+  const handleRightDrawerNav = (id: ModuleId) => {
     onNavigate(id);
-    setMoreOpen(false);
+    setRightMenuOpen(false);
   };
 
   const collapseLabel = sidebarCollapsed
@@ -316,27 +316,27 @@ export const AppShell: React.FC<Props> = ({
 
       {/* Main Column */}
       <div
-        className={`print-main flex-1 flex flex-col min-w-0 pb-[72px] lg:pb-0 transition-[padding-left] duration-200 ease-out ${
+        className={`print-main flex-1 flex flex-col min-w-0 transition-[padding-left] duration-200 ease-out ${
           sidebarCollapsed ? 'lg:pl-[76px]' : 'lg:pl-64'
         }`}
       >
         {/* Upper Ribbon */}
-        <header className="no-print sticky top-0 z-20 relative overflow-hidden bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 py-2 lg:py-0 lg:h-16 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-4">
+        <header className="no-print sticky top-0 z-20 relative overflow-hidden bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 py-2 lg:py-0 lg:h-16 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-4">
           <BrandBrushstroke
             variant="header-swoosh"
-            className="hidden lg:block absolute right-6 -bottom-1 w-80 h-7 text-[var(--accent)] opacity-15"
+            className="hidden lg:block pointer-events-none absolute right-6 -bottom-1 w-80 h-7 text-[var(--accent)] opacity-15"
           />
           {/* Line 1: Entity Logo + Entity Name, then Folder/Section Title (e.g. Dashboard, Cash Balance) */}
-          <div className="relative flex items-center gap-2 sm:gap-2.5 min-w-0 lg:flex-1">
+          <div className="order-1 relative flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             <BrandBrushstroke
               variant="header-swoosh"
-              className="lg:hidden absolute -right-4 -bottom-2 w-44 sm:w-60 h-6 text-[var(--accent)] opacity-20"
+              className="lg:hidden pointer-events-none absolute -right-4 -bottom-2 w-44 sm:w-60 h-6 text-[var(--accent)] opacity-20"
             />
             <button
               type="button"
               data-testid="topbar-entity-link"
               onClick={() => onNavigate('dashboard')}
-              className="relative z-10 rounded-lg inline-flex items-center gap-2 min-w-0 max-w-[58%] sm:max-w-[55%] lg:max-w-none shrink cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className="relative z-10 rounded-lg inline-flex items-center gap-2 min-w-0 max-w-[56%] sm:max-w-[55%] lg:max-w-none shrink cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               aria-label={`${resolvedEntityName} — ${t('dashboard', lang)}`}
               title={resolvedEntityName}
             >
@@ -375,8 +375,21 @@ export const AppShell: React.FC<Props> = ({
             </h1>
           </div>
 
-          {/* Line 2 (mobile/tablet) / Right group (desktop): Month, Sync Status, Language */}
-          <div className="relative z-10 flex items-center justify-between lg:justify-end gap-2 sm:gap-3 pt-1.5 lg:pt-0 border-t lg:border-t-0 border-[var(--border-hairline)]/70 shrink-0">
+          {/* Top-right three-line hamburger button (Row 1 right on mobile/tablet, far right on desktop) */}
+          <button
+            type="button"
+            data-testid="topbar-menu-button"
+            onClick={() => setRightMenuOpen(true)}
+            aria-label={lang === 'bn' ? 'নেভিগেশন মেনু খুলুন' : 'Open navigation menu'}
+            aria-expanded={rightMenuOpen}
+            aria-controls="right-slideout-sidebar"
+            className="order-2 lg:order-3 relative z-10 shrink-0 w-10 h-10 min-w-[40px] min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] flex items-center justify-center cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          {/* Line 2 (mobile/tablet) / Right group before menu button (desktop): Month, Sync Status, Language */}
+          <div className="order-3 lg:order-2 basis-full lg:basis-auto lg:w-auto relative z-10 flex items-center justify-between lg:justify-end gap-2 sm:gap-3 pt-1.5 lg:pt-0 border-t lg:border-t-0 border-[var(--border-hairline)]/70 shrink-0">
             {/* Month Selector */}
             <div className="flex-1 sm:flex-initial min-w-0">
               <label htmlFor="global-month-select" className="sr-only">
@@ -457,176 +470,163 @@ export const AppShell: React.FC<Props> = ({
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Navigation Bar (height 56px -> total sticky height 108px <= 13% of 844px) */}
-      <nav
-        aria-label={lang === 'bn' ? 'মোবাইল নেভিগেশন' : 'Mobile Navigation'}
-        className="no-print lg:hidden fixed bottom-0 left-0 right-0 z-30 h-[58px] bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-hairline)] grid grid-cols-5 items-center"
-      >
-        {[
-          { id: 'dashboard' as ModuleId, label: lang === 'bn' ? 'হোম' : 'Home', icon: <LayoutDashboard className="w-5 h-5" /> },
-          { id: 'sales' as ModuleId, label: lang === 'bn' ? 'বিক্রয়' : 'Sales', icon: <BarChart3 className="w-5 h-5" /> },
-          { id: 'purchases' as ModuleId, label: lang === 'bn' ? 'ক্রয়' : 'Buy', icon: <ShoppingCart className="w-5 h-5" /> },
-          { id: 'cash' as ModuleId, label: lang === 'bn' ? 'নগদ' : 'Cash', icon: <Wallet className="w-5 h-5" /> },
-        ].map((tab) => {
-          const active = activeModule === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleMobileNav(tab.id)}
-              className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
-                active ? 'text-[var(--accent)] font-semibold' : 'text-[var(--text-muted)]'
-              }`}
-            >
-              {tab.icon}
-              <span className="truncate max-w-[64px]">{tab.label}</span>
-            </button>
-          );
-        })}
-
-        <button
-          type="button"
-          onClick={() => setMoreOpen(true)}
-          className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
-            ['inventory', 'fixed-expenses', 'daily-target', 'payables', 'receivables', 'parties', 'reports', 'settings'].includes(
-              activeModule
-            )
-              ? 'text-[var(--accent)] font-semibold'
-              : 'text-[var(--text-muted)]'
-          }`}
-        >
-          <Menu className="w-5 h-5" />
-          <span>{t('more', lang)}</span>
-        </button>
-      </nav>
-
-      {/* Mobile "More" Drawer */}
-      {moreOpen && (
+      {/* Top-Right Slide-Out Navigation Sidebar */}
+      {rightMenuOpen && (
         <DismissibleOverlay
-          variant="drawer-bottom"
-          onClose={() => setMoreOpen(false)}
-          overlayClassName="no-print lg:hidden"
-          ariaLabel={t('more', lang)}
+          variant="drawer-right"
+          onClose={() => setRightMenuOpen(false)}
+          overlayClassName="no-print"
+          panelClassName="h-full max-w-full flex"
+          ariaLabel={lang === 'bn' ? 'নেভিগেশন মেনু' : 'Navigation menu'}
         >
-          <div className="w-full rounded-t-3xl bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] p-5 max-h-[82vh] overflow-y-auto">
-            <div className="w-10 h-1.5 bg-[var(--border-hairline)] rounded-full mx-auto mb-4" />
-            <div className="flex items-start justify-between mb-4 gap-3">
-              <div className="min-w-0">
-                <div
-                  data-testid="more-menu-brand-wordmark"
-                  className="aez-brand-wordmark text-xl sm:text-2xl leading-tight mb-0.5 select-none"
-                >
-                  {lang === 'bn' ? (
-                    <>
-                      <span className="aez-brand-accounts">একাউন্টস</span>{' '}
-                      <span className="aez-brand-ez text-lg sm:text-xl">ইজি</span>
-                    </>
+          <aside
+            id="right-slideout-sidebar"
+            data-testid="right-slideout-sidebar"
+            className="h-full w-[min(320px,86vw)] bg-[var(--bg-surface)] border-l border-[var(--border-hairline)] shadow-2xl flex flex-col overflow-hidden aez-drawer-right"
+          >
+            <div className="relative overflow-hidden border-b border-[var(--border-hairline)] px-4 py-4 space-y-3 shrink-0">
+              <CardBrushAccents corners="tr" tone="subtle" />
+              <div className="relative z-10 flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {businessLogoUrl ? (
+                    <img
+                      src={businessLogoUrl}
+                      alt={resolvedEntityName}
+                      className="w-9 h-9 rounded-lg object-contain border border-[var(--border-hairline)] bg-white p-0.5 shadow-xs shrink-0"
+                    />
                   ) : (
-                    <>
-                      <span className="aez-brand-accounts">Accounts</span>{' '}
-                      <span className="aez-brand-ez text-lg sm:text-xl">EZ</span>
-                    </>
+                    <AccountsEZSquareIcon
+                      size={36}
+                      alt={t('appName', lang)}
+                      className="border border-[var(--border-hairline)] shadow-xs shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div
+                      data-testid="right-drawer-brand-wordmark"
+                      className="aez-brand-wordmark text-lg leading-tight select-none"
+                    >
+                      {lang === 'bn' ? (
+                        <>
+                          <span className="aez-brand-accounts">একাউন্টস</span>{' '}
+                          <span className="aez-brand-ez text-base">ইজি</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="aez-brand-accounts">Accounts</span>{' '}
+                          <span className="aez-brand-ez text-base">EZ</span>
+                        </>
+                      )}
+                    </div>
+                    <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+                      {resolvedEntityName}
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)] truncate">
+                      {localizeLedgerText(userFullName, lang, 'person')}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="right-drawer-close-btn"
+                  onClick={() => setRightMenuOpen(false)}
+                  aria-label={lang === 'bn' ? 'মেনু বন্ধ করুন' : 'Close menu'}
+                  className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {(businesses.length > 0 || onAddBusiness) && (
+                <div className="relative z-10 space-y-1.5">
+                  {businesses.length > 0 && onSwitchBusiness && (
+                    <div>
+                      <label htmlFor="right-drawer-business-switcher" className="sr-only">
+                        {t('switchBusiness', lang)}
+                      </label>
+                      <div className="relative flex items-center">
+                        <Building2 className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 pointer-events-none" />
+                        <select
+                          id="right-drawer-business-switcher"
+                          aria-label={t('switchBusiness', lang)}
+                          value={activeBusinessId || businesses[0]?.id || ''}
+                          onChange={(e) => {
+                            onSwitchBusiness(e.target.value);
+                            setRightMenuOpen(false);
+                          }}
+                          className="w-full min-h-[38px] pl-8 pr-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
+                        >
+                          {businesses.map((biz) => (
+                            <option key={biz.id} value={biz.id}>
+                              {biz.businessName
+                                ? localizeLedgerText(biz.businessName, lang, 'business')
+                                : lang === 'bn'
+                                ? 'অসম্পূর্ণ ব্যবসা'
+                                : 'Unnamed Business'}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                  {onAddBusiness && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRightMenuOpen(false);
+                        onAddBusiness();
+                      }}
+                      className="w-full min-h-[36px] px-2.5 rounded-lg border border-dashed border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{t('addBusiness', lang)}</span>
+                    </button>
                   )}
                 </div>
-                <div className="text-base font-bold text-[var(--text-primary)] truncate">
-                  {businessName
-                    ? resolveLocalizedRecordField(businessName, businessNameBn, lang, 'business')
-                    : t('appName', lang)}
-                </div>
-                <div className="text-xs text-[var(--text-muted)] truncate">
-                  {localizeLedgerText(userFullName, lang, 'person')}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMoreOpen(false)}
-                aria-label={lang === 'bn' ? 'মেনু বন্ধ করুন' : 'Close menu'}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] shrink-0 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              )}
             </div>
 
-            {(businesses.length > 0 || onAddBusiness) && (
-              <div className="mb-4 p-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 space-y-2">
-                {businesses.length > 0 && onSwitchBusiness && (
-                  <div>
-                    <label
-                      htmlFor="mobile-business-switcher"
-                      className="block text-[11px] font-semibold text-[var(--text-muted)] mb-1"
-                    >
-                      {t('switchBusiness', lang)}
-                    </label>
-                    <select
-                      id="mobile-business-switcher"
-                      value={activeBusinessId || businesses[0]?.id || ''}
-                      onChange={(e) => {
-                        onSwitchBusiness(e.target.value);
-                        setMoreOpen(false);
-                      }}
-                      className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-semibold text-[var(--text-primary)]"
-                    >
-                      {businesses.map((biz) => (
-                        <option key={biz.id} value={biz.id}>
-                          {biz.businessName
-                            ? localizeLedgerText(biz.businessName, lang, 'business')
-                            : lang === 'bn' ? 'অসম্পূর্ণ ব্যবসা' : 'Unnamed Business'}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                {onAddBusiness && (
+            <nav
+              aria-label={lang === 'bn' ? 'ডান সাইডবার নেভিগেশন' : 'Slide-out navigation'}
+              className="flex-1 overflow-y-auto px-3 py-3 space-y-1"
+            >
+              {navItems.map((item) => {
+                const active = activeModule === item.id;
+                return (
                   <button
+                    key={item.id}
                     type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      onAddBusiness();
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-lg border border-dashed border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--accent-ink)] flex items-center justify-center gap-1.5 cursor-pointer"
+                    data-testid={`right-drawer-nav-${item.id}`}
+                    onClick={() => handleRightDrawerNav(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full min-h-[44px] py-2 px-3 rounded-lg flex items-center gap-3 text-left text-sm font-medium transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--accent)] text-white aez-gradient-active'
+                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]'
+                    }`}
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>{t('addBusiness', lang)}</span>
+                    {item.icon}
+                    <span className="leading-snug">{item.label}</span>
                   </button>
-                )}
-              </div>
-            )}
+                );
+              })}
+            </nav>
 
-            <div className="grid grid-cols-2 gap-2.5 mb-4">
-              {navItems
-                .filter((n) => !['dashboard', 'sales', 'purchases', 'cash'].includes(n.id))
-                .map((item) => {
-                  const active = activeModule === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleMobileNav(item.id)}
-                      className={`min-h-[48px] px-3 py-2.5 rounded-xl border flex items-center gap-2.5 text-left text-xs font-semibold cursor-pointer ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                          : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {item.icon}
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
-            </div>
-
-            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+            <div className="p-3 border-t border-[var(--border-hairline)] space-y-2 shrink-0">
               <PWAInstallButton lang={lang} />
               <button
                 type="button"
-                onClick={onLogout}
-                className="min-h-[44px] px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+                onClick={() => {
+                  setRightMenuOpen(false);
+                  onLogout();
+                }}
+                className="w-full min-h-[42px] rounded-lg flex items-center justify-center gap-2.5 px-3 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white transition-colors cursor-pointer"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="w-4 h-4 shrink-0" />
                 <span>{t('logout', lang)}</span>
               </button>
             </div>
-          </div>
+          </aside>
         </DismissibleOverlay>
       )}
     </div>
