@@ -7,12 +7,14 @@ import type {
   LedgerData,
 } from '../types/ledger.ts';
 import {
+  clampAttachmentScale,
   clampImageScale,
   clampSignaturePosition,
   sanitizeCustomBilingualPairs,
   sanitizeImageDataUrl,
 } from './imageAssets.ts';
 import { createEmptyInvoiceRegistry } from './invoice.ts';
+import { sanitizePdfPlacedImages } from './pdfPageLayout.ts';
 import { isValidThemeGradientId, isValidThemeId } from './themeStudio.ts';
 import { normalizeFontSize, normalizeFontStyle } from './typography.ts';
 
@@ -189,6 +191,13 @@ export function sanitizeInvoiceRegistry(reg?: LedgerData['invoiceRegistry']): In
         const safeImg = sanitizeImageDataUrl(entry.customImageDataUrl);
         if (safeImg) {
           cleanEntry.customImageDataUrl = safeImg;
+          if (typeof entry.customImageScale === 'number' && Number.isFinite(entry.customImageScale)) {
+            cleanEntry.customImageScale = clampAttachmentScale(entry.customImageScale);
+          }
+        }
+        const safeCustomImages = sanitizePdfPlacedImages(entry.customImages);
+        if (safeCustomImages.length > 0) {
+          cleanEntry.customImages = safeCustomImages;
         }
         cleanEntries[key] = cleanEntry;
       }
@@ -275,6 +284,14 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       ? rawProfile.reportCustomNoteBn.trim().slice(0, 1000)
       : undefined;
   const safeReportCustomImage = sanitizeImageDataUrl(rawProfile.reportCustomImageDataUrl);
+  const rawReportCustomScale = rawProfile.reportCustomImageScale;
+  const safeReportCustomImageScale =
+    safeReportCustomImage &&
+    typeof rawReportCustomScale === 'number' &&
+    Number.isFinite(rawReportCustomScale)
+      ? clampAttachmentScale(rawReportCustomScale)
+      : undefined;
+  const safeReportCustomImages = sanitizePdfPlacedImages(rawProfile.reportCustomImages);
   const safeExtraSigBlanks = sanitizeExtraSignatureBlanks(rawProfile.extraSignatureBlanks);
   const cleanRawProfile = { ...rawProfile };
   delete cleanRawProfile.businessNameBn;
@@ -282,6 +299,8 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
   delete cleanRawProfile.reportCustomNote;
   delete cleanRawProfile.reportCustomNoteBn;
   delete cleanRawProfile.reportCustomImageDataUrl;
+  delete cleanRawProfile.reportCustomImageScale;
+  delete cleanRawProfile.reportCustomImages;
   delete cleanRawProfile.extraSignatureBlanks;
   return {
     ...rawLedger,
@@ -294,6 +313,12 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       ...(safeReportCustomNote ? { reportCustomNote: safeReportCustomNote } : {}),
       ...(safeReportCustomNoteBn ? { reportCustomNoteBn: safeReportCustomNoteBn } : {}),
       ...(safeReportCustomImage ? { reportCustomImageDataUrl: safeReportCustomImage } : {}),
+      ...(safeReportCustomImageScale !== undefined
+        ? { reportCustomImageScale: safeReportCustomImageScale }
+        : {}),
+      ...(safeReportCustomImages.length > 0
+        ? { reportCustomImages: safeReportCustomImages }
+        : {}),
       ...(safeExtraSigBlanks ? { extraSignatureBlanks: safeExtraSigBlanks } : {}),
       ...(safeLogo ? { logoPngDataUrl: safeLogo } : {}),
       ...(safeLogoScale !== undefined ? { logoScale: safeLogoScale } : {}),
@@ -615,6 +640,13 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       : '';
 
   const cleanReportCustomImage = sanitizeImageDataUrl(clean.profile?.reportCustomImageDataUrl);
+  const cleanReportCustomImageScale =
+    cleanReportCustomImage &&
+    typeof clean.profile?.reportCustomImageScale === 'number' &&
+    Number.isFinite(clean.profile.reportCustomImageScale)
+      ? clampAttachmentScale(clean.profile.reportCustomImageScale)
+      : undefined;
+  const cleanReportCustomImages = sanitizePdfPlacedImages(clean.profile?.reportCustomImages);
   const cleanExtraSigBlanks = sanitizeExtraSignatureBlanks(clean.profile?.extraSignatureBlanks);
 
   const cleanProfileBase = { ...clean.profile };
@@ -623,6 +655,8 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
   delete cleanProfileBase.reportCustomNote;
   delete cleanProfileBase.reportCustomNoteBn;
   delete cleanProfileBase.reportCustomImageDataUrl;
+  delete cleanProfileBase.reportCustomImageScale;
+  delete cleanProfileBase.reportCustomImages;
   delete cleanProfileBase.extraSignatureBlanks;
   delete cleanProfileBase.email;
   delete cleanProfileBase.address;
@@ -655,6 +689,12 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       ...(cleanReportCustomNote ? { reportCustomNote: cleanReportCustomNote } : {}),
       ...(cleanReportCustomNoteBn ? { reportCustomNoteBn: cleanReportCustomNoteBn } : {}),
       ...(cleanReportCustomImage ? { reportCustomImageDataUrl: cleanReportCustomImage } : {}),
+      ...(cleanReportCustomImageScale !== undefined
+        ? { reportCustomImageScale: cleanReportCustomImageScale }
+        : {}),
+      ...(cleanReportCustomImages.length > 0
+        ? { reportCustomImages: cleanReportCustomImages }
+        : {}),
       ...(cleanExtraSigBlanks ? { extraSignatureBlanks: cleanExtraSigBlanks } : {}),
       ...(cleanLogo ? { logoPngDataUrl: cleanLogo } : {}),
       ...(cleanLogoScale !== undefined ? { logoScale: cleanLogoScale } : {}),

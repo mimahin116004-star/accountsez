@@ -262,6 +262,16 @@ export interface CustomBilingualPair {
   bn: string;
 }
 
+export interface PdfPlacedImage {
+  id: string;
+  dataUrl: string;
+  xPx: number;
+  yPx: number;
+  scale: number;
+  naturalWidth?: number;
+  naturalHeight?: number;
+}
+
 export interface ExtraSignatureBlank {
   id: string;
   label: string;
@@ -292,6 +302,8 @@ export interface BusinessProfile {
   reportCustomNote?: string;
   reportCustomNoteBn?: string;
   reportCustomImageDataUrl?: string;
+  reportCustomImageScale?: number;
+  reportCustomImages?: PdfPlacedImage[];
   customBilingualPairs?: CustomBilingualPair[];
   mfsAccounts: MfsAccount[];
   language: Language;
@@ -317,6 +329,8 @@ export interface InvoiceRegistryEntry {
   updatedAt?: string;
   customNote?: string;
   customImageDataUrl?: string;
+  customImageScale?: number;
+  customImages?: PdfPlacedImage[];
 }
 
 export interface InvoiceRegistry {

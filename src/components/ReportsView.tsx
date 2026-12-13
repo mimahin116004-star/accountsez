@@ -13,7 +13,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { BusinessProfile, Language, LedgerData } from '../types/ledger';
+import type {
+  BusinessProfile,
+  Language,
+  LedgerData,
+  PdfPlacedImage,
+} from '../types/ledger';
 import {
   ComputedLedgerState,
   getAccountBalance,
@@ -37,22 +42,38 @@ import {
 } from '../utils/i18n';
 import {
   clampPdfZoom,
+  DEFAULT_ATTACHMENT_SCALE,
   DEFAULT_PDF_ZOOM,
   MAX_PDF_ZOOM,
   MIN_PDF_ZOOM,
   PDF_ZOOM_STEP,
   processImageUpload,
-  sanitizeImageDataUrl,
+  validateImageFileForUpload,
 } from '../utils/imageAssets';
+import {
+  A4_SHEET_HEIGHT_PX,
+  A4_SHEET_WIDTH_PX,
+  computeDefaultNewImagePosition,
+  computeRequiredA4PageCount,
+  getPdfImageBoxDimensions,
+  normalizePdfImagesWithLegacyFallback,
+  sanitizePdfPlacedImages,
+} from '../utils/pdfPageLayout';
 import { resolvePdfThemePalette } from '../utils/themeStudio';
 import { getFontStyleStack, normalizeFontStyle } from '../utils/typography';
 import { getUnitDisplayLabel } from '../utils/units';
-import { AccountsEZWordmarkLogo } from './AccountsEZBrand';
+import {
+  AccountsEZPdfWordmark,
+  AccountsEZWordmarkLogo,
+  renderTextWithAccountsEZWordmark,
+} from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents, PageHeaderBrush } from './BrandDecoration';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DateInput } from './DateInput';
 import { DismissibleOverlay } from './DismissibleOverlay';
+import { ImageCropModal } from './ImageCropModal';
+import { PdfFloatingImageOverlay } from './PdfFloatingImageOverlay';
 
 interface Props {
   ledger: LedgerData;
@@ -103,6 +124,7 @@ export const ReportsView: React.FC<Props> = ({
   const reportRef = useRef<HTMLDivElement | null>(null);
   const pdfViewportRef = useRef<HTMLDivElement | null>(null);
   const pdfSheetRef = useRef<HTMLDivElement | null>(null);
+  const reportFlowRef = useRef<HTMLDivElement | null>(null);
   const pinchDistRef = useRef<number | null>(null);
   const pinchZoomRef = useRef<number>(DEFAULT_PDF_ZOOM);
 
@@ -116,20 +138,60 @@ export const ReportsView: React.FC<Props> = ({
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewScale, setPreviewScale] = useState(1);
   const [pdfZoomFactor, setPdfZoomFactor] = useState(DEFAULT_PDF_ZOOM);
-  const [previewHeight, setPreviewHeight] = useState(1123);
+  const [reportNaturalFlowHeight, setReportNaturalFlowHeight] = useState(920);
   const [previewEdit, setPreviewEdit] = useState<ReportPreviewEditTarget>(null);
   const [bizDraft, setBizDraft] = useState({ name: '', phone: '', address: '' });
   const [rowDraft, setRowDraft] = useState({ party: '', quantity: '', totalPrice: '' });
   const [footerDraft, setFooterDraft] = useState('');
   const [customNoteDraft, setCustomNoteDraft] = useState('');
   const [confirmRemoveLogo, setConfirmRemoveLogo] = useState(false);
-  const [confirmRemoveReportImage, setConfirmRemoveReportImage] = useState(false);
+  const [confirmRemoveReportImageId, setConfirmRemoveReportImageId] = useState<string | null>(null);
+  const [selectedReportImageId, setSelectedReportImageId] = useState<string | null>(null);
+  const [liveReportImagesOverride, setLiveReportImagesOverride] = useState<PdfPlacedImage[] | null>(
+    null
+  );
+  const [reportCropPrompt, setReportCropPrompt] = useState<{
+    mode: 'add' | 'replace' | 'recrop';
+    targetId?: string;
+    source: File | string;
+  } | null>(null);
   const [previewUploadErr, setPreviewUploadErr] = useState('');
   const secNum = (n: string) => (lang === 'bn' ? toBanglaDigits(n) : n);
   const activeReportCustomNote =
     (lang === 'bn' ? ledger.profile.reportCustomNoteBn : ledger.profile.reportCustomNote)?.trim() ||
     '';
-  const activeReportCustomImage = sanitizeImageDataUrl(ledger.profile.reportCustomImageDataUrl);
+  const placedReportImages = useMemo(
+    () =>
+      normalizePdfImagesWithLegacyFallback(
+        ledger.profile.reportCustomImages,
+        ledger.profile.reportCustomImageDataUrl,
+        ledger.profile.reportCustomImageScale
+      ),
+    [
+      ledger.profile.reportCustomImages,
+      ledger.profile.reportCustomImageDataUrl,
+      ledger.profile.reportCustomImageScale,
+    ]
+  );
+  const effectiveReportImages = liveReportImagesOverride ?? placedReportImages;
+  const reportPageCount = computeRequiredA4PageCount(
+    reportNaturalFlowHeight,
+    effectiveReportImages
+  );
+  const previewHeight = reportPageCount * A4_SHEET_HEIGHT_PX;
+  const maxReportImageBottomPx = placedReportImages.reduce(
+    (max, img) => Math.max(max, img.yPx + getPdfImageBoxDimensions(img).heightPx),
+    0
+  );
+  const commitReportImages = (nextImages: PdfPlacedImage[]) => {
+    if (!onUpdateProfilePatch) return;
+    const clean = sanitizePdfPlacedImages(nextImages);
+    onUpdateProfilePatch({
+      reportCustomImages: clean.length > 0 ? clean : undefined,
+      reportCustomImageDataUrl: clean[0]?.dataUrl,
+      reportCustomImageScale: clean[0]?.scale,
+    });
+  };
   const activeFontFamily = getFontStyleStack(normalizeFontStyle(ledger.profile.fontStyle));
 
   const entityInfo = resolveBusinessEntityInfo(ledger.profile, lang);
@@ -178,19 +240,27 @@ export const ReportsView: React.FC<Props> = ({
   }, [ledger.savedSuppliers]);
 
   useEffect(() => {
-    if (!previewOpen) return;
+    if (!previewOpen) {
+      setSelectedReportImageId(null);
+      setLiveReportImagesOverride(null);
+      return;
+    }
     const updateMetrics = () => {
       const vp = pdfViewportRef.current;
-      const sheet = pdfSheetRef.current;
+      const flow = reportFlowRef.current;
       if (vp) {
         const cs = window.getComputedStyle(vp);
         const padX =
           parseFloat(cs.paddingLeft || '0') + parseFloat(cs.paddingRight || '0');
         const avail = Math.max(240, vp.clientWidth - padX - 4);
-        setPreviewScale(Math.min(1, Math.max(0.28, avail / 794)));
+        setPreviewScale(Math.min(1, Math.max(0.28, avail / A4_SHEET_WIDTH_PX)));
       }
-      if (sheet) {
-        setPreviewHeight(Math.max(1060, sheet.scrollHeight));
+      if (flow) {
+        const flowH = flow.offsetHeight;
+        if (flowH > 0) {
+          // Measure unconstrained flow wrapper + vertical sheet padding (p-10 = 80px) so Page 2 shrinks back to Page 1 cleanly
+          setReportNaturalFlowHeight(Math.max(400, flowH + 80));
+        }
       }
     };
     updateMetrics();
@@ -199,7 +269,7 @@ export const ReportsView: React.FC<Props> = ({
         ? new ResizeObserver(() => updateMetrics())
         : null;
     if (ro && pdfViewportRef.current) ro.observe(pdfViewportRef.current);
-    if (ro && pdfSheetRef.current) ro.observe(pdfSheetRef.current);
+    if (ro && reportFlowRef.current) ro.observe(reportFlowRef.current);
     window.addEventListener('resize', updateMetrics);
     return () => {
       ro?.disconnect();
@@ -216,6 +286,9 @@ export const ReportsView: React.FC<Props> = ({
     customEndDate,
     previewEdit,
     ledger.profile.logoPngDataUrl,
+    ledger.profile.reportCustomNote,
+    ledger.profile.reportCustomNoteBn,
+    placedReportImages.length,
   ]);
 
   // Scoped PDF-only wheel & pinch zoom inside Reports PDF Preview viewport
@@ -697,9 +770,23 @@ export const ReportsView: React.FC<Props> = ({
       {/* Printable A4 Report Document */}
       <div
         ref={reportRef}
-        className="print-container rounded-2xl border bg-white text-slate-900 p-6 sm:p-8 space-y-6"
-        style={{ borderColor: pdfPalette.border, fontFamily: activeFontFamily }}
+        className="print-container relative overflow-hidden rounded-2xl border bg-white text-slate-900 p-6 sm:p-8 space-y-6"
+        style={{
+          borderColor: pdfPalette.border,
+          fontFamily: activeFontFamily,
+          ...(maxReportImageBottomPx > 0
+            ? { minHeight: `${Math.ceil(maxReportImageBottomPx + 40)}px` }
+            : {}),
+        }}
       >
+        {/* Top-Right Brand Credit */}
+        <div className="flex justify-end -mb-2">
+          <div className="text-[11.5px] text-slate-500 font-medium tracking-tight inline-flex items-baseline gap-1.5">
+            <span>{lang === 'bn' ? 'প্রস্তুতকারক' : 'Prepared by'}</span>
+            <AccountsEZPdfWordmark size="credit" />
+          </div>
+        </div>
+
         {/* Report Header */}
         <div
           className="border-b-2 pb-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3"
@@ -1236,7 +1323,7 @@ export const ReportsView: React.FC<Props> = ({
           </table>
         </section>
 
-        {(activeReportCustomNote || activeReportCustomImage) && (
+        {activeReportCustomNote && (
           <section
             className="print-section border rounded-lg overflow-hidden bg-white"
             style={{ borderColor: pdfPalette.border }}
@@ -1251,21 +1338,8 @@ export const ReportsView: React.FC<Props> = ({
             >
               {lang === 'bn' ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
             </div>
-            <div className="px-3 py-2.5 text-xs text-slate-800 space-y-2.5">
-              {activeReportCustomNote && (
-                <div className="whitespace-pre-wrap leading-relaxed min-h-[32px]">
-                  {activeReportCustomNote}
-                </div>
-              )}
-              {activeReportCustomImage && (
-                <div className="flex justify-center">
-                  <img
-                    src={activeReportCustomImage}
-                    alt={lang === 'bn' ? 'প্রতিবেদনের সংযুক্ত ছবি' : 'Report attachment'}
-                    className="max-h-[160px] max-w-full object-contain rounded"
-                  />
-                </div>
-              )}
+            <div className="px-3 py-2.5 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed min-h-[32px]">
+              {activeReportCustomNote}
             </div>
           </section>
         )}
@@ -1277,8 +1351,40 @@ export const ReportsView: React.FC<Props> = ({
           <span>
             {entityInfo.businessName || t('appName', lang)}
           </span>
-          <span>{lang === 'bn' ? 'পৃষ্ঠা ১ · একাউন্টস ইজি আর্থিক প্রতিবেদন' : 'Page 1 · Accounts EZ Financial Record'}</span>
+          <span className="inline-flex items-baseline gap-1">
+            {renderTextWithAccountsEZWordmark(
+              lang === 'bn' ? 'একাউন্টস ইজি আর্থিক প্রতিবেদন' : 'Accounts EZ Financial Record',
+              'footer'
+            )}
+          </span>
         </footer>
+
+        {placedReportImages.length > 0 && (
+          <div className="pointer-events-none absolute inset-0 z-20">
+            {placedReportImages.map((img, idx) => {
+              const box = getPdfImageBoxDimensions(img);
+              return (
+                <img
+                  key={img.id}
+                  src={img.dataUrl}
+                  alt={
+                    lang === 'bn'
+                      ? `প্রতিবেদনের সংযুক্ত ছবি ${idx + 1}`
+                      : `Report attachment ${idx + 1}`
+                  }
+                  style={{
+                    position: 'absolute',
+                    left: `${(img.xPx / A4_SHEET_WIDTH_PX) * 100}%`,
+                    top: `${img.yPx}px`,
+                    width: `${(box.widthPx / A4_SHEET_WIDTH_PX) * 100}%`,
+                    height: 'auto',
+                  }}
+                  className="object-contain rounded"
+                />
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Fit-to-Screen A4 Report PDF Preview Modal (Mobile & Desktop) */}
@@ -1303,17 +1409,26 @@ export const ReportsView: React.FC<Props> = ({
           onUpdateProfilePatch({ logoPngDataUrl: res.dataUrl });
         };
 
-        const handleReportCustomImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-          const file = e.target.files?.[0];
-          e.target.value = '';
-          if (!file || !onUpdateProfilePatch) return;
+        const openCropForReportCustomImageFile = (
+          file: File,
+          cropMode: 'add' | 'replace' = 'add',
+          targetId?: string
+        ) => {
+          if (!onUpdateProfilePatch) return;
           setPreviewUploadErr('');
-          const res = await processImageUpload(file, { maxWidth: 640, maxHeight: 320 });
-          if (!res.ok) {
-            setPreviewUploadErr(lang === 'bn' ? res.errorBn : res.errorEn);
+          const validation = validateImageFileForUpload(file);
+          if (!validation.ok) {
+            setPreviewUploadErr(lang === 'bn' ? validation.errorBn : validation.errorEn);
             return;
           }
-          onUpdateProfilePatch({ reportCustomImageDataUrl: res.dataUrl });
+          setReportCropPrompt({ mode: cropMode, targetId, source: file });
+        };
+
+        const handleReportCustomImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          openCropForReportCustomImageFile(file, 'add');
         };
 
         const openBizEdit = () => {
@@ -1457,6 +1572,36 @@ export const ReportsView: React.FC<Props> = ({
                     </button>
                   </div>
 
+                  {onUpdateProfilePatch && (
+                    <label
+                      data-testid="reports-toolbar-add-image-label"
+                      title={
+                        lang === 'bn'
+                          ? 'পিডিএফে এক বা একাধিক ছবি যোগ করুন এবং যেকোনো স্থানে টেনে বসান'
+                          : 'Add one or more images and drag them anywhere on the PDF'
+                      }
+                      className="min-h-[36px] px-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-xs font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>
+                        {lang === 'bn'
+                          ? placedReportImages.length > 0
+                            ? `ছবি যোগ (${formatNumber(placedReportImages.length, lang)})`
+                            : 'ছবি যোগ'
+                          : placedReportImages.length > 0
+                          ? `Add Image (${placedReportImages.length})`
+                          : 'Add Image'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        data-testid="reports-toolbar-add-image-input"
+                        onChange={handleReportCustomImageUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                  )}
+
                   <button
                     type="button"
                     disabled={exportingPdf}
@@ -1492,8 +1637,8 @@ export const ReportsView: React.FC<Props> = ({
               <div className="px-4 sm:px-5 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 flex items-center justify-between text-[11px] text-[var(--text-muted)] shrink-0">
                 <span>
                   {lang === 'bn'
-                    ? 'শিরোনাম, সময়কাল, লেনদেন সারি বা ফুটারে ক্লিক করে সরাসরি সম্পাদনা করুন'
-                    : 'Click header, period, any transaction row, or footer on the sheet to edit inline'}
+                    ? 'শিরোনাম, সময়কাল, লেনদেন সারি বা ফুটারে ক্লিক করে সম্পাদনা করুন · ছবি টেনে যেকোনো স্থানে বসান'
+                    : 'Click header, period, any row, or footer to edit · Drag images anywhere on PDF'}
                 </span>
                 {previewUploadErr && <span className="text-red-700 font-medium">{previewUploadErr}</span>}
               </div>
@@ -1508,21 +1653,55 @@ export const ReportsView: React.FC<Props> = ({
                   data-testid="reports-pdf-scale-box"
                   className="aez-invoice-scale-box shrink-0 mx-auto"
                   style={{
-                    width: `${Math.round(794 * effectiveScale)}px`,
+                    width: `${Math.round(A4_SHEET_WIDTH_PX * effectiveScale)}px`,
                     height: `${Math.round(previewHeight * effectiveScale)}px`,
                   }}
                 >
                   <div
                     ref={pdfSheetRef}
                     data-testid="reports-pdf-preview-sheet"
-                    className="aez-report-print-sheet w-[794px] min-h-[1060px] bg-white text-slate-900 border shadow-lg p-10 space-y-5"
+                    data-page-count={reportPageCount}
+                    onClick={() => setSelectedReportImageId(null)}
+                    className="aez-report-print-sheet relative w-[794px] bg-white text-slate-900 border shadow-lg p-10 overflow-visible"
                     style={{
+                      minHeight: `${previewHeight}px`,
                       fontFamily: activeFontFamily,
                       borderColor: pdfPalette.border,
                       transform: `scale(${effectiveScale})`,
                       transformOrigin: 'top left',
                     }}
                   >
+                    {/* A4 Page Break Visual Guides (Screen-Only when overflowing to Page 2+) */}
+                    {reportPageCount > 1 &&
+                      Array.from({ length: reportPageCount - 1 }).map((_, idx) => {
+                        const yBreak = (idx + 1) * A4_SHEET_HEIGHT_PX;
+                        return (
+                          <div
+                            key={`report-a4-break-${idx + 1}`}
+                            data-testid={`reports-page-break-${idx + 2}`}
+                            style={{ top: `${yBreak}px` }}
+                            className="no-print pointer-events-none absolute left-0 right-0 z-10 border-t-2 border-dashed border-[var(--accent)]/60 flex justify-end pr-4"
+                          >
+                            <span className="-mt-3 px-2 py-0.5 rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[10px] font-bold text-[var(--accent-ink)]">
+                              {lang === 'bn'
+                                ? `পৃষ্ঠা ${formatNumber(idx + 2, lang)} শুরু`
+                                : `Page ${idx + 2} Starts`}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    <div ref={reportFlowRef} className="space-y-5">
+                    {/* Top-Right Brand Credit */}
+                    <div
+                      data-testid="reports-top-right-credit"
+                      className="flex justify-end -mb-2"
+                    >
+                      <div className="text-[11.5px] text-slate-500 font-medium tracking-tight inline-flex items-baseline gap-1.5">
+                        <span>{lang === 'bn' ? 'প্রস্তুতকারক' : 'Prepared by'}</span>
+                        <AccountsEZPdfWordmark size="credit" />
+                      </div>
+                    </div>
+
                     {/* Header: Business Info + Period Selector (Both Click-to-Edit) */}
                     <div
                       className="border-b-2 pb-4 flex justify-between items-end gap-4"
@@ -2096,7 +2275,9 @@ export const ReportsView: React.FC<Props> = ({
                     {/* Blank-Space Custom Notes & Image Box */}
                     <div
                       data-testid="reports-preview-section-custom-note"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedReportImageId(null);
                         if (previewEdit?.kind !== 'customNote') {
                           setCustomNoteDraft(activeReportCustomNote);
                           setPreviewEdit({ kind: 'customNote' });
@@ -2105,7 +2286,7 @@ export const ReportsView: React.FC<Props> = ({
                       title={
                         lang === 'bn'
                           ? 'এই ফাঁকা স্থানে অতিরিক্ত নোট লিখতে বা ছবি যোগ করতে ক্লিক করুন'
-                          : 'Click to write notes or upload an image in this blank area'
+                          : 'Click to write notes or add draggable images to the PDF'
                       }
                       className={`rounded-lg cursor-pointer transition-shadow ${
                         previewEdit?.kind === 'customNote'
@@ -2127,37 +2308,19 @@ export const ReportsView: React.FC<Props> = ({
                               {lang === 'bn' ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
                             </div>
                             {onUpdateProfilePatch && (
-                              <div className="flex items-center gap-1.5">
-                                <label className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer">
-                                  <ImageIcon className="w-3 h-3" />
-                                  <span>
-                                    {activeReportCustomImage
-                                      ? lang === 'bn'
-                                        ? 'ছবি বদলান'
-                                        : 'Replace Image'
-                                      : lang === 'bn'
-                                      ? 'ছবি যোগ করুন'
-                                      : 'Upload Image'}
-                                  </span>
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    data-testid="reports-blank-image-input"
-                                    onChange={handleReportCustomImageUpload}
-                                    className="sr-only"
-                                  />
-                                </label>
-                                {activeReportCustomImage && (
-                                  <button
-                                    type="button"
-                                    data-testid="reports-blank-image-remove-btn"
-                                    onClick={() => setConfirmRemoveReportImage(true)}
-                                    className="px-2 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer"
-                                  >
-                                    {lang === 'bn' ? 'ছবি সরান' : 'Remove Image'}
-                                  </button>
-                                )}
-                              </div>
+                              <label className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer">
+                                <ImageIcon className="w-3 h-3" />
+                                <span>
+                                  {lang === 'bn' ? 'ছবি যোগ করুন' : 'Add Image'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  data-testid="reports-blank-image-input"
+                                  onChange={handleReportCustomImageUpload}
+                                  className="sr-only"
+                                />
+                              </label>
                             )}
                           </div>
                           <textarea
@@ -2172,16 +2335,6 @@ export const ReportsView: React.FC<Props> = ({
                             }
                             className="w-full px-2.5 py-2 rounded border border-slate-300 text-xs text-slate-800 resize-y"
                           />
-                          {activeReportCustomImage && (
-                            <div className="pt-1 flex justify-center border border-slate-200 rounded-lg p-2 bg-slate-50/50">
-                              <img
-                                src={activeReportCustomImage}
-                                alt={lang === 'bn' ? 'প্রতিবেদনের সংযুক্ত ছবি' : 'Report attachment'}
-                                data-testid="reports-blank-space-image"
-                                className="max-h-[150px] max-w-full object-contain rounded"
-                              />
-                            </div>
-                          )}
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
                             {customNoteDraft.trim() && (
                               <button
@@ -2211,7 +2364,7 @@ export const ReportsView: React.FC<Props> = ({
                             </button>
                           </div>
                         </div>
-                      ) : activeReportCustomNote || activeReportCustomImage ? (
+                      ) : activeReportCustomNote ? (
                         <div
                           className="border rounded-lg overflow-hidden bg-white"
                           style={{ borderColor: pdfPalette.border }}
@@ -2232,15 +2385,7 @@ export const ReportsView: React.FC<Props> = ({
                               >
                                 <label className="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal">
                                   <ImageIcon className="w-2.5 h-2.5" />
-                                  <span>
-                                    {activeReportCustomImage
-                                      ? lang === 'bn'
-                                        ? 'ছবি বদলান'
-                                        : 'Change Image'
-                                      : lang === 'bn'
-                                      ? 'ছবি যোগ করুন'
-                                      : 'Add Image'}
-                                  </span>
+                                  <span>{lang === 'bn' ? 'ছবি যোগ করুন' : 'Add Image'}</span>
                                   <input
                                     type="file"
                                     accept="image/*"
@@ -2249,35 +2394,11 @@ export const ReportsView: React.FC<Props> = ({
                                     className="sr-only"
                                   />
                                 </label>
-                                {activeReportCustomImage && (
-                                  <button
-                                    type="button"
-                                    data-testid="reports-blank-image-remove-btn"
-                                    onClick={() => setConfirmRemoveReportImage(true)}
-                                    className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer normal-case tracking-normal"
-                                  >
-                                    {lang === 'bn' ? 'সরান' : 'Remove'}
-                                  </button>
-                                )}
                               </span>
                             )}
                           </div>
-                          <div className="px-3 py-2.5 text-xs text-slate-800 space-y-2.5">
-                            {activeReportCustomNote && (
-                              <div className="whitespace-pre-wrap leading-relaxed min-h-[32px]">
-                                {activeReportCustomNote}
-                              </div>
-                            )}
-                            {activeReportCustomImage && (
-                              <div className="flex justify-center">
-                                <img
-                                  src={activeReportCustomImage}
-                                  alt={lang === 'bn' ? 'প্রতিবেদনের সংযুক্ত ছবি' : 'Report attachment'}
-                                  data-testid="reports-blank-space-image"
-                                  className="max-h-[150px] max-w-full object-contain rounded"
-                                />
-                              </div>
-                            )}
+                          <div className="px-3 py-2.5 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed min-h-[32px]">
+                            {activeReportCustomNote}
                           </div>
                         </div>
                       ) : (
@@ -2294,8 +2415,8 @@ export const ReportsView: React.FC<Props> = ({
                             </div>
                             <div>
                               {lang === 'bn'
-                                ? 'এই ফাঁকা স্থানে অতিরিক্ত মন্তব্য লিখতে ক্লিক করুন বা ছবি যোগ করুন...'
-                                : 'Click to write notes or upload an image in this blank PDF space...'}
+                                ? 'এই ফাঁকা স্থানে অতিরিক্ত মন্তব্য লিখতে ক্লিক করুন বা ছবি যোগ করুন (পিডিএফের যেকোনো স্থানে টেনে বসানো যাবে)...'
+                                : 'Click to write notes or add images (drag placed images anywhere on the PDF)...'}
                             </div>
                           </div>
                           {onUpdateProfilePatch && (
@@ -2304,7 +2425,15 @@ export const ReportsView: React.FC<Props> = ({
                               className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                             >
                               <ImageIcon className="w-3.5 h-3.5" />
-                              <span>{lang === 'bn' ? 'ছবি আপলোড' : 'Upload Image'}</span>
+                              <span>
+                                {lang === 'bn'
+                                  ? placedReportImages.length > 0
+                                    ? 'আরেকটি ছবি যোগ'
+                                    : 'ছবি আপলোড'
+                                  : placedReportImages.length > 0
+                                  ? 'Add Another Image'
+                                  : 'Upload Image'}
+                              </span>
                               <input
                                 type="file"
                                 accept="image/*"
@@ -2320,7 +2449,9 @@ export const ReportsView: React.FC<Props> = ({
 
                     <footer
                       data-testid="reports-preview-section-footer"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedReportImageId(null);
                         if (previewEdit?.kind !== 'footer') {
                           setFooterDraft(reportFooterText);
                           setPreviewEdit({ kind: 'footer' });
@@ -2356,9 +2487,74 @@ export const ReportsView: React.FC<Props> = ({
                           </button>
                         </div>
                       ) : (
-                        <span style={{ color: pdfPalette.accentInk }}>{reportFooterText}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-baseline gap-1" style={{ color: pdfPalette.accentInk }}>
+                            {renderTextWithAccountsEZWordmark(reportFooterText, 'footer')}
+                          </span>
+                          <span data-testid="reports-page-count-label" className="tabular-nums text-slate-400">
+                            {lang === 'bn'
+                              ? `· পৃষ্ঠা ${formatNumber(reportPageCount, lang)} / ${formatNumber(reportPageCount, lang)}`
+                              : `· Page ${reportPageCount} of ${reportPageCount}`}
+                          </span>
+                        </div>
                       )}
                     </footer>
+                    </div>
+
+                    {/* Freely Draggable & Resizable Multi-Image Overlay Across Entire A4 Report PDF */}
+                    <PdfFloatingImageOverlay
+                      images={placedReportImages}
+                      sheetScale={effectiveScale}
+                      accentColor={pdfPalette.accent}
+                      lang={lang}
+                      testIdPrefix="reports"
+                      readOnly={!onUpdateProfilePatch}
+                      selectedImageId={selectedReportImageId}
+                      onSelectImageId={setSelectedReportImageId}
+                      onLivePreviewImagesChange={setLiveReportImagesOverride}
+                      onCommitPosition={(id, xPx, yPx) => {
+                        commitReportImages(
+                          placedReportImages.map((item) =>
+                            item.id === id ? { ...item, xPx, yPx } : item
+                          )
+                        );
+                      }}
+                      onCommitScale={(id, scale) => {
+                        commitReportImages(
+                          placedReportImages.map((item) =>
+                            item.id === id ? { ...item, scale } : item
+                          )
+                        );
+                      }}
+                      onBringToFront={(id) => {
+                        const target = placedReportImages.find((item) => item.id === id);
+                        if (!target) return;
+                        commitReportImages([
+                          ...placedReportImages.filter((item) => item.id !== id),
+                          target,
+                        ]);
+                      }}
+                      onReportNaturalSize={(id, naturalWidth, naturalHeight) => {
+                        commitReportImages(
+                          placedReportImages.map((item) =>
+                            item.id === id
+                              ? { ...item, naturalWidth, naturalHeight }
+                              : item
+                          )
+                        );
+                      }}
+                      onSelectNewFile={(id, file) =>
+                        openCropForReportCustomImageFile(file, 'replace', id)
+                      }
+                      onRequestReCrop={(img) =>
+                        setReportCropPrompt({
+                          mode: 'recrop',
+                          targetId: img.id,
+                          source: img.dataUrl,
+                        })
+                      }
+                      onRequestRemove={(id) => setConfirmRemoveReportImageId(id)}
+                    />
                   </div>
                 </div>
               </div>
@@ -2383,17 +2579,97 @@ export const ReportsView: React.FC<Props> = ({
       />
 
       <ConfirmDeleteModal
-        open={confirmRemoveReportImage}
+        open={Boolean(confirmRemoveReportImageId)}
         lang={lang}
         message={
           lang === 'bn'
-            ? 'আপনি কি প্রতিবেদনের ফাঁকা অংশের ছবিটি মুছে ফেলতে চান?'
-            : 'Are you sure you want to remove the image from the blank space of this report PDF?'
+            ? 'আপনি কি প্রতিবেদনের পিডিএফ থেকে নির্বাচিত ছবিটি মুছে ফেলতে চান?'
+            : 'Are you sure you want to remove this image from the report PDF?'
         }
-        onCancel={() => setConfirmRemoveReportImage(false)}
+        onCancel={() => setConfirmRemoveReportImageId(null)}
         onConfirm={() => {
-          onUpdateProfilePatch?.({ reportCustomImageDataUrl: undefined });
-          setConfirmRemoveReportImage(false);
+          if (confirmRemoveReportImageId) {
+            commitReportImages(
+              placedReportImages.filter((item) => item.id !== confirmRemoveReportImageId)
+            );
+            if (selectedReportImageId === confirmRemoveReportImageId) {
+              setSelectedReportImageId(null);
+            }
+          }
+          setConfirmRemoveReportImageId(null);
+        }}
+      />
+
+      <ImageCropModal
+        open={Boolean(reportCropPrompt)}
+        source={reportCropPrompt?.source ?? null}
+        lang={lang}
+        maxWidth={680}
+        maxHeight={380}
+        onCancel={() => setReportCropPrompt(null)}
+        onApply={(dataUrl) => {
+          const promptSnapshot = reportCropPrompt;
+          setReportCropPrompt(null);
+          if (!promptSnapshot) return;
+
+          const finalizeWithDims = (nw?: number, nh?: number) => {
+            if (promptSnapshot.mode === 'add') {
+              const id = `rpt-img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+              const scale = DEFAULT_ATTACHMENT_SCALE;
+              const box = getPdfImageBoxDimensions({
+                scale,
+                naturalWidth: nw,
+                naturalHeight: nh,
+              });
+              const preferredY = Math.max(
+                180,
+                Math.min(820, (reportFlowRef.current?.offsetHeight || 680) - 90)
+              );
+              const pos = computeDefaultNewImagePosition(
+                placedReportImages,
+                preferredY,
+                box.widthPx,
+                box.heightPx
+              );
+              const nextImg: PdfPlacedImage = {
+                id,
+                dataUrl,
+                xPx: pos.xPx,
+                yPx: pos.yPx,
+                scale,
+                ...(nw ? { naturalWidth: nw } : {}),
+                ...(nh ? { naturalHeight: nh } : {}),
+              };
+              commitReportImages([...placedReportImages, nextImg]);
+              setSelectedReportImageId(id);
+            } else if (promptSnapshot.targetId) {
+              commitReportImages(
+                placedReportImages.map((item) =>
+                  item.id === promptSnapshot.targetId
+                    ? {
+                        ...item,
+                        dataUrl,
+                        ...(nw ? { naturalWidth: nw } : {}),
+                        ...(nh ? { naturalHeight: nh } : {}),
+                      }
+                    : item
+                )
+              );
+            }
+          };
+
+          if (typeof Image !== 'undefined') {
+            const probe = new Image();
+            probe.onload = () =>
+              finalizeWithDims(
+                probe.naturalWidth > 0 ? probe.naturalWidth : undefined,
+                probe.naturalHeight > 0 ? probe.naturalHeight : undefined
+              );
+            probe.onerror = () => finalizeWithDims();
+            probe.src = dataUrl;
+          } else {
+            finalizeWithDims();
+          }
         }}
       />
     </div>

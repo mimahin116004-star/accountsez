@@ -473,7 +473,7 @@
   letter-spacing: 0.01em;
 }
 
-/* Top-Right Invoice Attribution: Accounts (Playfair Display Bold) + EZ (Canva Sans Bold) */
+/* Top-Right & Footer PDF Attribution: Accounts (Playfair Display Bold) + EZ (Normal Bold Sans) in #096634 */
 .aez-credit-accounts {
   font-family: 'Playfair Display', Georgia, serif;
   font-weight: 700;
@@ -481,9 +481,9 @@
 }
 
 .aez-credit-ez {
-  font-family: 'Canva Sans', 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-family: 'Plus Jakarta Sans', 'DM Sans', system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: 0;
 }
 
 @media print {

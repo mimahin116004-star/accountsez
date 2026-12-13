@@ -85,6 +85,29 @@ export function getSignatureRowLayout(
   };
 }
 
+export const DEFAULT_ATTACHMENT_SCALE = 100;
+export const MIN_ATTACHMENT_SCALE = 35;
+export const MAX_ATTACHMENT_SCALE = 240;
+
+export function clampAttachmentScale(raw?: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) {
+    return DEFAULT_ATTACHMENT_SCALE;
+  }
+  return Math.round(Math.min(MAX_ATTACHMENT_SCALE, Math.max(MIN_ATTACHMENT_SCALE, num)));
+}
+
+export function getScaledAttachmentDimensions(scale?: unknown): {
+  boxWidthPx: number;
+  maxHeightPx: number;
+} {
+  const pct = clampAttachmentScale(scale) / 100;
+  return {
+    boxWidthPx: Math.min(680, Math.max(84, Math.round(280 * pct))),
+    maxHeightPx: Math.min(440, Math.max(60, Math.round(180 * pct))),
+  };
+}
+
 export const DEFAULT_PDF_ZOOM = 1;
 export const MIN_PDF_ZOOM = 0.5;
 export const MAX_PDF_ZOOM = 2.25;
@@ -387,6 +410,128 @@ export async function processImageUpload(
         'আপনার ব্রাউজারে এই ইমেজ ফাইলটি পড়া যায়নি। অনুগ্রহ করে PNG, JPG, WEBP বা SVG ব্যবহার করুন।',
     };
   }
+}
+
+export function validateImageFileForUpload(
+  file: Pick<File, 'type' | 'name' | 'size'>
+): { ok: true } | { ok: false; errorEn: string; errorBn: string } {
+  if (!isSupportedImageFile(file)) {
+    return {
+      ok: false,
+      errorEn:
+        'Please upload a valid image file (PNG, JPG, JPEG, WEBP, GIF, BMP, SVG, etc.).',
+      errorBn:
+        'অনুগ্রহ করে একটি সঠিক ইমেজ ফাইল (PNG, JPG, JPEG, WEBP, GIF, SVG ইত্যাদি) আপলোড করুন।',
+    };
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    return {
+      ok: false,
+      errorEn: 'Image file is too large (max 10 MB).',
+      errorBn: 'ইমেজ ফাইলটি অনেক বড় (সর্বোচ্চ ১০ মেগাবাইট)।',
+    };
+  }
+  return { ok: true };
+}
+
+function renderCanvasScaled(
+  sourceCanvas: HTMLCanvasElement,
+  targetW: number,
+  targetH: number,
+  mimeType: 'image/png' | 'image/webp' | 'image/jpeg',
+  quality?: number,
+  opaqueBackground = false
+): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(targetW));
+  canvas.height = Math.max(1, Math.round(targetH));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context unavailable');
+  }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (opaqueBackground) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(sourceCanvas, 0, 0, canvas.width, canvas.height);
+  return quality !== undefined
+    ? canvas.toDataURL(mimeType, quality)
+    : canvas.toDataURL(mimeType);
+}
+
+/**
+ * Compresses an already-cropped/rotated canvas into a sanitized Data URL within
+ * Firestore's document size budget (PNG -> WebP -> JPEG).
+ */
+export function encodeCanvasWithinBudget(
+  sourceCanvas: HTMLCanvasElement,
+  options?: {
+    maxWidth?: number;
+    maxHeight?: number;
+    maxDataUrlLen?: number;
+  }
+): { ok: true; dataUrl: string } | { ok: false; errorEn: string; errorBn: string } {
+  const maxW = options?.maxWidth ?? 720;
+  const maxH = options?.maxHeight ?? 420;
+  const maxLen = options?.maxDataUrlLen ?? MAX_IMAGE_DATA_URL_LENGTH;
+  const srcW = sourceCanvas.width;
+  const srcH = sourceCanvas.height;
+  if (!srcW || !srcH) {
+    return {
+      ok: false,
+      errorEn: 'Cropped image area is empty.',
+      errorBn: 'ক্রপ করা ছবির অংশটি খালি।',
+    };
+  }
+
+  const baseScale = Math.min(1, maxW / srcW, maxH / srcH);
+
+  for (const factor of [1, 0.78, 0.6, 0.45]) {
+    const w = Math.max(24, Math.round(srcW * baseScale * factor));
+    const h = Math.max(24, Math.round(srcH * baseScale * factor));
+    const pngUrl = renderCanvasScaled(sourceCanvas, w, h, 'image/png');
+    if (pngUrl.length <= maxLen) {
+      return { ok: true, dataUrl: pngUrl };
+    }
+  }
+
+  for (const [factor, quality] of [
+    [1, 0.86],
+    [0.82, 0.76],
+    [0.65, 0.68],
+    [0.48, 0.6],
+  ] as const) {
+    const w = Math.max(24, Math.round(srcW * baseScale * factor));
+    const h = Math.max(24, Math.round(srcH * baseScale * factor));
+    const webpUrl = renderCanvasScaled(sourceCanvas, w, h, 'image/webp', quality);
+    if (webpUrl.startsWith('data:image/webp;') && webpUrl.length <= maxLen) {
+      return { ok: true, dataUrl: webpUrl };
+    }
+  }
+
+  for (const [factor, quality] of [
+    [1, 0.84],
+    [0.8, 0.72],
+    [0.6, 0.62],
+  ] as const) {
+    const w = Math.max(24, Math.round(srcW * baseScale * factor));
+    const h = Math.max(24, Math.round(srcH * baseScale * factor));
+    const jpegUrl = renderCanvasScaled(sourceCanvas, w, h, 'image/jpeg', quality, true);
+    if (jpegUrl.length <= maxLen) {
+      return { ok: true, dataUrl: jpegUrl };
+    }
+  }
+
+  return {
+    ok: false,
+    errorEn:
+      'Cropped image could not be compressed small enough for cloud storage. Please choose a smaller crop or lighter image.',
+    errorBn:
+      'ক্রপ করা ছবিটি ক্লাউড স্টোরেজের জন্য যথেষ্ট ছোট করা যায়নি। অনুগ্রহ করে ছোট অংশ ক্রপ করুন বা হালকা ছবি ব্যবহার করুন।',
+  };
 }
 
 /**

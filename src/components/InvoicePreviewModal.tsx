@@ -18,6 +18,7 @@ import type {
   Language,
   PartyAddressType,
   PaymentAllocation,
+  PdfPlacedImage,
 } from '../types/ledger';
 import { emptyPaymentAllocation, round2, sumPaymentAllocation } from '../utils/accounting';
 import { toAsciiDigits, toBanglaDigits } from '../utils/banglaInput';
@@ -28,8 +29,10 @@ import {
 import { formatDateDDMMYYYY } from '../utils/dateDhaka';
 import { formatBDT, formatNumber, getAccountDisplayName } from '../utils/i18n';
 import {
+  clampAttachmentScale,
   clampImageScale,
   clampPdfZoom,
+  DEFAULT_ATTACHMENT_SCALE,
   DEFAULT_IMAGE_SCALE,
   DEFAULT_PDF_ZOOM,
   getScaledLogoDimensions,
@@ -40,14 +43,27 @@ import {
   MIN_PDF_ZOOM,
   PDF_ZOOM_STEP,
   processImageUpload,
-  sanitizeImageDataUrl,
+  validateImageFileForUpload,
 } from '../utils/imageAssets';
 import type { ConsolidatedInvoice } from '../utils/invoice';
+import {
+  A4_SHEET_HEIGHT_PX,
+  A4_SHEET_WIDTH_PX,
+  computeDefaultNewImagePosition,
+  computeRequiredA4PageCount,
+  getPdfImageBoxDimensions,
+  MAX_PDF_PLACED_IMAGES,
+  normalizePdfImagesWithLegacyFallback,
+  sanitizePdfPlacedImages,
+} from '../utils/pdfPageLayout';
 import { resolvePdfThemePalette } from '../utils/themeStudio';
 import { getFontStyleStack, normalizeFontStyle } from '../utils/typography';
 import { getUnitDisplayLabel } from '../utils/units';
+import { AccountsEZPdfWordmark, renderTextWithAccountsEZWordmark } from './AccountsEZBrand';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DismissibleOverlay } from './DismissibleOverlay';
+import { ImageCropModal } from './ImageCropModal';
+import { PdfFloatingImageOverlay } from './PdfFloatingImageOverlay';
 
 export interface InlineInvoiceItemPatch {
   transactionId: string;
@@ -106,15 +122,18 @@ interface Props {
   onUpdateBusinessProfile?: (patch: Partial<BusinessProfile>) => void;
   onUpdateInvoiceNumber?: (groupKey: string, nextInvoiceNumber: string) => void;
   onUpdateInvoiceNote?: (groupKey: string, customNote: string) => void;
-  onUpdateInvoiceImage?: (groupKey: string, customImageDataUrl: string | undefined) => void;
+  onUpdateInvoiceImage?: (
+    groupKey: string,
+    customImageDataUrl: string | undefined,
+    customImageScale?: number
+  ) => void;
+  onUpdateInvoiceImageScale?: (groupKey: string, customImageScale: number) => void;
+  onUpdateInvoiceImages?: (groupKey: string, images: PdfPlacedImage[]) => void;
   onSaveInlineInvoiceEdit?: (
     payload: InlineInvoiceEditPayload
   ) => { ok: boolean; error?: string };
   onClose: () => void;
 }
-
-const A4_SHEET_WIDTH_PX = 794;
-const A4_SHEET_MIN_HEIGHT_PX = 1060;
 
 function getAddressLabel(
   addressType: ConsolidatedInvoice['partyAddressType'],
@@ -155,6 +174,8 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   onUpdateInvoiceNumber,
   onUpdateInvoiceNote,
   onUpdateInvoiceImage,
+  onUpdateInvoiceImageScale,
+  onUpdateInvoiceImages,
   onSaveInlineInvoiceEdit,
   onClose,
 }) => {
@@ -164,12 +185,15 @@ export const InvoicePreviewModal: React.FC<Props> = ({
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const flowCreditRef = useRef<HTMLDivElement | null>(null);
+  const flowTopRef = useRef<HTMLDivElement | null>(null);
+  const flowBottomRef = useRef<HTMLDivElement | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef<number>(DEFAULT_PDF_ZOOM);
 
   const [fitScale, setFitScale] = useState(1);
   const [zoomFactor, setZoomFactor] = useState(DEFAULT_PDF_ZOOM);
-  const [sheetHeight, setSheetHeight] = useState(A4_SHEET_MIN_HEIGHT_PX);
+  const [naturalFlowHeight, setNaturalFlowHeight] = useState(860);
   const [logoScale, setLogoScale] = useState<number>(() =>
     clampImageScale(businessProfile.logoScale)
   );
@@ -229,10 +253,40 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   const [confirmRemoveAsset, setConfirmRemoveAsset] = useState<
     | 'logo'
     | 'signature'
-    | 'customImage'
+    | { kind: 'placedImage'; id: string }
     | { kind: 'extraSig'; id: string; label: string }
     | null
   >(null);
+  const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+  const [liveImagesOverride, setLiveImagesOverride] = useState<PdfPlacedImage[] | null>(null);
+  const [cropPrompt, setCropPrompt] = useState<{
+    mode: 'add' | 'replace' | 'recrop';
+    targetId?: string;
+    source: File | string;
+  } | null>(null);
+
+  const placedImages = normalizePdfImagesWithLegacyFallback(
+    invoice.customImages,
+    invoice.customImageDataUrl,
+    invoice.customImageScale
+  );
+  const effectivePlacedImages = liveImagesOverride ?? placedImages;
+  const pageCount = computeRequiredA4PageCount(naturalFlowHeight, effectivePlacedImages);
+  const sheetHeight = pageCount * A4_SHEET_HEIGHT_PX;
+  const canEditImages = Boolean(onUpdateInvoiceImages || onUpdateInvoiceImage);
+
+  const commitPlacedImages = (nextImages: PdfPlacedImage[]) => {
+    const clean = sanitizePdfPlacedImages(nextImages);
+    if (onUpdateInvoiceImages) {
+      onUpdateInvoiceImages(invoice.groupKey, clean);
+      return;
+    }
+    if (clean.length === 0) {
+      onUpdateInvoiceImage?.(invoice.groupKey, undefined);
+    } else {
+      onUpdateInvoiceImage?.(invoice.groupKey, clean[0].dataUrl, clean[0].scale);
+    }
+  };
 
   useEffect(() => {
     setLogoScale(clampImageScale(businessProfile.logoScale));
@@ -245,7 +299,6 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   useEffect(() => {
     const updateMetrics = () => {
       const vp = viewportRef.current;
-      const sheet = sheetRef.current;
       if (vp) {
         const cs = window.getComputedStyle(vp);
         const padX =
@@ -254,9 +307,12 @@ export const InvoicePreviewModal: React.FC<Props> = ({
         const nextScale = Math.min(1, Math.max(0.28, availWidth / A4_SHEET_WIDTH_PX));
         setFitScale(nextScale);
       }
-      if (sheet) {
-        const measuredH = Math.max(A4_SHEET_MIN_HEIGHT_PX, sheet.scrollHeight);
-        setSheetHeight(measuredH);
+      const creditH = flowCreditRef.current?.offsetHeight || 0;
+      const topH = flowTopRef.current?.offsetHeight || 0;
+      const bottomH = flowBottomRef.current?.offsetHeight || 0;
+      if (topH > 0 || bottomH > 0) {
+        // Measure only unconstrained flow parts + vertical sheet padding (pt-9 pb-10 = 76px + margins)
+        setNaturalFlowHeight(Math.max(400, creditH + topH + bottomH + 92));
       }
     };
 
@@ -266,7 +322,8 @@ export const InvoicePreviewModal: React.FC<Props> = ({
         ? new ResizeObserver(() => updateMetrics())
         : null;
     if (ro && viewportRef.current) ro.observe(viewportRef.current);
-    if (ro && sheetRef.current) ro.observe(sheetRef.current);
+    if (ro && flowTopRef.current) ro.observe(flowTopRef.current);
+    if (ro && flowBottomRef.current) ro.observe(flowBottomRef.current);
     window.addEventListener('resize', updateMetrics);
     return () => {
       ro?.disconnect();
@@ -350,6 +407,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   }, []);
 
   const handlePrint = () => {
+    setSelectedImageId(null);
     setActiveEdit(null);
     document.body.classList.add('aez-printing-invoice');
     window.print();
@@ -384,17 +442,41 @@ export const InvoicePreviewModal: React.FC<Props> = ({
     onUpdateBusinessProfile({ logoPngDataUrl: res.dataUrl });
   };
 
-  const handleCustomImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !onUpdateInvoiceImage) return;
+  const openCropForNewImageFile = (file: File) => {
+    if (!canEditImages) return;
     setUploadErr('');
-    const res = await processImageUpload(file, { maxWidth: 640, maxHeight: 320 });
-    if (!res.ok) {
-      setUploadErr(isBn ? res.errorBn : res.errorEn);
+    if (placedImages.length >= MAX_PDF_PLACED_IMAGES) {
+      setUploadErr(
+        isBn
+          ? `একটি পিডিএফে সর্বোচ্চ ${formatNumber(MAX_PDF_PLACED_IMAGES, lang)}টি ছবি যোগ করা যায়।`
+          : `You can add up to ${MAX_PDF_PLACED_IMAGES} images on a single PDF.`
+      );
       return;
     }
-    onUpdateInvoiceImage(invoice.groupKey, res.dataUrl);
+    const validation = validateImageFileForUpload(file);
+    if (!validation.ok) {
+      setUploadErr(isBn ? validation.errorBn : validation.errorEn);
+      return;
+    }
+    setCropPrompt({ mode: 'add', source: file });
+  };
+
+  const openCropToReplaceImageFile = (targetId: string, file: File) => {
+    if (!canEditImages) return;
+    setUploadErr('');
+    const validation = validateImageFileForUpload(file);
+    if (!validation.ok) {
+      setUploadErr(isBn ? validation.errorBn : validation.errorEn);
+      return;
+    }
+    setCropPrompt({ mode: 'replace', targetId, source: file });
+  };
+
+  const handleCustomImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    openCropForNewImageFile(file);
   };
 
   const commitLogoScale = (next: number) => {
@@ -411,7 +493,6 @@ export const InvoicePreviewModal: React.FC<Props> = ({
 
   const extraSignatureBlanks: ExtraSignatureBlank[] =
     businessProfile.extraSignatureBlanks || [];
-  const activeCustomImage = sanitizeImageDataUrl(invoice.customImageDataUrl);
   const activeFontFamily = getFontStyleStack(normalizeFontStyle(businessProfile.fontStyle));
 
   const effectiveScale = Math.round(fitScale * zoomFactor * 1000) / 1000;
@@ -1122,12 +1203,13 @@ export const InvoicePreviewModal: React.FC<Props> = ({
               type="button"
               data-testid="invoice-preview-download-btn"
               disabled={downloading}
-              onClick={() =>
+              onClick={() => {
+                setSelectedImageId(null);
                 onDownloadPdf({
                   logoScale,
                   signatureScale,
-                })
-              }
+                });
+              }}
               className="min-h-[36px] px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
             >
               <FileDown className="w-3.5 h-3.5" />
@@ -1286,12 +1368,42 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                 <span>{isBn ? 'স্বাক্ষর স্থান' : 'Signature Blank'}</span>
               </button>
             )}
+
+            {canEditImages && (
+              <label
+                data-testid="invoice-toolbar-add-image-label"
+                title={
+                  isBn
+                    ? 'পিডিএফে এক বা একাধিক ছবি যোগ করুন এবং যেকোনো স্থানে টেনে বসান'
+                    : 'Add one or more images and drag them anywhere on the PDF'
+                }
+                className="px-2.5 py-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-[11px] font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ImageIcon className="w-3 h-3" />
+                <span>
+                  {isBn
+                    ? placedImages.length > 0
+                      ? `ছবি যোগ (${formatNumber(placedImages.length, lang)})`
+                      : 'ছবি যোগ'
+                    : placedImages.length > 0
+                    ? `Add Image (${placedImages.length})`
+                    : 'Add Image'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  data-testid="invoice-toolbar-add-image-input"
+                  onChange={handleCustomImageUpload}
+                  className="sr-only"
+                />
+              </label>
+            )}
           </div>
 
           <span className="text-[11px] text-[var(--text-muted)]">
             {isBn
-              ? 'যেকোনো অংশে ক্লিক করে সরাসরি সম্পাদনা করুন'
-              : 'Click any section below to edit inline'}
+              ? 'যেকোনো অংশে ক্লিক করে সম্পাদনা করুন · ছবি টেনে যেকোনো স্থানে বসান'
+              : 'Click any section to edit · Drag images anywhere on PDF'}
           </span>
         </div>
 
@@ -1319,30 +1431,57 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             <div
               ref={sheetRef}
               data-testid="invoice-preview-sheet"
-              className="aez-invoice-print-sheet relative w-[794px] min-h-[1060px] bg-white text-slate-900 border border-slate-200 shadow-lg px-11 pt-9 pb-10 flex flex-col justify-between select-text"
+              data-page-count={pageCount}
+              onClick={() => setSelectedImageId(null)}
+              className="aez-invoice-print-sheet relative w-[794px] bg-white text-slate-900 border border-slate-200 shadow-lg px-11 pt-9 pb-10 select-text overflow-visible"
               style={{
+                minHeight: `${sheetHeight}px`,
                 fontFamily: activeFontFamily,
                 transform: `scale(${effectiveScale})`,
                 transformOrigin: 'top left',
               }}
             >
+              {/* A4 Page Break Visual Guides (Screen-Only when overflowing to Page 2+) */}
+              {pageCount > 1 &&
+                Array.from({ length: pageCount - 1 }).map((_, idx) => {
+                  const yBreak = (idx + 1) * A4_SHEET_HEIGHT_PX;
+                  return (
+                    <div
+                      key={`a4-break-${idx + 1}`}
+                      data-testid={`invoice-page-break-${idx + 2}`}
+                      style={{ top: `${yBreak}px` }}
+                      className="no-print pointer-events-none absolute left-0 right-0 z-10 border-t-2 border-dashed border-[var(--accent)]/60 flex justify-end pr-4"
+                    >
+                      <span className="-mt-3 px-2 py-0.5 rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[10px] font-bold text-[var(--accent-ink)]">
+                        {isBn
+                          ? `পৃষ্ঠা ${formatNumber(idx + 2, lang)} শুরু`
+                          : `Page ${idx + 2} Starts`}
+                      </span>
+                    </div>
+                  );
+                })}
+
+              <div className="min-h-[1047px] flex flex-col justify-between">
+                <div>
               {/* Top-Right Understated Brand Credit (Clickable -> edits footer/brand) */}
               <div
+                ref={flowCreditRef}
                 data-testid="invoice-top-right-credit"
-                onClick={() => openSectionEditor('footer')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedImageId(null);
+                  openSectionEditor('footer');
+                }}
                 className="flex justify-end mb-3 cursor-pointer"
                 title={isBn ? 'ফুটার নোট সম্পাদনা করতে ক্লিক করুন' : 'Click to edit invoice footer note'}
               >
-                <div className="text-[11px] text-slate-500 font-medium tracking-tight inline-flex items-baseline gap-1">
+                <div className="text-[11.5px] text-slate-500 font-medium tracking-tight inline-flex items-baseline gap-1.5">
                   <span>{isBn ? 'প্রস্তুতকারক' : 'Prepared by'}</span>
-                  <span className="whitespace-nowrap" style={{ color: pdfPalette.accentInk }}>
-                    <span className="aez-credit-accounts text-[12.5px]">Accounts</span>{' '}
-                    <span className="aez-credit-ez text-[11.5px]">EZ</span>
-                  </span>
+                  <AccountsEZPdfWordmark size="credit" />
                 </div>
               </div>
 
-              <div className="flex-1">
+              <div ref={flowTopRef}>
                 {/* Business Header + Invoice Meta Row */}
                 <div
                   className="flex flex-nowrap justify-between items-start gap-4 pb-4 border-b-2 mb-5"
@@ -2160,19 +2299,21 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* 8. Blank-Space Custom Notes & Image Box */}
+                {/* 8. Blank-Space Custom Notes & Image Upload Trigger */}
                 <div
                   data-testid="invoice-section-custom-note"
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedImageId(null);
                     if (activeEdit !== 'customNote') openSectionEditor('customNote');
                   }}
                   title={
                     isBn
                       ? 'এই ফাঁকা স্থানে অতিরিক্ত নোট লিখতে বা ছবি যোগ করতে ক্লিক করুন'
-                      : 'Click to write notes or upload an image in this blank area'
+                      : 'Click to write notes or add draggable images to the PDF'
                   }
                   className={`mt-5 ${
-                    !invoice.customNote?.trim() && !activeCustomImage && activeEdit !== 'customNote'
+                    !invoice.customNote?.trim() && activeEdit !== 'customNote'
                       ? 'no-print print:hidden'
                       : ''
                   } ${sectionInteractiveClass('customNote')}`}
@@ -2190,15 +2331,15 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                         >
                           {isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
                         </div>
-                        {onUpdateInvoiceImage && (
+                        {canEditImages && (
                           <div className="no-print flex items-center gap-1.5">
                             <label className="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer">
                               <ImageIcon className="w-3 h-3" />
                               <span>
-                                {activeCustomImage
+                                {placedImages.length > 0
                                   ? isBn
-                                    ? 'ছবি বদলান'
-                                    : 'Replace Image'
+                                    ? 'আরেকটি ছবি যোগ করুন'
+                                    : 'Add Another Image'
                                   : isBn
                                   ? 'ছবি যোগ করুন'
                                   : 'Upload Image'}
@@ -2211,16 +2352,6 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                                 className="sr-only"
                               />
                             </label>
-                            {activeCustomImage && (
-                              <button
-                                type="button"
-                                data-testid="invoice-blank-image-remove-btn"
-                                onClick={() => setConfirmRemoveAsset('customImage')}
-                                className="px-2 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer"
-                              >
-                                {isBn ? 'ছবি সরান' : 'Remove Image'}
-                              </button>
-                            )}
                           </div>
                         )}
                       </div>
@@ -2236,16 +2367,6 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                         }
                         className="w-full px-2.5 py-2 rounded border border-slate-300 text-xs text-slate-800 resize-y"
                       />
-                      {activeCustomImage && (
-                        <div className="pt-1 flex justify-center border border-slate-200 rounded-lg p-2 bg-slate-50/50">
-                          <img
-                            src={activeCustomImage}
-                            alt={isBn ? 'ইনভয়েস সংযুক্ত ছবি' : 'Invoice attachment'}
-                            data-testid="invoice-blank-space-image"
-                            className="max-h-[150px] max-w-full object-contain rounded"
-                          />
-                        </div>
-                      )}
                       {inlineBar(
                         saveCustomNoteEdit,
                         noteDraft.trim() ? (
@@ -2259,7 +2380,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                         ) : undefined
                       )}
                     </div>
-                  ) : invoice.customNote?.trim() || activeCustomImage ? (
+                  ) : invoice.customNote?.trim() ? (
                     <div
                       className="border rounded-lg overflow-hidden bg-white"
                       style={{ borderColor: pdfPalette.border }}
@@ -2273,7 +2394,7 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                         }}
                       >
                         <span>{isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}</span>
-                        {onUpdateInvoiceImage && (
+                        {canEditImages && (
                           <span
                             className="no-print flex items-center gap-1.5"
                             onClick={(e) => e.stopPropagation()}
@@ -2281,10 +2402,10 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                             <label className="px-2 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[10px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer normal-case tracking-normal">
                               <ImageIcon className="w-2.5 h-2.5" />
                               <span>
-                                {activeCustomImage
+                                {placedImages.length > 0
                                   ? isBn
-                                    ? 'ছবি বদলান'
-                                    : 'Change Image'
+                                    ? 'আরেকটি ছবি যোগ'
+                                    : 'Add Another Image'
                                   : isBn
                                   ? 'ছবি যোগ করুন'
                                   : 'Add Image'}
@@ -2297,35 +2418,13 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                                 className="sr-only"
                               />
                             </label>
-                            {activeCustomImage && (
-                              <button
-                                type="button"
-                                data-testid="invoice-blank-image-remove-btn"
-                                onClick={() => setConfirmRemoveAsset('customImage')}
-                                className="px-1.5 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-semibold text-red-700 cursor-pointer normal-case tracking-normal"
-                              >
-                                {isBn ? 'সরান' : 'Remove'}
-                              </button>
-                            )}
                           </span>
                         )}
                       </div>
-                      <div className="px-3 py-2.5 text-xs text-slate-800 space-y-2.5">
-                        {invoice.customNote?.trim() && (
-                          <div className="whitespace-pre-wrap leading-relaxed min-h-[32px]">
-                            {invoice.customNote.trim()}
-                          </div>
-                        )}
-                        {activeCustomImage && (
-                          <div className="flex justify-center">
-                            <img
-                              src={activeCustomImage}
-                              alt={isBn ? 'ইনভয়েস সংযুক্ত ছবি' : 'Invoice attachment'}
-                              data-testid="invoice-blank-space-image"
-                              className="max-h-[150px] max-w-full object-contain rounded"
-                            />
-                          </div>
-                        )}
+                      <div className="px-3 py-2.5 text-xs text-slate-800">
+                        <div className="whitespace-pre-wrap leading-relaxed min-h-[32px]">
+                          {invoice.customNote.trim()}
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -2334,22 +2433,33 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                       style={{ borderColor: pdfPalette.border, backgroundColor: '#FAFCFF' }}
                     >
                       <div>
-                        <div className="text-[10px] font-bold uppercase tracking-wider mb-0.5" style={{ color: pdfPalette.accentInk }}>
+                        <div
+                          className="text-[10px] font-bold uppercase tracking-wider mb-0.5"
+                          style={{ color: pdfPalette.accentInk }}
+                        >
                           {isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
                         </div>
                         <div>
                           {isBn
-                            ? 'এই ফাঁকা স্থানে নোট লিখতে ক্লিক করুন বা ছবি যোগ করুন...'
-                            : 'Click to write notes or upload an image in this blank PDF space...'}
+                            ? 'এই ফাঁকা স্থানে নোট লিখতে ক্লিক করুন বা পিডিএফে টানার যোগ্য ছবি যোগ করুন...'
+                            : 'Click to write notes or add draggable images anywhere on this PDF...'}
                         </div>
                       </div>
-                      {onUpdateInvoiceImage && (
+                      {canEditImages && (
                         <label
                           onClick={(e) => e.stopPropagation()}
                           className="no-print px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                         >
                           <ImageIcon className="w-3.5 h-3.5" />
-                          <span>{isBn ? 'ছবি আপলোড' : 'Upload Image'}</span>
+                          <span>
+                            {placedImages.length > 0
+                              ? isBn
+                                ? 'আরেকটি ছবি যোগ'
+                                : 'Add Another Image'
+                              : isBn
+                              ? 'ছবি আপলোড'
+                              : 'Upload Image'}
+                          </span>
                           <input
                             type="file"
                             accept="image/*"
@@ -2363,9 +2473,10 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                   )}
                 </div>
               </div>
+                </div>
 
               {/* Signatures Raised One Line Above Footer Border (All Slots Fixed Same Horizontal Row) */}
-              <div className="mt-6">
+              <div ref={flowBottomRef} className="mt-6">
                 <div
                   data-testid="invoice-signature-row"
                   style={{ gap: `${unifiedSigDims.gapPx}px` }}
@@ -2625,13 +2736,67 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                       {inlineBar(saveFooterEdit)}
                     </div>
                   ) : (
-                    <div>{footerNoteText}</div>
+                    <div className="inline-flex items-baseline gap-1">
+                      {renderTextWithAccountsEZWordmark(footerNoteText, 'footer')}
+                    </div>
                   )}
-                  <div className="tabular-nums shrink-0">
-                    {isBn ? 'পৃষ্ঠা ১ / ১' : 'Page 1 of 1'}
+                  <div data-testid="invoice-page-count-label" className="tabular-nums shrink-0">
+                    {isBn
+                      ? `পৃষ্ঠা ${formatNumber(pageCount, lang)} / ${formatNumber(pageCount, lang)}`
+                      : `Page ${pageCount} of ${pageCount}`}
                   </div>
                 </div>
               </div>
+              </div>
+
+              {/* Freely Draggable & Resizable Multi-Image Overlay Across Entire A4 PDF */}
+              <PdfFloatingImageOverlay
+                images={placedImages}
+                sheetScale={effectiveScale}
+                accentColor={pdfPalette.accent}
+                lang={lang}
+                testIdPrefix="invoice"
+                readOnly={!canEditImages}
+                selectedImageId={selectedImageId}
+                onSelectImageId={setSelectedImageId}
+                onLivePreviewImagesChange={setLiveImagesOverride}
+                onCommitPosition={(id, xPx, yPx) => {
+                  commitPlacedImages(
+                    placedImages.map((item) =>
+                      item.id === id ? { ...item, xPx, yPx } : item
+                    )
+                  );
+                }}
+                onCommitScale={(id, scale) => {
+                  commitPlacedImages(
+                    placedImages.map((item) =>
+                      item.id === id ? { ...item, scale } : item
+                    )
+                  );
+                }}
+                onBringToFront={(id) => {
+                  const target = placedImages.find((item) => item.id === id);
+                  if (!target) return;
+                  commitPlacedImages([
+                    ...placedImages.filter((item) => item.id !== id),
+                    target,
+                  ]);
+                }}
+                onReportNaturalSize={(id, naturalWidth, naturalHeight) => {
+                  commitPlacedImages(
+                    placedImages.map((item) =>
+                      item.id === id
+                        ? { ...item, naturalWidth, naturalHeight }
+                        : item
+                    )
+                  );
+                }}
+                onSelectNewFile={openCropToReplaceImageFile}
+                onRequestReCrop={(img) =>
+                  setCropPrompt({ mode: 'recrop', targetId: img.id, source: img.dataUrl })
+                }
+                onRequestRemove={(id) => setConfirmRemoveAsset({ kind: 'placedImage', id })}
+              />
             </div>
           </div>
         </div>
@@ -2649,10 +2814,12 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             ? isBn
               ? 'আপনি কি অনুমোদিত স্বাক্ষরের ছবি সরাতে চান?'
               : 'Are you sure you want to remove the authorized signature image?'
-            : confirmRemoveAsset === 'customImage'
+            : typeof confirmRemoveAsset === 'object' &&
+              confirmRemoveAsset !== null &&
+              confirmRemoveAsset.kind === 'placedImage'
             ? isBn
-              ? 'আপনি কি ইনভয়েসের ফাঁকা অংশের ছবিটি মুছে ফেলতে চান?'
-              : 'Are you sure you want to remove the image from the blank space of this PDF?'
+              ? 'আপনি কি এই পিডিএফ থেকে নির্বাচিত ছবিটি মুছে ফেলতে চান?'
+              : 'Are you sure you want to remove this image from the PDF?'
             : typeof confirmRemoveAsset === 'object' && confirmRemoveAsset !== null
             ? isBn
               ? `আপনি কি "${confirmRemoveAsset.label}" স্বাক্ষর স্থানটি মুছে ফেলতে চান?`
@@ -2665,8 +2832,14 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             onUpdateBusinessProfile?.({ logoPngDataUrl: undefined });
           } else if (confirmRemoveAsset === 'signature') {
             onUpdateBusinessProfile?.({ signaturePngDataUrl: undefined });
-          } else if (confirmRemoveAsset === 'customImage') {
-            onUpdateInvoiceImage?.(invoice.groupKey, undefined);
+          } else if (
+            typeof confirmRemoveAsset === 'object' &&
+            confirmRemoveAsset !== null &&
+            confirmRemoveAsset.kind === 'placedImage'
+          ) {
+            const targetId = confirmRemoveAsset.id;
+            commitPlacedImages(placedImages.filter((item) => item.id !== targetId));
+            if (selectedImageId === targetId) setSelectedImageId(null);
           } else if (typeof confirmRemoveAsset === 'object' && confirmRemoveAsset !== null) {
             const targetId = confirmRemoveAsset.id;
             onUpdateBusinessProfile?.({
@@ -2678,6 +2851,75 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             }
           }
           setConfirmRemoveAsset(null);
+        }}
+      />
+
+      <ImageCropModal
+        open={Boolean(cropPrompt)}
+        source={cropPrompt?.source ?? null}
+        lang={lang}
+        maxWidth={680}
+        maxHeight={380}
+        onCancel={() => setCropPrompt(null)}
+        onApply={(dataUrl) => {
+          const promptSnapshot = cropPrompt;
+          setCropPrompt(null);
+          if (!promptSnapshot) return;
+
+          const finalizeWithDims = (nw?: number, nh?: number) => {
+            if (promptSnapshot.mode === 'add') {
+              const id = `pdf-img-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+              const scale = DEFAULT_ATTACHMENT_SCALE;
+              const box = getPdfImageBoxDimensions({ scale, naturalWidth: nw, naturalHeight: nh });
+              const preferredY = Math.max(
+                180,
+                Math.min(820, (flowTopRef.current?.offsetHeight || 660) - 70)
+              );
+              const pos = computeDefaultNewImagePosition(
+                placedImages,
+                preferredY,
+                box.widthPx,
+                box.heightPx
+              );
+              const nextImg: PdfPlacedImage = {
+                id,
+                dataUrl,
+                xPx: pos.xPx,
+                yPx: pos.yPx,
+                scale,
+                ...(nw ? { naturalWidth: nw } : {}),
+                ...(nh ? { naturalHeight: nh } : {}),
+              };
+              commitPlacedImages([...placedImages, nextImg]);
+              setSelectedImageId(id);
+            } else if (promptSnapshot.targetId) {
+              commitPlacedImages(
+                placedImages.map((item) =>
+                  item.id === promptSnapshot.targetId
+                    ? {
+                        ...item,
+                        dataUrl,
+                        ...(nw ? { naturalWidth: nw } : {}),
+                        ...(nh ? { naturalHeight: nh } : {}),
+                      }
+                    : item
+                )
+              );
+            }
+          };
+
+          if (typeof Image !== 'undefined') {
+            const probe = new Image();
+            probe.onload = () =>
+              finalizeWithDims(
+                probe.naturalWidth > 0 ? probe.naturalWidth : undefined,
+                probe.naturalHeight > 0 ? probe.naturalHeight : undefined
+              );
+            probe.onerror = () => finalizeWithDims();
+            probe.src = dataUrl;
+          } else {
+            finalizeWithDims();
+          }
         }}
       />
     </DismissibleOverlay>

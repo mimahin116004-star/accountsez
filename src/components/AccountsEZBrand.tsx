@@ -81,3 +81,58 @@ export const AccountsEZBannerLogo: React.FC<BannerLogoProps> = ({
     />
   );
 };
+
+interface PdfWordmarkProps {
+  size?: 'credit' | 'footer';
+  className?: string;
+}
+
+/**
+ * Exact Accounts EZ PDF wordmark: #096634 color, "Accounts" in Playfair Display bold,
+ * "EZ" in normal bold sans-serif, enlarged slightly to match the brand logo.
+ */
+export const AccountsEZPdfWordmark: React.FC<PdfWordmarkProps> = ({
+  size = 'credit',
+  className = '',
+}) => {
+  const accountsFontPx = size === 'footer' ? 14 : 16;
+  const ezFontPx = size === 'footer' ? 13 : 15;
+  return (
+    <span
+      className={`inline-flex items-baseline gap-[3px] whitespace-nowrap leading-none ${className}`}
+      style={{ color: '#096634' }}
+    >
+      <span
+        className="aez-credit-accounts"
+        style={{ fontSize: `${accountsFontPx}px`, fontWeight: 700 }}
+      >
+        Accounts
+      </span>
+      <span
+        className="aez-credit-ez"
+        style={{ fontSize: `${ezFontPx}px`, fontWeight: 700 }}
+      >
+        EZ
+      </span>
+    </span>
+  );
+};
+
+/**
+ * Renders footer or label strings while upgrading any "Accounts EZ" substring
+ * into the branded #096634 Playfair Display + bold EZ wordmark.
+ */
+export const renderTextWithAccountsEZWordmark = (
+  text: string,
+  size: 'credit' | 'footer' = 'footer'
+): React.ReactNode => {
+  const parts = text.split(/(Accounts EZ)/g);
+  if (parts.length === 1) return text;
+  return parts.map((part, idx) =>
+    part === 'Accounts EZ' ? (
+      <AccountsEZPdfWordmark key={`aez-wm-${idx}`} size={size} />
+    ) : (
+      <React.Fragment key={`txt-${idx}`}>{part}</React.Fragment>
+    )
+  );
+};

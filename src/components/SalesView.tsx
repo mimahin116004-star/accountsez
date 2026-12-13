@@ -109,7 +109,13 @@ interface Props {
     nextGroupKey?: string
   ) => void;
   onUpdateInvoiceNote?: (groupKey: string, customNote: string) => void;
-  onUpdateInvoiceImage?: (groupKey: string, customImageDataUrl: string | undefined) => void;
+  onUpdateInvoiceImage?: (
+    groupKey: string,
+    customImageDataUrl: string | undefined,
+    customImageScale?: number
+  ) => void;
+  onUpdateInvoiceImageScale?: (groupKey: string, customImageScale: number) => void;
+  onUpdateInvoiceImages?: (groupKey: string, images: import('../types/ledger').PdfPlacedImage[]) => void;
   onUpdateProfilePatch?: (patch: Partial<BusinessProfile>) => void;
   onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
 }
@@ -128,6 +134,8 @@ export const SalesView: React.FC<Props> = ({
   onUpdateInvoiceNumber,
   onUpdateInvoiceNote,
   onUpdateInvoiceImage,
+  onUpdateInvoiceImageScale,
+  onUpdateInvoiceImages,
   onUpdateProfilePatch,
   onUpdatePartyProfile,
 }) => {
@@ -2339,6 +2347,8 @@ export const SalesView: React.FC<Props> = ({
           }
           onUpdateInvoiceNote={onUpdateInvoiceNote}
           onUpdateInvoiceImage={onUpdateInvoiceImage}
+          onUpdateInvoiceImageScale={onUpdateInvoiceImageScale}
+          onUpdateInvoiceImages={onUpdateInvoiceImages}
           onSaveInlineInvoiceEdit={(edit) =>
             handleSaveInlineInvoiceEdit(livePreviewInvoice, edit)
           }

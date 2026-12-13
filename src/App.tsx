@@ -33,6 +33,7 @@ import type {
   OpeningInventoryItem,
   PartyAddressType,
   PaymentAllocation,
+  PdfPlacedImage,
   Product,
   PurchaseTransaction,
   SaleTransaction,
@@ -71,7 +72,9 @@ import {
 } from './utils/bilingualEngine';
 import { containsEnglishLetters, normalizeBanglaNFC } from './utils/banglaInput';
 import { formatDateDDMMYYYY, getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
+import { clampAttachmentScale } from './utils/imageAssets';
 import { recordInvoicePreviewOrExport } from './utils/invoice';
+import { sanitizePdfPlacedImages } from './utils/pdfPageLayout';
 import { applyGlobalPartyUpdate, type GlobalPartyEditPayload } from './utils/partyDirectory';
 import type { ProductGroupDescriptor } from './utils/productGrouping';
 import { applyThemeToDocument } from './utils/themeStudio';
@@ -810,6 +813,10 @@ export default function App() {
           revisionCount: existing?.revisionCount ?? 0,
           ...(existing?.customNote ? { customNote: existing.customNote } : {}),
           ...(existing?.customImageDataUrl ? { customImageDataUrl: existing.customImageDataUrl } : {}),
+          ...(existing?.customImageDataUrl && existing?.customImageScale !== undefined
+            ? { customImageScale: existing.customImageScale }
+            : {}),
+          ...(existing?.customImages?.length ? { customImages: existing.customImages } : {}),
           updatedAt: nowIso,
         };
         return {
@@ -839,6 +846,46 @@ export default function App() {
           revisionCount: existing?.revisionCount ?? 0,
           ...(cleanNote ? { customNote: cleanNote } : {}),
           ...(existing?.customImageDataUrl ? { customImageDataUrl: existing.customImageDataUrl } : {}),
+          ...(existing?.customImageDataUrl && existing?.customImageScale !== undefined
+            ? { customImageScale: existing.customImageScale }
+            : {}),
+          ...(existing?.customImages?.length ? { customImages: existing.customImages } : {}),
+          updatedAt: nowIso,
+        };
+        return {
+          ...prev,
+          invoiceRegistry: {
+            ...base,
+            entries,
+          },
+        };
+      });
+    },
+    [mutateLedger]
+  );
+
+  const handleUpdateInvoiceImages = useCallback(
+    (groupKey: string, customImages: PdfPlacedImage[]) => {
+      const safeImages = sanitizePdfPlacedImages(customImages);
+      const nowIso = new Date().toISOString();
+      mutateLedger((prev) => {
+        const base = prev.invoiceRegistry || { salesSeq: 0, purchasesSeq: 0, entries: {} };
+        const entries = { ...(base.entries || {}) };
+        const existing = entries[groupKey];
+        const firstImg = safeImages[0];
+        entries[groupKey] = {
+          invoiceNumber: existing?.invoiceNumber || '',
+          createdAt: existing?.createdAt || nowIso,
+          contentHash: existing?.contentHash,
+          revisionCount: existing?.revisionCount ?? 0,
+          ...(existing?.customNote ? { customNote: existing.customNote } : {}),
+          ...(firstImg
+            ? {
+                customImageDataUrl: firstImg.dataUrl,
+                customImageScale: firstImg.scale,
+                customImages: safeImages,
+              }
+            : {}),
           updatedAt: nowIso,
         };
         return {
@@ -854,12 +901,19 @@ export default function App() {
   );
 
   const handleUpdateInvoiceImage = useCallback(
-    (groupKey: string, customImageDataUrl: string | undefined) => {
+    (groupKey: string, customImageDataUrl: string | undefined, customImageScale?: number) => {
       const nowIso = new Date().toISOString();
       mutateLedger((prev) => {
         const base = prev.invoiceRegistry || { salesSeq: 0, purchasesSeq: 0, entries: {} };
         const entries = { ...(base.entries || {}) };
         const existing = entries[groupKey];
+        const nextScale = customImageDataUrl
+          ? customImageScale !== undefined
+            ? clampAttachmentScale(customImageScale)
+            : existing?.customImageScale !== undefined
+            ? clampAttachmentScale(existing.customImageScale)
+            : undefined
+          : undefined;
         entries[groupKey] = {
           invoiceNumber: existing?.invoiceNumber || '',
           createdAt: existing?.createdAt || nowIso,
@@ -867,6 +921,39 @@ export default function App() {
           revisionCount: existing?.revisionCount ?? 0,
           ...(existing?.customNote ? { customNote: existing.customNote } : {}),
           ...(customImageDataUrl ? { customImageDataUrl } : {}),
+          ...(nextScale !== undefined ? { customImageScale: nextScale } : {}),
+          updatedAt: nowIso,
+        };
+        return {
+          ...prev,
+          invoiceRegistry: {
+            ...base,
+            entries,
+          },
+        };
+      });
+    },
+    [mutateLedger]
+  );
+
+  const handleUpdateInvoiceImageScale = useCallback(
+    (groupKey: string, customImageScale: number) => {
+      const clampedScale = clampAttachmentScale(customImageScale);
+      const nowIso = new Date().toISOString();
+      mutateLedger((prev) => {
+        const base = prev.invoiceRegistry || { salesSeq: 0, purchasesSeq: 0, entries: {} };
+        const entries = { ...(base.entries || {}) };
+        const existing = entries[groupKey];
+        if (!existing?.customImageDataUrl) return prev;
+        entries[groupKey] = {
+          invoiceNumber: existing.invoiceNumber || '',
+          createdAt: existing.createdAt || nowIso,
+          contentHash: existing.contentHash,
+          revisionCount: existing.revisionCount ?? 0,
+          ...(existing.customNote ? { customNote: existing.customNote } : {}),
+          customImageDataUrl: existing.customImageDataUrl,
+          customImageScale: clampedScale,
+          ...(existing.customImages?.length ? { customImages: existing.customImages } : {}),
           updatedAt: nowIso,
         };
         return {
@@ -1458,6 +1545,8 @@ export default function App() {
           onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
           onUpdateInvoiceNote={handleUpdateInvoiceNote}
           onUpdateInvoiceImage={handleUpdateInvoiceImage}
+          onUpdateInvoiceImageScale={handleUpdateInvoiceImageScale}
+          onUpdateInvoiceImages={handleUpdateInvoiceImages}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onUpdatePartyProfile={handleUpdatePartyProfile}
           onSaveSales={(
@@ -1583,6 +1672,8 @@ export default function App() {
           onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
           onUpdateInvoiceNote={handleUpdateInvoiceNote}
           onUpdateInvoiceImage={handleUpdateInvoiceImage}
+          onUpdateInvoiceImageScale={handleUpdateInvoiceImageScale}
+          onUpdateInvoiceImages={handleUpdateInvoiceImages}
           onUpdateProfilePatch={handleUpdateProfilePatch}
           onUpdatePartyProfile={handleUpdatePartyProfile}
           onDismissOutOfStockReminder={(productId: string) => {

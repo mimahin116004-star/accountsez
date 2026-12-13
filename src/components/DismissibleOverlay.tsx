@@ -31,12 +31,17 @@ export const DismissibleOverlay: React.FC<DismissibleOverlayProps> = ({
 }) => {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const pointerDownOnBackdropRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
+        const overlays = document.querySelectorAll('[data-testid="dismissible-overlay-backdrop"]');
+        if (overlays.length > 0 && overlays[overlays.length - 1] !== backdropRef.current) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
@@ -59,6 +64,7 @@ export const DismissibleOverlay: React.FC<DismissibleOverlayProps> = ({
 
   const overlayNode = (
     <div
+      ref={backdropRef}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}

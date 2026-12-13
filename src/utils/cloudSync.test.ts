@@ -622,11 +622,12 @@ test('mergeLedgers combines invoice registries and transactions cleanly across d
   assert.equal(merged.invoiceRegistry?.entries['purchase:b'].invoiceNumber, 'INV-P-0004');
 });
 
-test('sanitizeLedgerForCloud and hydrateCloudLedger preserve extraSignatureBlanks and PDF blank-space images safely', () => {
+test('sanitizeLedgerForCloud and hydrateCloudLedger preserve extraSignatureBlanks, PDF blank-space images, and image scales safely', () => {
   const sampleImg = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   const ledger = createEmptyLedger({ businessName: 'Font & Sig Shop', setupCompleted: true });
   ledger.profile.fontStyle = 'classic';
   ledger.profile.reportCustomImageDataUrl = sampleImg;
+  ledger.profile.reportCustomImageScale = 185;
   ledger.profile.extraSignatureBlanks = [
     { id: 'sig-1', label: 'Accounts Officer', labelBn: 'হিসাবরক্ষক' },
     { id: 'invalid-empty', label: '   ' },
@@ -639,6 +640,12 @@ test('sanitizeLedgerForCloud and hydrateCloudLedger preserve extraSignatureBlank
         invoiceNumber: 'INV-S-0001',
         createdAt: '2026-12-06T08:00:00.000Z',
         customImageDataUrl: sampleImg,
+        customImageScale: 140,
+      },
+      'sale:2026-12-06:orphan_scale': {
+        invoiceNumber: 'INV-S-0002',
+        createdAt: '2026-12-06T09:00:00.000Z',
+        customImageScale: 160,
       },
     },
   };
@@ -647,6 +654,7 @@ test('sanitizeLedgerForCloud and hydrateCloudLedger preserve extraSignatureBlank
   assert.equal(findUndefinedPaths(sanitized).length, 0);
   assert.equal(sanitized.profile.fontStyle, 'classic');
   assert.equal(sanitized.profile.reportCustomImageDataUrl, sampleImg);
+  assert.equal(sanitized.profile.reportCustomImageScale, 185);
   assert.equal(sanitized.profile.extraSignatureBlanks?.length, 1);
   assert.deepEqual(sanitized.profile.extraSignatureBlanks?.[0], {
     id: 'sig-1',
@@ -657,12 +665,49 @@ test('sanitizeLedgerForCloud and hydrateCloudLedger preserve extraSignatureBlank
     sanitized.invoiceRegistry?.entries['sale:2026-12-06:rahim']?.customImageDataUrl,
     sampleImg
   );
+  assert.equal(
+    sanitized.invoiceRegistry?.entries['sale:2026-12-06:rahim']?.customImageScale,
+    140
+  );
+  assert.equal(
+    'customImageScale' in (sanitized.invoiceRegistry?.entries['sale:2026-12-06:orphan_scale'] || {}),
+    false
+  );
 
   const hydrated = hydrateCloudLedger(sanitized);
   assert.equal(hydrated.profile.reportCustomImageDataUrl, sampleImg);
+  assert.equal(hydrated.profile.reportCustomImageScale, 185);
   assert.equal(hydrated.profile.extraSignatureBlanks?.length, 1);
   assert.equal(
     hydrated.invoiceRegistry?.entries['sale:2026-12-06:rahim']?.customImageDataUrl,
     sampleImg
+  );
+  assert.equal(
+    hydrated.invoiceRegistry?.entries['sale:2026-12-06:rahim']?.customImageScale,
+    140
+  );
+
+  // Multi-image free-placed PDF attachments survive sanitize + hydrate cleanly
+  ledger.profile.reportCustomImages = [
+    { id: 'r-1', dataUrl: sampleImg, xPx: 50, yPx: 840, scale: 110, naturalWidth: 220, naturalHeight: 140 },
+    { id: 'r-2', dataUrl: sampleImg, xPx: 380, yPx: 1200, scale: 90, naturalWidth: 200, naturalHeight: 100 },
+  ];
+  ledger.invoiceRegistry.entries['sale:2026-12-06:rahim'].customImages = [
+    { id: 'i-1', dataUrl: sampleImg, xPx: 30, yPx: 410, scale: 100 },
+    { id: 'i-2', dataUrl: sampleImg, xPx: 290, yPx: 1160, scale: 130 },
+  ];
+  const multiSanitized = sanitizeLedgerForCloud(ledger);
+  assert.equal(findUndefinedPaths(multiSanitized).length, 0);
+  assert.equal(multiSanitized.profile.reportCustomImages?.length, 2);
+  assert.equal(multiSanitized.profile.reportCustomImages?.[1]?.yPx, 1200);
+  assert.equal(
+    multiSanitized.invoiceRegistry?.entries['sale:2026-12-06:rahim']?.customImages?.length,
+    2
+  );
+  const multiHydrated = hydrateCloudLedger(multiSanitized);
+  assert.equal(multiHydrated.profile.reportCustomImages?.length, 2);
+  assert.equal(
+    multiHydrated.invoiceRegistry?.entries['sale:2026-12-06:rahim']?.customImages?.[1]?.xPx,
+    290
   );
 });

@@ -2,12 +2,14 @@ import type {
   InvoiceRegistry,
   LedgerData,
   PartyAddressType,
+  PdfPlacedImage,
   PurchaseTransaction,
   SaleTransaction,
   SavedParty,
   SupplySourceType,
 } from '../types/ledger';
 import { round2 } from './accounting';
+import { normalizePdfImagesWithLegacyFallback } from './pdfPageLayout';
 
 export type InvoiceKind = 'sale' | 'purchase';
 
@@ -58,6 +60,8 @@ export interface ConsolidatedInvoice {
   isRevised?: boolean;
   customNote?: string;
   customImageDataUrl?: string;
+  customImageScale?: number;
+  customImages?: PdfPlacedImage[];
 }
 
 export function normalizePartyKey(name: string): string {
@@ -261,6 +265,11 @@ export function buildConsolidatedInvoices(
       const entry = registryEntries[groupKey];
       const storedRev = entry?.revisionCount || 0;
       const hashChanged = Boolean(entry?.contentHash && entry.contentHash !== liveHash);
+      const normalizedImages = normalizePdfImagesWithLegacyFallback(
+        entry?.customImages,
+        entry?.customImageDataUrl,
+        entry?.customImageScale
+      );
       out.push({
         ...baseInv,
         contentHash: liveHash,
@@ -268,6 +277,10 @@ export function buildConsolidatedInvoices(
         isRevised: storedRev > 0 || hashChanged,
         ...(entry?.customNote ? { customNote: entry.customNote } : {}),
         ...(entry?.customImageDataUrl ? { customImageDataUrl: entry.customImageDataUrl } : {}),
+        ...(entry?.customImageDataUrl && entry?.customImageScale !== undefined
+          ? { customImageScale: entry.customImageScale }
+          : {}),
+        ...(normalizedImages.length > 0 ? { customImages: normalizedImages } : {}),
       });
     }
 
@@ -381,6 +394,11 @@ export function buildConsolidatedInvoices(
     const entry = registryEntries[groupKey];
     const storedRev = entry?.revisionCount || 0;
     const hashChanged = Boolean(entry?.contentHash && entry.contentHash !== liveHash);
+    const normalizedImages = normalizePdfImagesWithLegacyFallback(
+      entry?.customImages,
+      entry?.customImageDataUrl,
+      entry?.customImageScale
+    );
     out.push({
       ...baseInv,
       contentHash: liveHash,
@@ -388,6 +406,10 @@ export function buildConsolidatedInvoices(
       isRevised: storedRev > 0 || hashChanged,
       ...(entry?.customNote ? { customNote: entry.customNote } : {}),
       ...(entry?.customImageDataUrl ? { customImageDataUrl: entry.customImageDataUrl } : {}),
+      ...(entry?.customImageDataUrl && entry?.customImageScale !== undefined
+        ? { customImageScale: entry.customImageScale }
+        : {}),
+      ...(normalizedImages.length > 0 ? { customImages: normalizedImages } : {}),
     });
   }
 

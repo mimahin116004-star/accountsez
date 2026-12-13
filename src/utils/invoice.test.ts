@@ -457,13 +457,30 @@ test('Attaches customImageDataUrl from invoiceRegistry without forcing isRevised
   recorded.registry.entries[baseInv.groupKey] = {
     ...recorded.registry.entries[baseInv.groupKey],
     customImageDataUrl: sampleImg,
+    customImageScale: 165,
   };
   ledger.invoiceRegistry = recorded.registry;
 
   const invWithImage = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
   assert.equal(invWithImage.customImageDataUrl, sampleImg);
+  assert.equal(invWithImage.customImageScale, 165);
+  assert.equal(invWithImage.customImages?.length, 1);
   assert.equal(invWithImage.isRevised, false);
+
+  recorded.registry.entries[baseInv.groupKey] = {
+    ...recorded.registry.entries[baseInv.groupKey],
+    customImages: [
+      { id: 'img-a', dataUrl: sampleImg, xPx: 40, yPx: 620, scale: 95, naturalWidth: 200, naturalHeight: 120 },
+      { id: 'img-b', dataUrl: sampleImg, xPx: 320, yPx: 1180, scale: 125, naturalWidth: 240, naturalHeight: 140 },
+    ],
+  };
+  ledger.invoiceRegistry = recorded.registry;
+  const invMulti = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  assert.equal(invMulti.customImages?.length, 2);
+  assert.equal(invMulti.customImages?.[1]?.yPx, 1180);
+  assert.equal(invMulti.isRevised, false);
 });
+
 
 
 

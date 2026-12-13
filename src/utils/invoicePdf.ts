@@ -13,6 +13,13 @@ import {
   ConsolidatedInvoice,
   paginateInvoiceItems,
 } from './invoice';
+import {
+  A4_SHEET_HEIGHT_PX,
+  A4_SHEET_WIDTH_PX,
+  computeRequiredA4PageCount,
+  getImagesIntersectingPage,
+  normalizePdfImagesWithLegacyFallback,
+} from './pdfPageLayout';
 import { resolvePdfThemePalette } from './themeStudio';
 import { getFontStyleStack, normalizeFontStyle } from './typography';
 import { getUnitDisplayLabel } from './units';
@@ -75,7 +82,11 @@ export async function downloadConsolidatedInvoicePdf(params: {
   const isRevised = effectiveRevCount > 0;
   const logoPngDataUrl = sanitizeImageDataUrl(businessProfile.logoPngDataUrl);
   const signaturePngDataUrl = sanitizeImageDataUrl(businessProfile.signaturePngDataUrl);
-  const customImageDataUrl = sanitizeImageDataUrl(invoice.customImageDataUrl);
+  const placedImages = normalizePdfImagesWithLegacyFallback(
+    invoice.customImages,
+    invoice.customImageDataUrl,
+    invoice.customImageScale
+  );
   const extraSignatureBlanks = businessProfile.extraSignatureBlanks || [];
   const activeFontFamily = getFontStyleStack(normalizeFontStyle(businessProfile.fontStyle));
   const logoDims = getScaledLogoDimensions(params.logoScale ?? businessProfile.logoScale);
@@ -160,8 +171,9 @@ export async function downloadConsolidatedInvoicePdf(params: {
       : toAsciiDigits(invoice.partyPhone)
     : '';
 
-  const pages = paginateInvoiceItems(invoice.items, 11, 16);
-  const totalPages = pages.length;
+  const itemPages = paginateInvoiceItems(invoice.items, 11, 16);
+  const imageRequiredPages = computeRequiredA4PageCount(0, placedImages);
+  const totalPages = Math.max(itemPages.length, imageRequiredPages);
 
   const ps = invoice.paymentSummary;
   const verb = isBn ? (isSale ? 'গ্রহণ' : 'প্রদান') : isSale ? 'Received' : 'Paid';
@@ -306,18 +318,33 @@ export async function downloadConsolidatedInvoicePdf(params: {
 
   try {
     for (let pageIdx = 0; pageIdx < totalPages; pageIdx++) {
-      const pageItems = pages[pageIdx];
+      const pageItems = itemPages[pageIdx] || [];
       const isFirstPage = pageIdx === 0;
+      const isLastItemPage = pageIdx === itemPages.length - 1;
       const isLastPage = pageIdx === totalPages - 1;
+      const pageImageSlices = getImagesIntersectingPage(placedImages, pageIdx);
+
+      const renderAccountsEZPdfWordmarkHtml = (size: 'credit' | 'footer' = 'credit') => {
+        const accountsFontPx = size === 'footer' ? 14 : 16;
+        const ezFontPx = size === 'footer' ? 13 : 15;
+        return `<span style="color:#096634;white-space:nowrap;display:inline-flex;align-items:baseline;gap:3px;line-height:1;"><span style="font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:${accountsFontPx}px;letter-spacing:-0.01em;">Accounts</span><span style="font-family:'Plus Jakarta Sans','DM Sans',system-ui,sans-serif;font-weight:700;font-size:${ezFontPx}px;letter-spacing:0;">EZ</span></span>`;
+      };
+
+      const formatPdfFooterTextHtml = (rawText: string) => {
+        const parts = rawText.split(/(Accounts EZ)/g);
+        if (parts.length === 1) return escapeHtml(rawText);
+        return parts
+          .map((part) =>
+            part === 'Accounts EZ' ? renderAccountsEZPdfWordmarkHtml('footer') : escapeHtml(part)
+          )
+          .join('');
+      };
 
       const topRightCreditHtml = `
         <div style="display:flex;justify-content:flex-end;margin-bottom:10px;">
-          <div style="font-size:11px;color:#64748B;font-weight:500;">
-            ${isBn ? 'প্রস্তুতকারক' : 'Prepared by'}
-            <span style="color:${palette.accentInk};margin-left:4px;white-space:nowrap;">
-              <span style="font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:12.5px;letter-spacing:-0.01em;">Accounts</span>
-              <span style="font-family:'Canva Sans','Plus Jakarta Sans','DM Sans',system-ui,sans-serif;font-weight:800;font-size:11.5px;letter-spacing:-0.01em;margin-left:2px;">EZ</span>
-            </span>
+          <div style="font-size:11.5px;color:#64748B;font-weight:500;display:inline-flex;align-items:baseline;gap:5px;">
+            <span>${isBn ? 'প্রস্তুতকারক' : 'Prepared by'}</span>
+            ${renderAccountsEZPdfWordmarkHtml('credit')}
           </div>
         </div>
       `;
@@ -463,7 +490,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
         })
         .join('');
 
-      const totalsHtml = isLastPage
+      const totalsHtml = isLastItemPage
         ? `
           <div style="display:grid;grid-template-columns:1fr 270px;gap:16px;align-items:start;margin-top:16px;">
             <div style="border:1px solid ${palette.border};border-radius:8px;overflow:hidden;background:#FFFFFF;">
@@ -575,23 +602,14 @@ export async function downloadConsolidatedInvoicePdf(params: {
 
       const customNoteText = (invoice.customNote || '').trim();
       const customNoteHtml =
-        isLastPage && (customNoteText || customImageDataUrl)
+        isLastItemPage && customNoteText
           ? `
           <div style="margin-top:16px;border:1px solid ${palette.border};border-radius:8px;overflow:hidden;background:#FFFFFF;">
             <div style="padding:6px 12px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:${isBn ? '0' : '0.06em'};color:${palette.accentInk};background:${palette.subtleBg};border-bottom:1px solid ${palette.border};">
               ${isBn ? 'অতিরিক্ত নোট / মন্তব্য' : 'NOTES / REMARKS'}
             </div>
             <div style="padding:10px 12px;font-size:12px;color:#1E293B;">
-              ${
-                customNoteText
-                  ? `<div style="white-space:pre-wrap;line-height:1.5;min-height:32px;${customImageDataUrl ? 'margin-bottom:10px;' : ''}">${escapeHtml(customNoteText)}</div>`
-                  : ''
-              }
-              ${
-                customImageDataUrl
-                  ? `<div style="display:flex;justify-content:center;"><img src="${escapeHtml(customImageDataUrl)}" alt="${isBn ? 'সংযুক্ত ছবি' : 'Attachment'}" style="max-height:150px;max-width:100%;object-fit:contain;display:block;border-radius:4px;" /></div>`
-                  : ''
-              }
+              <div style="white-space:pre-wrap;line-height:1.5;min-height:32px;">${escapeHtml(customNoteText)}</div>
             </div>
           </div>
         `
@@ -612,22 +630,9 @@ export async function downloadConsolidatedInvoicePdf(params: {
         `
         : '';
 
-      const pageEl = document.createElement('div');
-      pageEl.style.position = 'relative';
-      pageEl.style.width = '794px';
-      pageEl.style.height = '1123px';
-      pageEl.style.boxSizing = 'border-box';
-      pageEl.style.padding = '34px 48px 34px 48px';
-      pageEl.style.background = '#FFFFFF';
-      pageEl.style.color = '#0F172A';
-      pageEl.style.fontFamily = activeFontFamily;
-      pageEl.style.display = 'flex';
-      pageEl.style.flexDirection = 'column';
-      pageEl.style.justifyContent = 'space-between';
-
-      pageEl.innerHTML = `
-        <div>
-          ${headerHtml}
+      const tableSectionHtml =
+        pageItems.length > 0 || isFirstPage
+          ? `
           <table style="width:100%;border-collapse:collapse;border:1px solid ${palette.border};font-size:12px;">
             <thead>
               <tr style="${tableHeaderBgStyle}color:#FFFFFF;">
@@ -642,14 +647,47 @@ export async function downloadConsolidatedInvoicePdf(params: {
               ${tableRowsHtml}
             </tbody>
           </table>
+          `
+          : '';
+
+      const floatingImagesHtml =
+        pageImageSlices.length > 0
+          ? `<div style="position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:25;">
+              ${pageImageSlices
+                .map(
+                  (slice) =>
+                    `<img src="${escapeHtml(slice.image.dataUrl)}" alt="${isBn ? 'সংযুক্ত ছবি' : 'Attachment'}" style="position:absolute;left:${slice.leftPx}px;top:${slice.topPx}px;width:${slice.widthPx}px;height:${slice.heightPx}px;object-fit:contain;border-radius:4px;display:block;" />`
+                )
+                .join('')}
+            </div>`
+          : '';
+
+      const pageEl = document.createElement('div');
+      pageEl.style.position = 'relative';
+      pageEl.style.width = `${A4_SHEET_WIDTH_PX}px`;
+      pageEl.style.height = `${A4_SHEET_HEIGHT_PX}px`;
+      pageEl.style.overflow = 'hidden';
+      pageEl.style.boxSizing = 'border-box';
+      pageEl.style.padding = '34px 48px 34px 48px';
+      pageEl.style.background = '#FFFFFF';
+      pageEl.style.color = '#0F172A';
+      pageEl.style.fontFamily = activeFontFamily;
+      pageEl.style.display = 'flex';
+      pageEl.style.flexDirection = 'column';
+      pageEl.style.justifyContent = 'space-between';
+
+      pageEl.innerHTML = `
+        <div>
+          ${headerHtml}
+          ${tableSectionHtml}
           ${totalsHtml}
           ${customNoteHtml}
         </div>
         <div>
           ${counterPartySignatureHtml}
           <div style="margin-top:14px;padding-top:12px;border-top:1px solid ${palette.border};display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#64748B;">
-            <div>
-              ${escapeHtml(footerNoteText)}
+            <div style="display:inline-flex;align-items:baseline;gap:4px;">
+              ${formatPdfFooterTextHtml(footerNoteText)}
             </div>
             <div style="font-variant-numeric:tabular-nums;">${
               isBn
@@ -658,6 +696,7 @@ export async function downloadConsolidatedInvoicePdf(params: {
             }</div>
           </div>
         </div>
+        ${floatingImagesHtml}
       `;
 
       mount.innerHTML = '';
