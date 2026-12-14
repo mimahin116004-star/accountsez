@@ -481,6 +481,36 @@ test('Attaches customImageDataUrl from invoiceRegistry without forcing isRevised
   assert.equal(invMulti.isRevised, false);
 });
 
+test('Propagates per-item sale discount into ConsolidatedInvoice subtotal, totalDiscount, and grandTotal', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.products = [
+    { id: 'p1', name: 'Rice Bag', unit: 'Piece', createdAt: '2026-12-01T00:00:00Z' },
+  ];
+  ledger.sales = [
+    {
+      id: 's-disc-1',
+      customerName: 'Nadia Store',
+      date: '2026-12-10',
+      productId: 'p1',
+      quantity: 2,
+      totalPrice: 2800, // net after 200 discount (gross 3000)
+      discount: 200,
+      payments: { cash: 2800, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-12-10T08:00:00Z',
+      updatedAt: '2026-12-10T08:00:00Z',
+    },
+  ];
+  const inv = buildConsolidatedInvoices(ledger, 'sale', 'biz_1')[0];
+  assert.equal(inv.subtotal, 3000);
+  assert.equal(inv.totalDiscount, 200);
+  assert.equal(inv.grandTotal, 2800);
+  assert.equal(inv.items[0]?.unitPrice, 1500);
+  assert.equal(inv.items[0]?.discount, 200);
+  assert.equal(inv.items[0]?.grossTotalPrice, 3000);
+  assert.equal(inv.items[0]?.totalPrice, 2800);
+});
+
+
 
 
 

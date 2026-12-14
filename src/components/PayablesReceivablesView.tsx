@@ -81,11 +81,12 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const [filter, setFilter] = useState<'all' | 'open' | 'due3' | 'overdue' | 'settled'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState('');
+  const [payDiscount, setPayDiscount] = useState('');
   const [payAccount, setPayAccount] = useState('cash');
   const [payDate, setPayDate] = useState(getDhakaToday());
   const [payNote, setPayNote] = useState('');
   const [payError, setPayError] = useState<FormFieldError | null>(null);
-  const [payWarnings, setPayWarnings] = useState({ amount: false, note: false });
+  const [payWarnings, setPayWarnings] = useState({ amount: false, discount: false, note: false });
 
   // Edit modal state (for due date extension / bill or credit readjustment)
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
@@ -96,7 +97,8 @@ export const PayablesReceivablesView: React.FC<Props> = ({
   const [editError, setEditError] = useState<FormFieldError | null>(null);
   const [editWarnings, setEditWarnings] = useState({ total: false, credit: false, note: false });
 
-  const hasPayBanglaWarning = lang === 'bn' && (payWarnings.amount || payWarnings.note);
+  const hasPayBanglaWarning =
+    lang === 'bn' && (payWarnings.amount || payWarnings.discount || payWarnings.note);
   const hasEditBanglaWarning =
     lang === 'bn' && (editWarnings.total || editWarnings.credit || editWarnings.note);
 
@@ -434,6 +436,14 @@ export const PayablesReceivablesView: React.FC<Props> = ({
       });
       return;
     }
+    if (lang === 'bn' && payWarnings.discount) {
+      reportPayError({
+        fieldId: 'ar-pay-discount',
+        message: BANGLA_ONLY_WARNING,
+        suggestion: 'ছাড়ের ঘরে শুধুমাত্র বাংলা সংখ্যায় (০-৯) লিখুন।',
+      });
+      return;
+    }
     if (
       lang === 'bn' &&
       (payWarnings.note || (cleanPayNote && !isStrictBanglaTextValid(cleanPayNote)))
@@ -445,32 +455,51 @@ export const PayablesReceivablesView: React.FC<Props> = ({
       });
       return;
     }
-    const amt = Number(payAmount) || 0;
-    if (amt <= 0) {
+    const amt = round2(Number(payAmount) || 0);
+    const disc = !isAP ? round2(Math.max(0, Number(payDiscount) || 0)) : 0;
+    const totalSettled = round2(amt + disc);
+
+    if (amt < 0 || disc < 0) {
       reportPayError({
         fieldId: 'ap-ar-pay-amount',
-        message:
-          lang === 'bn'
-            ? 'অনুগ্রহ করে ০-এর বেশি পরিমাণ লিখুন।'
-            : 'Please enter a payment amount greater than zero.',
-        suggestion:
-          lang === 'bn'
-            ? `সর্বোচ্চ বকেয়া ${formatBDT(activeRecord.outstanding, lang)} পর্যন্ত পরিমাণ লিখুন।`
-            : `Enter an amount up to ${formatBDT(activeRecord.outstanding, lang)}.`,
+        message: lang === 'bn' ? 'ঋণাত্মক সংখ্যা গ্রহণযোগ্য নয়।' : 'Negative amounts are not allowed.',
       });
       return;
     }
-    if (amt > activeRecord.outstanding + 0.01) {
+
+    if (isAP ? amt <= 0 : totalSettled <= 0.005) {
       reportPayError({
         fieldId: 'ap-ar-pay-amount',
         message:
           lang === 'bn'
+            ? isAP
+              ? 'অনুগ্রহ করে ০-এর বেশি পরিমাণ লিখুন।'
+              : 'আদায়ের পরিমাণ বা ছাড় ০-এর বেশি হতে হবে।'
+            : isAP
+            ? 'Please enter a payment amount greater than zero.'
+            : 'Collection amount plus discount must be greater than zero.',
+        suggestion:
+          lang === 'bn'
+            ? `সর্বোচ্চ বকেয়া ${formatBDT(activeRecord.outstanding, lang)} পর্যন্ত লিখুন।`
+            : `Enter up to ${formatBDT(activeRecord.outstanding, lang)}.`,
+      });
+      return;
+    }
+    if (totalSettled > activeRecord.outstanding + 0.01) {
+      reportPayError({
+        fieldId: !isAP && disc > 0 ? 'ar-pay-discount' : 'ap-ar-pay-amount',
+        message:
+          !isAP && disc > 0
+            ? lang === 'bn'
+              ? `আদায় (${formatBDT(amt, lang)}) ও ছাড় (${formatBDT(disc, lang)})-এর যোগফল বকেয়া (${formatBDT(activeRecord.outstanding, lang)})-এর বেশি হতে পারবে না।`
+              : `Received amount (${formatBDT(amt, lang)}) + Discount (${formatBDT(disc, lang)}) cannot exceed outstanding balance (${formatBDT(activeRecord.outstanding, lang)}).`
+            : lang === 'bn'
             ? `পরিমাণ বকেয়া (${formatBDT(activeRecord.outstanding, lang)})-এর বেশি হতে পারবে না।`
             : `Amount cannot exceed outstanding balance (${formatBDT(activeRecord.outstanding, lang)}).`,
         suggestion:
           lang === 'bn'
-            ? `${formatBDT(activeRecord.outstanding, lang)} বা তার কম পরিমাণ লিখুন।`
-            : `Enter ${formatBDT(activeRecord.outstanding, lang)} or less.`,
+            ? `মোট ${formatBDT(activeRecord.outstanding, lang)} বা তার কম রাখুন।`
+            : `Keep the total within ${formatBDT(activeRecord.outstanding, lang)}.`,
       });
       return;
     }
@@ -504,6 +533,7 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     const settlements = buildGroupSettlements({
       group: activeRecord.group,
       amount: amt,
+      discount: !isAP ? disc : 0,
       accountId: payAccount,
       date: payDate,
       note: cleanPayNote,
@@ -513,9 +543,10 @@ export const PayablesReceivablesView: React.FC<Props> = ({
     }
     setSelectedId(null);
     setPayAmount('');
+    setPayDiscount('');
     setPayNote('');
     setPayError(null);
-    setPayWarnings({ amount: false, note: false });
+    setPayWarnings({ amount: false, discount: false, note: false });
   };
 
   return (
@@ -566,8 +597,9 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 onClick={() => {
                   setSelectedId(r.id);
                   setPayAmount(String(r.outstanding));
+                  setPayDiscount('');
                   setPayError(null);
-                  setPayWarnings({ amount: false, note: false });
+                  setPayWarnings({ amount: false, discount: false, note: false });
                 }}
                 className={`min-h-[44px] px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer shrink-0 transition-colors ${
                   isAP ? 'bg-amber-700 hover:bg-amber-800' : 'bg-emerald-700 hover:bg-emerald-800'
@@ -600,8 +632,9 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 onClick={() => {
                   setSelectedId(r.id);
                   setPayAmount(String(r.outstanding));
+                  setPayDiscount('');
                   setPayError(null);
-                  setPayWarnings({ amount: false, note: false });
+                  setPayWarnings({ amount: false, discount: false, note: false });
                 }}
                 className={`min-h-[44px] px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer shrink-0 transition-colors ${
                   isAP ? 'bg-red-700 hover:bg-red-800' : 'bg-emerald-700 hover:bg-emerald-800'
@@ -753,8 +786,9 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                           onClick={() => {
                             setSelectedId(r.id);
                             setPayAmount(r.outstanding > 0 ? String(r.outstanding) : '');
+                            setPayDiscount('');
                             setPayError(null);
-                            setPayWarnings({ amount: false, note: false });
+                            setPayWarnings({ amount: false, discount: false, note: false });
                           }}
                           className={`min-h-[42px] px-4 py-2 rounded-lg text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer transition-colors ${
                             !isAP && r.outstanding > 0
@@ -948,8 +982,9 @@ export const PayablesReceivablesView: React.FC<Props> = ({
         <DismissibleOverlay
           onClose={() => {
             setSelectedId(null);
+            setPayDiscount('');
             setPayError(null);
-            setPayWarnings({ amount: false, note: false });
+            setPayWarnings({ amount: false, discount: false, note: false });
           }}
           ariaLabel={`${isAP ? t('makePayment', lang) : t('collectPayment', lang)} · ${resolvePartyDisplay(activeRecord.partyName)}`}
         >
@@ -962,8 +997,9 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 type="button"
                 onClick={() => {
                   setSelectedId(null);
+                  setPayDiscount('');
                   setPayError(null);
-                  setPayWarnings({ amount: false, note: false });
+                  setPayWarnings({ amount: false, discount: false, note: false });
                 }}
                 aria-label={lang === 'bn' ? 'বন্ধ করুন' : 'Close'}
                 className="p-1 cursor-pointer"
@@ -988,14 +1024,17 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 <FormErrorBanner error={payError} lang={lang} />
                 <div>
                   <label htmlFor="ap-ar-pay-amount" className="block text-xs font-medium mb-1">
-                    {lang === 'bn' ? 'পরিমাণ' : 'Amount'} *
+                    {isAP
+                      ? lang === 'bn' ? 'পরিমাণ' : 'Amount'
+                      : lang === 'bn' ? 'নগদ / অ্যাকাউন্টে আদায়' : 'Amount Received'}{' '}
+                    *
                   </label>
                   <LocalizedNumberInput
                     id="ap-ar-pay-amount"
-                    min="0.01"
+                    min={isAP ? '0.01' : '0'}
                     max={activeRecord.outstanding}
                     step="any"
-                    required
+                    required={isAP}
                     value={payAmount}
                     onChangeValue={(val) => {
                       setPayAmount(val);
@@ -1008,6 +1047,78 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                     } ${fieldHighlightClass('ap-ar-pay-amount', payError?.fieldId)}`}
                   />
                 </div>
+                {!isAP && (
+                  <>
+                    <div>
+                      <label htmlFor="ar-pay-discount" className="block text-xs font-medium mb-1">
+                        {lang === 'bn' ? 'প্রদত্ত ছাড় (ঐচ্ছিক)' : 'Discount Given (optional)'}
+                      </label>
+                      <LocalizedNumberInput
+                        id="ar-pay-discount"
+                        data-testid="ar-pay-discount"
+                        min="0"
+                        max={activeRecord.outstanding}
+                        step="any"
+                        placeholder="0"
+                        value={payDiscount}
+                        onChangeValue={(val) => {
+                          setPayDiscount(val);
+                          if (payError) setPayError(null);
+                        }}
+                        lang={lang}
+                        onWarningChange={(w) => setPayWarnings((p) => ({ ...p, discount: w }))}
+                        className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] font-mono-num text-sm ${fieldHighlightClass('ar-pay-discount', payError?.fieldId)}`}
+                      />
+                    </div>
+                    {((Number(payAmount) || 0) > 0 || (Number(payDiscount) || 0) > 0) && (
+                      <div
+                        data-testid="ar-settlement-breakdown"
+                        className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 p-2.5 text-xs space-y-1"
+                      >
+                        <div className="flex justify-between">
+                          <span className="text-[var(--text-secondary)]">
+                            {lang === 'bn' ? 'অ্যাকাউন্টে জমা' : 'Cash / Account Received'}
+                          </span>
+                          <span className="font-mono-num font-semibold text-[var(--accent-ink)]">
+                            {formatBDT(round2(Number(payAmount) || 0), lang)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[var(--text-secondary)]">
+                            {lang === 'bn' ? 'প্রদত্ত ছাড়' : 'Discount Allowed'}
+                          </span>
+                          <span className="font-mono-num font-semibold text-amber-700">
+                            {formatBDT(round2(Math.max(0, Number(payDiscount) || 0)), lang)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between pt-1 border-t border-[var(--border-hairline)] font-bold">
+                          <span>{lang === 'bn' ? 'মোট নিষ্পত্তি' : 'Total Receivable Settled'}</span>
+                          <span className="font-mono-num">
+                            {formatBDT(
+                              round2((Number(payAmount) || 0) + Math.max(0, Number(payDiscount) || 0)),
+                              lang
+                            )}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-[11px] text-[var(--text-muted)]">
+                          <span>{lang === 'bn' ? 'অবশিষ্ট বকেয়া থাকবে' : 'Remaining Due After'}</span>
+                          <span className="font-mono-num font-semibold">
+                            {formatBDT(
+                              Math.max(
+                                0,
+                                round2(
+                                  activeRecord.outstanding -
+                                    ((Number(payAmount) || 0) + Math.max(0, Number(payDiscount) || 0))
+                                )
+                              ),
+                              lang
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
                 <div>
                   <label htmlFor="ap-ar-pay-account" className="block text-xs font-medium mb-1">
                     {lang === 'bn' ? 'অ্যাকাউন্ট' : 'Account'}
@@ -1115,7 +1226,10 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                 </div>
                 {Object.values(
                   activeRecord.settlements.reduce<
-                    Record<string, { key: string; date: string; accountId: string; amount: number }>
+                    Record<
+                      string,
+                      { key: string; date: string; accountId: string; amount: number; discount: number }
+                    >
                   >((acc, st) => {
                     const batchKey = `${st.date}::${st.accountId}::${st.createdAt}`;
                     if (!acc[batchKey]) {
@@ -1124,18 +1238,28 @@ export const PayablesReceivablesView: React.FC<Props> = ({
                         date: st.date,
                         accountId: st.accountId,
                         amount: round2(st.amount),
+                        discount: round2(st.discount || 0),
                       };
                     } else {
                       acc[batchKey].amount = round2(acc[batchKey].amount + st.amount);
+                      acc[batchKey].discount = round2(acc[batchKey].discount + (st.discount || 0));
                     }
                     return acc;
                   }, {})
                 ).map((st) => (
-                  <div key={st.key} className="flex justify-between py-1">
+                  <div key={st.key} className="flex items-center justify-between gap-2 py-1">
                     <span>
-                      {formatDateDDMMYYYY(st.date, lang)} · {accountOptions.find((a) => a.id === st.accountId)?.label || st.accountId}
+                      {formatDateDDMMYYYY(st.date, lang)} ·{' '}
+                      {accountOptions.find((a) => a.id === st.accountId)?.label || st.accountId}
                     </span>
-                    <strong className="font-mono-num">{formatBDT(st.amount, lang)}</strong>
+                    <span className="inline-flex items-center gap-1.5 font-mono-num">
+                      <strong>{formatBDT(st.amount, lang)}</strong>
+                      {st.discount > 0.005 && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold">
+                          {lang === 'bn' ? 'ছাড়' : 'Disc'} -{formatBDT(st.discount, lang)}
+                        </span>
+                      )}
+                    </span>
                   </div>
                 ))}
               </div>

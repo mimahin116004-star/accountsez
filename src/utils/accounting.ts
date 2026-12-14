@@ -191,6 +191,8 @@ export interface DailyTargetSummary {
   isHolidayToday: boolean;
   todayHolidayInfo?: HolidayInfo;
   monthlyFixedOperatingCosts: number;
+  monthlyTargetProfit: number;
+  totalMonthlyTargetPool: number;
   totalWorkingDays: number;
   remainingWorkingDaysIncludingToday: number;
   baseDailyTarget: number;
@@ -243,6 +245,7 @@ export interface MonthSnapshot {
   totalPurchases: number;
   totalCOGS: number;
   grossProfit: number;
+  arCollectionDiscounts: number;
   accrualNetProfit: number;
   operatingCashReceipts: number;
   operatingCashPayments: number;
@@ -697,8 +700,13 @@ export function recomputeLedgerState(
       }, 0)
     );
 
+    const arCollectionDiscounts = round2(
+      monthSettlements
+        .filter((st) => st.kind === 'ar')
+        .reduce((sum, st) => sum + (Number.isFinite(st.discount) && (st.discount || 0) > 0 ? st.discount! : 0), 0)
+    );
     const grossProfit = round2(totalSales - totalCOGS);
-    const accrualNetProfit = round2(grossProfit - recognizedOperatingExpenses);
+    const accrualNetProfit = round2(grossProfit - recognizedOperatingExpenses - arCollectionDiscounts);
 
     const operatingCashReceipts = round2(
       sumAllAccountBalances(salesReceiptsByAccount, enabledOtherMfsIds) +
@@ -716,6 +724,7 @@ export function recomputeLedgerState(
       monthKey,
       asOfDate,
       monthlyFixedOperatingCosts: recognizedOperatingExpenses,
+      monthlyTargetProfit: ledger.profile.monthlyTargetProfit || 0,
       monthSales: monthSalesComputed,
       manualAdjustments: ledger.dailyTargetAdjustments,
       customHolidays: ledger.profile.customHolidays,
@@ -757,6 +766,7 @@ export function recomputeLedgerState(
       totalPurchases,
       totalCOGS,
       grossProfit,
+      arCollectionDiscounts,
       accrualNetProfit,
       operatingCashReceipts,
       operatingCashPayments,
@@ -779,9 +789,9 @@ export function recomputeLedgerState(
       .filter((st) => st.kind === 'ap' && st.referenceId === p.id)
       .sort((a, b) => a.date.localeCompare(b.date));
     const settledAmt = settlements.reduce((acc, st) => acc + st.amount, 0);
-    const paidAtPurchase = round2(p.totalPrice - p.payments.credit);
+    const paidAtPurchase = sumPaymentCashMethods(p.payments, enabledOtherMfsIds);
     const amountAlreadyPaid = round2(paidAtPurchase + settledAmt);
-    const outstandingAmount = round2(Math.max(0, p.totalPrice - amountAlreadyPaid));
+    const outstandingAmount = round2(Math.max(0, (p.payments.credit || 0) - settledAmt));
     const status: PayableRecord['status'] =
       outstandingAmount <= 0.005 ? 'Paid' : settledAmt > 0 ? 'Partial' : 'Unpaid';
 
@@ -843,12 +853,12 @@ export function recomputeLedgerState(
     const settlements = ledger.settlements
       .filter((st) => st.kind === 'ar' && st.referenceId === s.id)
       .sort((a, b) => a.date.localeCompare(b.date));
-    const settledAmt = settlements.reduce((acc, st) => acc + st.amount, 0);
+    const settledAmt = settlements.reduce((acc, st) => acc + st.amount + (st.discount || 0), 0);
     const receivedAtSale = round2(s.totalPrice - s.payments.credit);
     const amountAlreadyReceived = round2(receivedAtSale + settledAmt);
     const outstandingAmount = round2(Math.max(0, s.totalPrice - amountAlreadyReceived));
     const status: ReceivableRecord['status'] =
-      outstandingAmount <= 0.005 ? 'Received' : settledAmt > 0 ? 'Partial' : 'Unpaid';
+      outstandingAmount <= 0.005 ? 'Received' : settledAmt > 0.005 ? 'Partial' : 'Unpaid';
 
     let daysUntilDue: number | null = null;
     let isDueIn3Days = false;
@@ -924,6 +934,7 @@ export function computeDailyTargetForMonth(params: {
   monthKey: string;
   asOfDate: string;
   monthlyFixedOperatingCosts: number;
+  monthlyTargetProfit?: number;
   monthSales: ComputedSale[];
   manualAdjustments: Array<{ date: string; amount: number }>;
   customHolidays: Record<string, string[]>;
@@ -933,11 +944,17 @@ export function computeDailyTargetForMonth(params: {
     monthKey,
     asOfDate,
     monthlyFixedOperatingCosts,
+    monthlyTargetProfit = 0,
     monthSales,
     manualAdjustments,
     customHolidays,
     removedDefaultHolidays,
   } = params;
+
+  const safeTargetProfit = round2(
+    Number.isFinite(monthlyTargetProfit) && monthlyTargetProfit > 0 ? monthlyTargetProfit : 0
+  );
+  const totalMonthlyTargetPool = round2(monthlyFixedOperatingCosts + safeTargetProfit);
 
   const daysCount = getDaysInMonth(monthKey);
   const [y, m] = monthKey.split('-').map(Number);
@@ -954,7 +971,7 @@ export function computeDailyTargetForMonth(params: {
   }
 
   const totalWorkingDays = workingDates.length;
-  const baseDailyTarget = totalWorkingDays > 0 ? round2(monthlyFixedOperatingCosts / totalWorkingDays) : 0;
+  const baseDailyTarget = totalWorkingDays > 0 ? round2(totalMonthlyTargetPool / totalWorkingDays) : 0;
 
   // Map daily gross profit & manual adjustments
   const gpByDate = new Map<string, number>();
@@ -1056,6 +1073,8 @@ export function computeDailyTargetForMonth(params: {
     isHolidayToday: !!todayHolidayInfo,
     todayHolidayInfo,
     monthlyFixedOperatingCosts: round2(monthlyFixedOperatingCosts),
+    monthlyTargetProfit: safeTargetProfit,
+    totalMonthlyTargetPool,
     totalWorkingDays,
     remainingWorkingDaysIncludingToday,
     baseDailyTarget,
@@ -1067,6 +1086,97 @@ export function computeDailyTargetForMonth(params: {
     nextWorkingDayTarget,
     holidays: Array.from(holidaysMap.values()),
     dayRows,
+  };
+}
+
+export interface SaleDraftTargetCascadeRow {
+  hasPriceEntry: boolean;
+  rowGrossProfit: number;
+  cumulativeGpAfterRow: number;
+  remainingBeforeRow: number;
+  remainingAfterRow: number;
+  surplusAfterRow: number;
+}
+
+export interface SaleDraftDailyTargetCascade {
+  targetForDate: number;
+  isHoliday: boolean;
+  savedGpOnDate: number;
+  rows: SaleDraftTargetCascadeRow[];
+}
+
+/**
+ * Computes per-row cumulative Daily Profit Target status for Sales Entry:
+ *  - Starts with saved Gross Profit already earned on `saleDate` (excluding any rows being edited).
+ *  - If no sales occurred on `saleDate`, `savedGpOnDate` is 0 (daily target is NOT reduced).
+ *  - For each draft product row with an entered selling price (`hasPriceEntry`), adds its GP
+ *    cumulatively so subsequent rows see the reduced remaining GP (or surplus).
+ *  - Rows without an entered selling price do NOT alter the running GP or reduce the target.
+ */
+export function computeSaleDraftDailyTargetCascade(params: {
+  ledger: LedgerData;
+  ledgerState: ComputedLedgerState;
+  saleDate: string;
+  excludeSaleIds?: string[];
+  lines: Array<{ hasPriceEntry: boolean; grossProfit: number }>;
+}): SaleDraftDailyTargetCascade {
+  const { ledger, ledgerState, saleDate, excludeSaleIds, lines } = params;
+  const monthKey = saleDate.slice(0, 7);
+  const monthSnap = ledgerState.months[monthKey];
+
+  let summary: DailyTargetSummary;
+  if (monthSnap) {
+    summary = monthSnap.dailyTarget;
+  } else {
+    summary = computeDailyTargetForMonth({
+      monthKey,
+      asOfDate: saleDate,
+      monthlyFixedOperatingCosts: 0,
+      monthlyTargetProfit: ledger.profile.monthlyTargetProfit || 0,
+      monthSales: [],
+      manualAdjustments: ledger.dailyTargetAdjustments,
+      customHolidays: ledger.profile.customHolidays,
+      removedDefaultHolidays: ledger.profile.removedDefaultHolidays,
+    });
+  }
+
+  const dayRow = summary.dayRows.find((r) => r.date === saleDate);
+  const targetForDate = round2(dayRow ? dayRow.adjustedTarget : summary.todaysTarget);
+  const isHoliday = dayRow ? !dayRow.isWorkingDay : false;
+
+  const excludeSet = new Set(excludeSaleIds || []);
+  let savedGpOnDate = 0;
+  for (const s of ledger.sales) {
+    if (s.date !== saleDate || excludeSet.has(s.id)) continue;
+    const comp = ledgerState.computedSalesById[s.id];
+    if (comp) {
+      savedGpOnDate = round2(savedGpOnDate + comp.grossProfit);
+    }
+  }
+
+  let runningGp = savedGpOnDate;
+  const rows: SaleDraftTargetCascadeRow[] = lines.map((line) => {
+    const remainingBeforeRow = round2(targetForDate - runningGp);
+    const effectiveRowGp = line.hasPriceEntry && Number.isFinite(line.grossProfit) ? round2(line.grossProfit) : 0;
+    if (line.hasPriceEntry) {
+      runningGp = round2(runningGp + effectiveRowGp);
+    }
+    const diff = round2(targetForDate - runningGp);
+    return {
+      hasPriceEntry: line.hasPriceEntry,
+      rowGrossProfit: effectiveRowGp,
+      cumulativeGpAfterRow: runningGp,
+      remainingBeforeRow,
+      remainingAfterRow: diff > 0.005 ? diff : 0,
+      surplusAfterRow: diff <= 0.005 ? round2(-diff) : 0,
+    };
+  });
+
+  return {
+    targetForDate,
+    isHoliday,
+    savedGpOnDate,
+    rows,
   };
 }
 
@@ -1282,7 +1392,7 @@ function groupNormalizedCreditRecords(items: NormalizedCreditItem[]): GroupedCre
       }
       itemIds.push(it.id);
 
-      const itSettledLater = round2(it.settlements.reduce((s, st) => s + st.amount, 0));
+      const itSettledLater = round2(it.settlements.reduce((s, st) => s + st.amount + (st.discount || 0), 0));
       totalAmount = round2(totalAmount + it.totalAmount);
       creditInitial = round2(creditInitial + it.creditInitial);
       settledLater = round2(settledLater + itSettledLater);
@@ -1409,15 +1519,23 @@ export function groupReceivablesByPartyDate(receivables: ReceivableRecord[]): Gr
 export function buildGroupSettlements(params: {
   group: GroupedCreditRecord;
   amount: number;
+  discount?: number;
   accountId: string;
   date: string;
   note?: string;
   nowIso?: string;
   idPrefix?: string;
 }): SettlementRecord[] {
-  const { group, amount, accountId, date, note, nowIso, idPrefix } = params;
-  let remaining = round2(Math.min(Math.max(0, amount), group.outstandingAmount));
-  if (remaining <= 0.005) return [];
+  const { group, amount, discount = 0, accountId, date, note, nowIso, idPrefix } = params;
+  const safeAmount = round2(Math.max(0, Number.isFinite(amount) ? amount : 0));
+  const safeDiscount =
+    group.kind === 'ar'
+      ? round2(Math.max(0, Number.isFinite(discount) ? discount : 0))
+      : 0;
+
+  let remCash = round2(Math.min(safeAmount, group.outstandingAmount));
+  let remDisc = round2(Math.min(safeDiscount, Math.max(0, group.outstandingAmount - remCash)));
+  if (remCash <= 0.005 && remDisc <= 0.005) return [];
 
   const createdAt = nowIso || new Date().toISOString();
   const baseId = idPrefix || `set_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -1425,21 +1543,25 @@ export function buildGroupSettlements(params: {
   const openItems = group.items.filter((it) => it.outstandingAmount > 0.005);
   const out: SettlementRecord[] = [];
 
-  for (let i = 0; i < openItems.length && remaining > 0.005; i++) {
+  for (let i = 0; i < openItems.length && (remCash > 0.005 || remDisc > 0.005); i++) {
     const it = openItems[i];
-    const pay = round2(Math.min(remaining, it.outstandingAmount));
-    if (pay <= 0.005) continue;
+    const payCash = round2(Math.min(remCash, it.outstandingAmount));
+    const roomAfterCash = round2(Math.max(0, it.outstandingAmount - payCash));
+    const payDisc = round2(Math.min(remDisc, roomAfterCash));
+    if (payCash <= 0.005 && payDisc <= 0.005) continue;
     out.push({
       id: openItems.length === 1 ? baseId : `${baseId}_${i + 1}`,
       kind: group.kind,
       referenceId: it.id,
       date,
-      amount: pay,
+      amount: payCash,
+      ...(payDisc > 0.005 ? { discount: payDisc } : {}),
       accountId,
       note: cleanNote,
       createdAt,
     });
-    remaining = round2(remaining - pay);
+    remCash = round2(remCash - payCash);
+    remDisc = round2(remDisc - payDisc);
   }
 
   return out;
@@ -1597,6 +1719,74 @@ export function allocateInvoicePayments(
     else p.otherMfs[ch] = round2(val);
   };
 
+  const totalPaymentSum = sumPaymentAllocation(totalPayment, otherMfsIds);
+  const isPartialOrOptional = totalPaymentSum < round2(grandTotal - 0.01);
+
+  if (isPartialOrOptional) {
+    if (totalPaymentSum <= 0.005) {
+      return results;
+    }
+
+    const allChannels: string[] = ['cash', 'bank', 'bkash', ...otherMfsIds, 'credit'];
+    const rowSums = items.map(() => 0);
+    for (let i = 0; i < items.length; i++) {
+      const rowTotal = round2(Math.max(0, items[i].totalPrice));
+      const isLast = i === items.length - 1;
+      for (const ch of allChannels) {
+        const targetChannelSum = ch === 'credit' ? round2(totalPayment.credit || 0) : getChannelVal(totalPayment, ch);
+        if (targetChannelSum <= 0.005) continue;
+        let alloc: number;
+        if (!isLast) {
+          alloc = round2((targetChannelSum * rowTotal) / grandTotal);
+        } else {
+          const allocatedSoFar = results
+            .slice(0, i)
+            .reduce((acc, r) => acc + (ch === 'credit' ? round2(r.credit || 0) : getChannelVal(r, ch)), 0);
+          alloc = round2(Math.max(0, targetChannelSum - allocatedSoFar));
+        }
+        const room = round2(Math.max(0, rowTotal - rowSums[i]));
+        alloc = Math.min(alloc, room);
+        if (ch === 'credit') results[i].credit = round2(alloc);
+        else setChannelVal(results[i], ch, alloc);
+        rowSums[i] = round2(rowSums[i] + alloc);
+      }
+    }
+
+    for (const ch of allChannels) {
+      const targetSum = ch === 'credit' ? round2(totalPayment.credit || 0) : getChannelVal(totalPayment, ch);
+      const actualSum = round2(
+        results.reduce((acc, r) => acc + (ch === 'credit' ? round2(r.credit || 0) : getChannelVal(r, ch)), 0)
+      );
+      let delta = round2(targetSum - actualSum);
+      if (Math.abs(delta) > 0.005) {
+        for (let i = items.length - 1; i >= 0 && Math.abs(delta) > 0.005; i--) {
+          const rowTotal = round2(Math.max(0, items[i].totalPrice));
+          const currVal = ch === 'credit' ? round2(results[i].credit || 0) : getChannelVal(results[i], ch);
+          if (delta > 0) {
+            const room = round2(Math.max(0, rowTotal - rowSums[i]));
+            const canAdd = Math.min(delta, room);
+            if (canAdd > 0) {
+              if (ch === 'credit') results[i].credit = round2(currVal + canAdd);
+              else setChannelVal(results[i], ch, round2(currVal + canAdd));
+              rowSums[i] = round2(rowSums[i] + canAdd);
+              delta = round2(delta - canAdd);
+            }
+          } else {
+            const canSub = Math.min(Math.abs(delta), currVal);
+            if (canSub > 0) {
+              if (ch === 'credit') results[i].credit = round2(currVal - canSub);
+              else setChannelVal(results[i], ch, round2(currVal - canSub));
+              rowSums[i] = round2(rowSums[i] - canSub);
+              delta = round2(delta + canSub);
+            }
+          }
+        }
+      }
+    }
+
+    return results;
+  }
+
   // Allocate cash/bank/MFS proportionally across lines (clamping each row so non-credit <= row total)
   for (let i = 0; i < items.length; i++) {
     const rowTotal = round2(Math.max(0, items[i].totalPrice));
@@ -1666,6 +1856,8 @@ export interface PartyTransactionRecord {
   outstandingAmount: number;
   dueDate?: string;
   status?: string;
+  supplySourceType?: SupplySourceType;
+  isNoPayable?: boolean;
 }
 
 export interface PartyProfileSummary {
@@ -1723,7 +1915,16 @@ export function buildPartyProfileSummary(
       .filter((st) => st.kind === 'ap' && st.referenceId === p.id)
       .reduce((acc, st) => acc + st.amount, 0);
     const paidTotal = round2(paidNow + settledLater);
-    const outstanding = round2(Math.max(0, p.totalPrice - paidTotal));
+    const resolvedSourceType: SupplySourceType =
+      p.supplySourceType || savedMatch?.sourceType || 'vendor';
+    const initialCredit = round2(p.payments.credit || 0);
+    const isFactoryNoPayable =
+      resolvedSourceType === 'factory' &&
+      round2(paidNow + initialCredit) < round2(p.totalPrice - 0.005);
+    const outstanding =
+      resolvedSourceType === 'factory'
+        ? round2(Math.max(0, initialCredit - settledLater))
+        : round2(Math.max(0, p.totalPrice - paidTotal));
     records.push({
       id: `pur-${p.id}`,
       date: p.date,
@@ -1735,6 +1936,8 @@ export function buildPartyProfileSummary(
       settledAmount: paidTotal,
       outstandingAmount: outstanding,
       dueDate: p.expectedPaymentDate,
+      supplySourceType: resolvedSourceType,
+      ...(isFactoryNoPayable && outstanding <= 0.005 ? { isNoPayable: true } : {}),
     });
   }
 
@@ -1754,7 +1957,7 @@ export function buildPartyProfileSummary(
     const recNow = sumPaymentCashMethods(s.payments, mfsIds);
     const settledLater = ledger.settlements
       .filter((st) => st.kind === 'ar' && st.referenceId === s.id)
-      .reduce((acc, st) => acc + st.amount, 0);
+      .reduce((acc, st) => acc + st.amount + (st.discount || 0), 0);
     const recTotal = round2(recNow + settledLater);
     const outstanding = round2(Math.max(0, s.totalPrice - recTotal));
     records.push({
@@ -1844,6 +2047,7 @@ export interface PartyLedgerEntry {
   accountIds?: string[];
   note?: string;
   amount: number;
+  discount?: number;
   runningBalance: number;
 }
 
@@ -1896,10 +2100,12 @@ export function buildPartyLedgerStatement(
   type BillBucket = {
     date: string;
     totalAmount: number;
+    goodsValue: number;
     paidNow: number;
     productNames: string[];
     notes: string[];
     accountIds: string[];
+    isFactoryOptional?: boolean;
   };
   const billByDate = new Map<string, BillBucket>();
 
@@ -1938,11 +2144,20 @@ export function buildPartyLedgerStatement(
       }
       const prodName = productMap.get(p.productId)?.name || 'Item';
       const paidNow = sumPaymentCashMethods(p.payments, mfsIds);
+      const creditAmt = round2(p.payments.credit || 0);
+      const resolvedSource: SupplySourceType =
+        p.supplySourceType || savedMatch?.sourceType || 'vendor';
+      const allocatedBill =
+        resolvedSource === 'factory' ? round2(paidNow + creditAmt) : p.totalPrice;
+      const isOptionalRow =
+        resolvedSource === 'factory' && allocatedBill < round2(p.totalPrice - 0.005);
+
       let bucket = billByDate.get(p.date);
       if (!bucket) {
         bucket = {
           date: p.date,
           totalAmount: 0,
+          goodsValue: 0,
           paidNow: 0,
           productNames: [],
           notes: [],
@@ -1950,8 +2165,10 @@ export function buildPartyLedgerStatement(
         };
         billByDate.set(p.date, bucket);
       }
-      bucket.totalAmount = round2(bucket.totalAmount + p.totalPrice);
+      bucket.totalAmount = round2(bucket.totalAmount + allocatedBill);
+      bucket.goodsValue = round2(bucket.goodsValue + p.totalPrice);
       bucket.paidNow = round2(bucket.paidNow + paidNow);
+      if (isOptionalRow) bucket.isFactoryOptional = true;
       if (!bucket.productNames.includes(prodName)) bucket.productNames.push(prodName);
       const cleanNote = p.note?.trim();
       if (cleanNote && !bucket.notes.includes(cleanNote)) bucket.notes.push(cleanNote);
@@ -1977,6 +2194,7 @@ export function buildPartyLedgerStatement(
         bucket = {
           date: s.date,
           totalAmount: 0,
+          goodsValue: 0,
           paidNow: 0,
           productNames: [],
           notes: [],
@@ -1985,6 +2203,7 @@ export function buildPartyLedgerStatement(
         billByDate.set(s.date, bucket);
       }
       bucket.totalAmount = round2(bucket.totalAmount + s.totalPrice);
+      bucket.goodsValue = round2(bucket.goodsValue + s.totalPrice);
       bucket.paidNow = round2(bucket.paidNow + recNow);
       if (!bucket.productNames.includes(prodName)) bucket.productNames.push(prodName);
       const cleanNote = s.note?.trim();
@@ -1999,13 +2218,19 @@ export function buildPartyLedgerStatement(
   for (const [date, bucket] of billByDate.entries()) {
     const invoiceNumber = findInvoiceNumber(date);
     const productSummary = bucket.productNames.join(', ');
+    const baseNote = bucket.notes.join('; ');
+    const factoryNote =
+      bucket.isFactoryOptional && bucket.goodsValue > bucket.totalAmount + 0.005
+        ? `Factory supply goods ৳${round2(bucket.goodsValue).toLocaleString('en-US')} (optional payment/payable)`
+        : '';
+    const combinedNote = [baseNote, factoryNote].filter(Boolean).join(' · ') || undefined;
     rawEntries.push({
       id: `bill-${date}`,
       date,
       entryType: 'charge',
       invoiceNumber,
       productSummary,
-      note: bucket.notes.join('; ') || undefined,
+      note: combinedNote,
       amount: bucket.totalAmount,
       sortOrder: 0,
     });
@@ -2027,7 +2252,7 @@ export function buildPartyLedgerStatement(
   const settleKind = role === 'supplier' ? 'ap' : 'ar';
   const settleBuckets = new Map<
     string,
-    { date: string; accountId: string; note?: string; createdAt: string; amount: number }
+    { date: string; accountId: string; note?: string; createdAt: string; amount: number; discount: number }
   >();
   for (const st of ledger.settlements) {
     if (st.kind !== settleKind || !partyTxIds.has(st.referenceId)) continue;
@@ -2035,6 +2260,7 @@ export function buildPartyLedgerStatement(
     const existing = settleBuckets.get(key);
     if (existing) {
       existing.amount = round2(existing.amount + st.amount);
+      existing.discount = round2(existing.discount + (st.discount || 0));
     } else {
       settleBuckets.set(key, {
         date: st.date,
@@ -2042,6 +2268,7 @@ export function buildPartyLedgerStatement(
         note: st.note?.trim() || undefined,
         createdAt: st.createdAt || st.id,
         amount: round2(st.amount),
+        discount: round2(st.discount || 0),
       });
     }
   }
@@ -2057,6 +2284,7 @@ export function buildPartyLedgerStatement(
       accountIds: [st.accountId],
       note: st.note,
       amount: st.amount,
+      ...(st.discount > 0.005 ? { discount: st.discount } : {}),
       sortOrder: 2,
     });
   }
@@ -2073,8 +2301,9 @@ export function buildPartyLedgerStatement(
       totalBilled = round2(totalBilled + rest.amount);
       running = round2(running + rest.amount);
     } else {
-      totalSettled = round2(totalSettled + rest.amount);
-      running = round2(Math.max(0, running - rest.amount));
+      const settledWithDisc = round2(rest.amount + (rest.discount || 0));
+      totalSettled = round2(totalSettled + settledWithDisc);
+      running = round2(Math.max(0, running - settledWithDisc));
     }
     return {
       ...rest,

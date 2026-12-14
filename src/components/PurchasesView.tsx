@@ -608,10 +608,12 @@ export const PurchasesView: React.FC<Props> = ({
       targetExpectedDate = edit.payments.expectedDate;
     } else {
       const curAlloc = emptyPaymentAllocation(mfsAccounts);
+      let existingCredit = 0;
       for (const r of rows) {
         curAlloc.cash = round2(curAlloc.cash + (r.payments.cash || 0));
         curAlloc.bank = round2(curAlloc.bank + (r.payments.bank || 0));
         curAlloc.bkash = round2(curAlloc.bkash + (r.payments.bkash || 0));
+        existingCredit = round2(existingCredit + (r.payments.credit || 0));
         for (const mId of otherMfsIds) {
           curAlloc.otherMfs[mId] = round2(
             (curAlloc.otherMfs[mId] || 0) + (r.payments.otherMfs?.[mId] || 0)
@@ -624,7 +626,36 @@ export const PurchasesView: React.FC<Props> = ({
           curAlloc.bkash +
           Object.values(curAlloc.otherMfs).reduce((s, v) => s + v, 0)
       );
-      if (immediate <= newGrandTotal + 0.001) {
+      if (resolvedSource === 'factory') {
+        if (immediate + existingCredit <= newGrandTotal + 0.001) {
+          curAlloc.credit = existingCredit;
+        } else if (immediate <= newGrandTotal + 0.001) {
+          curAlloc.credit = Math.max(0, round2(newGrandTotal - immediate));
+        } else if (immediate > 0) {
+          const ratio = newGrandTotal / immediate;
+          curAlloc.cash = round2(curAlloc.cash * ratio);
+          curAlloc.bank = round2(curAlloc.bank * ratio);
+          curAlloc.bkash = round2(curAlloc.bkash * ratio);
+          for (const mId of otherMfsIds) {
+            curAlloc.otherMfs[mId] = round2((curAlloc.otherMfs[mId] || 0) * ratio);
+          }
+          const scaledImm = round2(
+            curAlloc.cash +
+              curAlloc.bank +
+              curAlloc.bkash +
+              Object.values(curAlloc.otherMfs).reduce((s, v) => s + v, 0)
+          );
+          const diff = round2(newGrandTotal - scaledImm);
+          if (Math.abs(diff) > 0) {
+            if (curAlloc.cash > 0) curAlloc.cash = round2(curAlloc.cash + diff);
+            else if (curAlloc.bank > 0) curAlloc.bank = round2(curAlloc.bank + diff);
+            else curAlloc.bkash = round2(curAlloc.bkash + diff);
+          }
+          curAlloc.credit = 0;
+        } else {
+          curAlloc.credit = 0;
+        }
+      } else if (immediate <= newGrandTotal + 0.001) {
         curAlloc.credit = Math.max(0, round2(newGrandTotal - immediate));
       } else if (immediate > 0) {
         const ratio = newGrandTotal / immediate;
@@ -1396,7 +1427,22 @@ export const PurchasesView: React.FC<Props> = ({
     }
 
     const allocated = sumPaymentAllocation(payments, otherMfsIds);
-    if (Math.abs(allocated - grandTotal) > 0.01) {
+    if (supplySourceType === 'factory') {
+      if (allocated > grandTotal + 0.01) {
+        reportError({
+          fieldId: 'pur-payments-section',
+          message:
+            lang === 'bn'
+              ? 'পরিশোধিত ও বকেয়ার যোগফল পণ্যের মোট মূল্যের বেশি হতে পারবে না।'
+              : 'Payment and payable total cannot exceed the total goods price.',
+          suggestion:
+            lang === 'bn'
+              ? 'পেমেন্ট বা বকেয়ার পরিমাণ কমিয়ে পণ্যের মূল্যের মধ্যে রাখুন অথবা শূন্য (০) রাখুন।'
+              : 'Reduce payment/payable to fit within total goods price, or leave at 0 (optional for factory).',
+        });
+        return;
+      }
+    } else if (Math.abs(allocated - grandTotal) > 0.01) {
       reportError({
         fieldId: 'pur-payments-section',
         message: t('allocationMismatch', lang),
@@ -2340,6 +2386,7 @@ export const PurchasesView: React.FC<Props> = ({
             lang={lang}
             availableBalances={availableBalances}
             onWarningChange={(w) => setFieldWarning('payments', w)}
+            optional={supplySourceType === 'factory'}
           />
 
           {payments.credit > 0 && (
@@ -2613,7 +2660,18 @@ export const PurchasesView: React.FC<Props> = ({
                         {formatBDT(p.totalPrice, lang)}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-num">
-                        {p.payments.credit > 0 ? formatBDT(p.payments.credit, lang) : '—'}
+                        {p.payments.credit > 0 ? (
+                          formatBDT(p.payments.credit, lang)
+                        ) : (p.supplySourceType ||
+                            knownSourceTypeMap.get(p.supplierName.trim().toLowerCase())) ===
+                            'factory' &&
+                          sumPaymentAllocation(p.payments, otherMfsIds) < p.totalPrice - 0.01 ? (
+                          <span className="text-xs font-medium text-purple-700">
+                            {lang === 'bn' ? 'ঐচ্ছিক (নেই)' : 'Optional (None)'}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <button

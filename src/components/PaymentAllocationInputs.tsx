@@ -28,6 +28,7 @@ interface Props {
   lang: Language;
   availableBalances?: AccountBalances;
   onWarningChange?: (hasWarning: boolean) => void;
+  optional?: boolean;
 }
 
 export const PaymentAllocationInputs: React.FC<Props> = ({
@@ -47,6 +48,7 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
   lang,
   availableBalances,
   onWarningChange,
+  optional = false,
 }) => {
   const uid = useId();
   const [fieldWarnings, setFieldWarnings] = useState<Record<string, boolean>>({});
@@ -132,6 +134,16 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
     onChange(next);
   };
 
+  const clearAllAllocation = () => {
+    onChange({
+      cash: 0,
+      bank: 0,
+      bkash: 0,
+      otherMfs: Object.fromEntries(otherMfsIds.map((mId) => [mId, 0])),
+      credit: 0,
+    });
+  };
+
   const renderBalanceHint = (accountId: string) => {
     if (!availableBalances) return null;
     const avail = round2(getAccountBalance(availableBalances, accountId));
@@ -169,9 +181,31 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-semibold text-[var(--text-primary)]">
-          {lang === 'bn' ? 'পেমেন্ট বিভাজন' : 'Payment Allocation'}
+          {optional
+            ? lang === 'bn'
+              ? 'পেমেন্ট ও বকেয়া বিভাজন (ঐচ্ছিক)'
+              : 'Payment & Payable (Optional for Factory)'
+            : lang === 'bn'
+            ? 'পেমেন্ট বিভাজন'
+            : 'Payment Allocation'}
         </span>
         <div className="flex flex-wrap items-center gap-2">
+          {optional && (
+            <button
+              type="button"
+              data-testid="payment-optional-none-btn"
+              onClick={clearAllAllocation}
+              className={`min-h-[42px] px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg border-2 inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                allocated <= 0.005
+                  ? 'border-purple-600 bg-purple-100 text-purple-950 shadow-sm'
+                  : 'border-purple-300 bg-white hover:bg-purple-50 text-purple-800'
+              }`}
+            >
+              <span>
+                {lang === 'bn' ? 'পেমেন্ট ও বাকি নেই' : 'No Payment / Payable'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => fillRemainderTo('cash')}
@@ -338,7 +372,29 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
           {' / '}
           <span className="font-mono-num">{formatBDT(totalAmount, lang)}</span>
         </span>
-        {Math.abs(diff) <= 0.01 ? (
+        {optional ? (
+          diff < -0.01 ? (
+            <span className="font-semibold text-red-700">
+              {lang === 'bn' ? 'অতিরিক্ত' : 'Exceeds goods price by'}: {formatBDT(Math.abs(diff), lang)}
+            </span>
+          ) : allocated <= 0.005 ? (
+            <span data-testid="payment-optional-status" className="font-medium text-purple-800">
+              {lang === 'bn'
+                ? 'ঐচ্ছিক — কোনো পেমেন্ট বা বকেয়া রেকর্ড হবে না'
+                : 'Optional — No payment or payable recorded'}
+            </span>
+          ) : Math.abs(diff) <= 0.01 ? (
+            <span className="font-medium text-emerald-700">
+              {lang === 'bn' ? 'সঠিক মিল রয়েছে' : 'Matched'}
+            </span>
+          ) : (
+            <span data-testid="payment-optional-status" className="font-medium text-[var(--text-secondary)]">
+              {lang === 'bn'
+                ? `আংশিক বিভাজন · বাকি ${formatBDT(diff, lang)}-এ কোনো বকেয়া নেই`
+                : `Partial · Remaining ${formatBDT(diff, lang)} without payable`}
+            </span>
+          )
+        ) : Math.abs(diff) <= 0.01 ? (
           <span className="font-medium text-emerald-700">
             {lang === 'bn' ? 'সঠিক মিল রয়েছে' : 'Matched'}
           </span>

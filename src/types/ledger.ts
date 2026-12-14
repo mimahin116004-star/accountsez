@@ -153,6 +153,7 @@ export interface SaleTransaction {
   productId: string;
   quantity: number;
   totalPrice: number;
+  discount?: number;
   payments: PaymentAllocation;
   expectedCollectionDate?: string;
   variableCost?: number;
@@ -191,6 +192,7 @@ export interface SettlementRecord {
   referenceId: string; // Purchase ID, Sale ID, or Expense ID
   date: string;
   amount: number;
+  discount?: number;
   accountId: string; // 'cash' | 'bank' | 'bkash' | mfsId
   note?: string;
   createdAt: string;
@@ -317,6 +319,9 @@ export interface BusinessProfile {
   initialMonthKey: string;
   customHolidays: Record<string, string[]>; // monthKey -> YYYY-MM-DD[]
   removedDefaultHolidays: Record<string, string[]>; // monthKey -> YYYY-MM-DD[]
+  monthlyTargetProfit?: number;
+  businessOpenTime?: string; // HH:MM (24h, Asia/Dhaka)
+  businessCloseTime?: string; // HH:MM (24h, Asia/Dhaka)
   expenseCategories: ExpenseCategory[];
   dismissedOutOfStockIds?: string[];
 }

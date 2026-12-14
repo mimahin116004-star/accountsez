@@ -1182,3 +1182,290 @@ test('buildPartyLedgerStatement computes 3 summary totals and 4-column running b
   assert.equal(arStmt.entries[0].invoiceNumber, 'INV-S-0001');
   assert.equal(arStmt.entries[1].runningBalance, 0);
 });
+
+import { computeSaleDraftDailyTargetCascade } from './accounting.ts';
+
+test('Monthly Target Profit combines with monthly fixed expense and persists across months', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-08';
+  ledger.profile.monthlyTargetProfit = 13000;
+  // Rent of 13,000 in 2026-08 -> totalMonthlyTargetPool = 26,000; Aug 2026 has 27 working days (31 - 4 Fridays) -> 962.96
+  // Next month 2026-09 with 0 fixed expenses still carries monthlyTargetProfit = 13,000 -> Sep 2026 has 26 working days -> 500/day
+  ledger.expenses = [
+    {
+      id: 'exp-1',
+      categoryId: 'rent',
+      categoryName: 'Rent',
+      monthKey: '2026-08',
+      date: '2026-08-01',
+      totalAmount: 13000,
+      payments: { cash: 0, bank: 0, bkash: 0, otherMfs: {}, credit: 13000 },
+      createdAt: '2026-08-01T09:00:00Z',
+      updatedAt: '2026-08-01T09:00:00Z',
+    },
+  ];
+  ledger.openingInventory = [
+    { id: 'oi-1', productId: 'p1', monthKey: '2026-08', quantity: 50, totalCost: 5000, date: '2026-08-01' },
+  ];
+  ledger.products = [
+    { id: 'p1', name: 'Rice', unit: 'KG', createdAt: '2026-08-01T08:00:00Z' },
+  ];
+  ledger.sales = [
+    {
+      id: 's-sep',
+      customerName: 'Rahim',
+      date: '2026-09-02',
+      productId: 'p1',
+      quantity: 1,
+      totalPrice: 120,
+      payments: { cash: 120, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-09-02T10:00:00Z',
+      updatedAt: '2026-09-02T10:00:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-09-02');
+  const augTarget = state.months['2026-08'].dailyTarget;
+  assert.equal(augTarget.monthlyFixedOperatingCosts, 13000);
+  assert.equal(augTarget.monthlyTargetProfit, 13000);
+  assert.equal(augTarget.totalMonthlyTargetPool, 26000);
+  assert.equal(augTarget.baseDailyTarget, Math.round((26000 / augTarget.totalWorkingDays) * 100) / 100);
+
+  const sepTarget = state.months['2026-09'].dailyTarget;
+  assert.equal(sepTarget.monthlyFixedOperatingCosts, 0);
+  assert.equal(sepTarget.monthlyTargetProfit, 13000);
+  assert.equal(sepTarget.totalMonthlyTargetPool, 13000);
+  assert.equal(sepTarget.totalWorkingDays, 26); // Sep 2026: 30 days, 4 Fridays
+  assert.equal(sepTarget.baseDailyTarget, 500);
+});
+
+test('computeSaleDraftDailyTargetCascade reduces remaining target cumulatively only when sales occur', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-09';
+  ledger.profile.monthlyTargetProfit = 26000; // Sep 2026 = 26 working days -> 1000/day base target
+  ledger.products = [
+    { id: 'p1', name: 'Item A', unit: 'Piece', createdAt: '2026-09-01T08:00:00Z' },
+  ];
+  ledger.openingInventory = [
+    { id: 'oi-1', productId: 'p1', monthKey: '2026-09', quantity: 100, totalCost: 10000, date: '2026-09-01' },
+  ]; // avgCost = 100
+  // Existing sale on 2026-09-01 earned 300 GP (sold 2 @ net 500 -> GP 300)
+  ledger.sales = [
+    {
+      id: 'sal-existing',
+      customerName: 'Karim',
+      date: '2026-09-01',
+      productId: 'p1',
+      quantity: 2,
+      totalPrice: 500,
+      payments: { cash: 500, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-09-01T09:00:00Z',
+      updatedAt: '2026-09-01T09:00:00Z',
+    },
+  ];
+  const state = recomputeLedgerState(ledger, '2026-09-02');
+
+  // 1) On 2026-09-01 with existing 300 GP: target = 1000 -> start remaining = 700
+  // Row 0: GP 400 -> remainingAfterRow = 300 (red)
+  // Row 1 (no price entered yet!): must NOT reduce target -> remainingAfterRow stays 300
+  // Row 2: GP 450 -> surplusAfterRow = 150 (green)
+  const cascadeWithPrior = computeSaleDraftDailyTargetCascade({
+    ledger,
+    ledgerState: state,
+    saleDate: '2026-09-01',
+    lines: [
+      { hasPriceEntry: true, grossProfit: 400 },
+      { hasPriceEntry: false, grossProfit: -100 },
+      { hasPriceEntry: true, grossProfit: 450 },
+    ],
+  });
+  assert.equal(cascadeWithPrior.targetForDate, 1000);
+  assert.equal(cascadeWithPrior.savedGpOnDate, 300);
+  assert.equal(cascadeWithPrior.rows[0].remainingAfterRow, 300);
+  assert.equal(cascadeWithPrior.rows[0].surplusAfterRow, 0);
+  assert.equal(cascadeWithPrior.rows[1].remainingAfterRow, 300);
+  assert.equal(cascadeWithPrior.rows[2].remainingAfterRow, 0);
+  assert.equal(cascadeWithPrior.rows[2].surplusAfterRow, 150);
+
+  // 2) Editing `sal-existing` excludes its own 300 GP so it doesn't double-count
+  const cascadeEdit = computeSaleDraftDailyTargetCascade({
+    ledger,
+    ledgerState: state,
+    saleDate: '2026-09-01',
+    excludeSaleIds: ['sal-existing'],
+    lines: [{ hasPriceEntry: true, grossProfit: 300 }],
+  });
+  assert.equal(cascadeEdit.savedGpOnDate, 0);
+  assert.equal(cascadeEdit.rows[0].remainingAfterRow, 700);
+
+  // 3) Date with no sales yet (2026-09-02): prior missed target adds deficit (1000 + 700/25 = 1028),
+  //    and with no draft prices entered yet, target stays completely unreduced
+  const cascadeNoSale = computeSaleDraftDailyTargetCascade({
+    ledger,
+    ledgerState: state,
+    saleDate: '2026-09-02',
+    lines: [{ hasPriceEntry: false, grossProfit: 0 }],
+  });
+  assert.equal(cascadeNoSale.savedGpOnDate, 0);
+  assert.equal(cascadeNoSale.rows[0].remainingAfterRow, cascadeNoSale.targetForDate);
+});
+
+test('AR collection discount settles receivable and reduces accrualNetProfit without inflating Cash', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-10';
+  ledger.products = [{ id: 'p1', name: 'Oil', unit: 'Piece', createdAt: '2026-10-01T08:00:00Z' }];
+  ledger.openingInventory = [
+    { id: 'oi-1', productId: 'p1', monthKey: '2026-10', quantity: 10, totalCost: 1000, date: '2026-10-01' },
+  ];
+  // Sale with gross 1700 - 200 sale discount = 1500 net totalPrice, 500 cash + 1000 AR
+  ledger.sales = [
+    {
+      id: 'sal-1',
+      customerName: 'Nadia Store',
+      date: '2026-10-02',
+      productId: 'p1',
+      quantity: 5,
+      totalPrice: 1500,
+      discount: 200,
+      payments: { cash: 500, bank: 0, bkash: 0, otherMfs: {}, credit: 1000 },
+      createdAt: '2026-10-02T10:00:00Z',
+      updatedAt: '2026-10-02T10:00:00Z',
+    },
+  ];
+  const beforeSettle = recomputeLedgerState(ledger, '2026-10-05');
+  const grouped = groupReceivablesByPartyDate(beforeSettle.receivables);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].outstandingAmount, 1000);
+
+  // Collect 920 cash + 80 discount on 2026-10-05 -> full 1000 settled
+  const settlements = buildGroupSettlements({
+    group: grouped[0],
+    amount: 920,
+    discount: 80,
+    accountId: 'cash',
+    date: '2026-10-05',
+    idPrefix: 'set-ar-1',
+  });
+  assert.equal(settlements.length, 1);
+  assert.equal(settlements[0].amount, 920);
+  assert.equal(settlements[0].discount, 80);
+
+  ledger.settlements = settlements;
+  const afterSettle = recomputeLedgerState(ledger, '2026-10-05');
+  assert.equal(afterSettle.receivables[0].outstandingAmount, 0);
+  assert.equal(afterSettle.receivables[0].status, 'Received');
+  // Cash = 500 immediate + 920 AR cash collection = 1420 (NOT 1500!)
+  assert.equal(afterSettle.months['2026-10'].closingBalances.cash, 1420);
+  // Gross profit = 1500 - 500 COGS = 1000; AR collection discount = 80; Net Profit = 920
+  assert.equal(afterSettle.months['2026-10'].grossProfit, 1000);
+  assert.equal(afterSettle.months['2026-10'].arCollectionDiscounts, 80);
+  assert.equal(afterSettle.months['2026-10'].accrualNetProfit, 920);
+
+  const stmt = buildPartyLedgerStatement(ledger, 'customer', 'Nadia Store');
+  assert.equal(stmt.totalBilled, 1500);
+  assert.equal(stmt.totalSettled, 1500);
+  assert.equal(stmt.netDue, 0);
+});
+
+test('Factory-sourced purchase allows goods price with zero payment and zero payable without creating debt or cash outflow', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-10';
+  ledger.openingBalances = { monthKey: '2026-10', cash: 10000, bank: 0, bkash: 0, otherMfs: {} };
+  ledger.products = [{ id: 'p1', name: 'Cotton Yarn', unit: 'KG', createdAt: '2026-10-01T08:00:00Z' }];
+  ledger.purchases = [
+    {
+      id: 'pur-fac-1',
+      supplierName: 'Dhaka Textile Mill',
+      supplySourceType: 'factory',
+      date: '2026-10-03',
+      productId: 'p1',
+      quantity: 50,
+      totalPrice: 5000,
+      payments: { cash: 0, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-10-03T10:00:00Z',
+      updatedAt: '2026-10-03T10:00:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-10-10');
+  // Inventory valuation & avg cost MUST include the factory goods price
+  assert.equal(state.currentStockByProduct.p1.quantity, 50);
+  assert.equal(state.currentStockByProduct.p1.totalValue, 5000);
+  assert.equal(state.currentStockByProduct.p1.avgCost, 100);
+  // Cash & AP MUST remain untouched when no payment or payable was recorded
+  assert.equal(state.months['2026-10'].closingBalances.cash, 10000);
+  assert.equal(state.months['2026-10'].operatingCashPayments, 0);
+  assert.equal(state.payables.length, 0);
+  assert.equal(state.payablesSummary.totalOutstanding, 0);
+
+  const profile = buildPartyProfileSummary(ledger, state, 'supplier', 'Dhaka Textile Mill');
+  assert.equal(profile.totalPurchases, 5000);
+  assert.equal(profile.outstandingPayable, 0);
+  const purRecord = profile.records.find((r) => r.kind === 'purchase');
+  assert.ok(purRecord);
+  assert.equal(purRecord.outstandingAmount, 0);
+  assert.equal(purRecord.isNoPayable, true);
+
+  const stmt = buildPartyLedgerStatement(ledger, 'supplier', 'Dhaka Textile Mill');
+  assert.equal(stmt.totalBilled, 0);
+  assert.equal(stmt.totalSettled, 0);
+  assert.equal(stmt.netDue, 0);
+});
+
+test('Factory-sourced purchase with partial payment and partial payable tracks exact AP without inflating paid amount', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-10';
+  ledger.openingBalances = { monthKey: '2026-10', cash: 10000, bank: 0, bkash: 0, otherMfs: {} };
+  ledger.products = [{ id: 'p1', name: 'Denim Fabric', unit: 'Meter', createdAt: '2026-10-01T08:00:00Z' }];
+  ledger.purchases = [
+    {
+      id: 'pur-fac-partial',
+      supplierName: 'Padma Spinning',
+      supplySourceType: 'factory',
+      date: '2026-10-04',
+      productId: 'p1',
+      quantity: 100,
+      totalPrice: 10000,
+      payments: { cash: 2000, bank: 0, bkash: 0, otherMfs: {}, credit: 3000 },
+      createdAt: '2026-10-04T10:00:00Z',
+      updatedAt: '2026-10-04T10:00:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-10-10');
+  assert.equal(state.months['2026-10'].closingBalances.cash, 8000);
+  assert.equal(state.payables.length, 1);
+  assert.equal(state.payables[0].amountAlreadyPaid, 2000);
+  assert.equal(state.payables[0].outstandingAmount, 3000);
+
+  const stmt = buildPartyLedgerStatement(ledger, 'supplier', 'Padma Spinning');
+  assert.equal(stmt.totalBilled, 5000);
+  assert.equal(stmt.totalSettled, 2000);
+  assert.equal(stmt.netDue, 3000);
+});
+
+test('allocateInvoicePayments preserves zero and partial allocations without forcing credit on multi-line factory orders', () => {
+  const mfsIds = ['nagad'];
+  const items = [{ totalPrice: 400 }, { totalPrice: 800 }];
+
+  const zeroAlloc = allocateInvoicePayments(
+    items,
+    { cash: 0, bank: 0, bkash: 0, otherMfs: { nagad: 0 }, credit: 0 },
+    mfsIds
+  );
+  assert.equal(zeroAlloc.length, 2);
+  assert.equal(sumPaymentAllocation(zeroAlloc[0], mfsIds), 0);
+  assert.equal(sumPaymentAllocation(zeroAlloc[1], mfsIds), 0);
+
+  const partialAlloc = allocateInvoicePayments(
+    items,
+    { cash: 300, bank: 0, bkash: 0, otherMfs: { nagad: 0 }, credit: 150 },
+    mfsIds
+  );
+  assert.equal(partialAlloc[0].cash, 100);
+  assert.equal(partialAlloc[0].credit, 50);
+  assert.equal(partialAlloc[1].cash, 200);
+  assert.equal(partialAlloc[1].credit, 100);
+});
+
+

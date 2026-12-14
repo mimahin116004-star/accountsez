@@ -64,6 +64,12 @@ import {
 import { t } from '../utils/i18n';
 import { processImageUpload } from '../utils/imageAssets';
 import {
+  DEFAULT_BUSINESS_CLOSE_TIME,
+  DEFAULT_BUSINESS_OPEN_TIME,
+  formatTime12h,
+  normalizeTimeHHMM,
+} from '../utils/operationHours';
+import {
   PRESET_GRADIENT_OPTIONS,
   SOLID_THEME_OPTIONS,
   buildCustomThemeFromSwatches,
@@ -131,6 +137,12 @@ export const SettingsView: React.FC<Props> = ({
   const [email, setEmail] = useState(ledger.profile.email || '');
   const [address, setAddress] = useState(() =>
     lang === 'bn' ? ledger.profile.addressBn || '' : ledger.profile.address || ''
+  );
+  const [businessOpenTime, setBusinessOpenTime] = useState(() =>
+    normalizeTimeHHMM(ledger.profile.businessOpenTime, DEFAULT_BUSINESS_OPEN_TIME)
+  );
+  const [businessCloseTime, setBusinessCloseTime] = useState(() =>
+    normalizeTimeHHMM(ledger.profile.businessCloseTime, DEFAULT_BUSINESS_CLOSE_TIME)
   );
   const [language, setLanguage] = useState<Language>(ledger.profile.language);
   const [theme, setTheme] = useState<ThemeId>(ledger.profile.theme);
@@ -266,6 +278,12 @@ export const SettingsView: React.FC<Props> = ({
     );
     setEmail(ledger.profile.email || '');
     setAddress(lang === 'bn' ? ledger.profile.addressBn || '' : ledger.profile.address || '');
+    setBusinessOpenTime(
+      normalizeTimeHHMM(ledger.profile.businessOpenTime, DEFAULT_BUSINESS_OPEN_TIME)
+    );
+    setBusinessCloseTime(
+      normalizeTimeHHMM(ledger.profile.businessCloseTime, DEFAULT_BUSINESS_CLOSE_TIME)
+    );
     setLogoPngDataUrl(ledger.profile.logoPngDataUrl);
     setSignaturePngDataUrl(ledger.profile.signaturePngDataUrl);
     setCustomPairs(ledger.profile.customBilingualPairs || []);
@@ -280,6 +298,8 @@ export const SettingsView: React.FC<Props> = ({
     ledger.profile.email,
     ledger.profile.address,
     ledger.profile.addressBn,
+    ledger.profile.businessOpenTime,
+    ledger.profile.businessCloseTime,
     ledger.profile.logoPngDataUrl,
     ledger.profile.signaturePngDataUrl,
     ledger.profile.customBilingualPairs,
@@ -569,6 +589,21 @@ export const SettingsView: React.FC<Props> = ({
       return;
     }
 
+    if (!businessOpenTime || !businessCloseTime || businessOpenTime === businessCloseTime) {
+      reportProfileError({
+        fieldId: 'settings-close-time',
+        message:
+          lang === 'bn'
+            ? 'ব্যবসা খোলা ও বন্ধের সময় আলাদা হতে হবে।'
+            : 'Business opening and closing times must be different.',
+        suggestion:
+          lang === 'bn'
+            ? 'দৈনিক কার্যসময় (যেমন: সকাল ৯:০০ থেকে রাত ১০:০০) নির্ধারণ করুন।'
+            : 'Choose distinct open and close times (e.g. 9:00 AM to 10:00 PM).',
+      });
+      return;
+    }
+
     const nextBizNameEn =
       lang === 'en' ? cleanBiz : ledger.profile.businessName.trim() || cleanBiz;
     const nextBizNameBn =
@@ -604,6 +639,8 @@ export const SettingsView: React.FC<Props> = ({
       email: cleanEmail || undefined,
       address: nextAddressEn,
       addressBn: nextAddressBn,
+      businessOpenTime,
+      businessCloseTime,
       logoPngDataUrl: logoPngDataUrl || undefined,
       signaturePngDataUrl: signaturePngDataUrl || undefined,
       customBilingualPairs: customPairs.length > 0 ? customPairs : undefined,
@@ -1467,6 +1504,59 @@ export const SettingsView: React.FC<Props> = ({
               <Plus className="w-3.5 h-3.5" />
               <span>{lang === 'bn' ? 'যোগ' : 'Add'}</span>
             </button>
+          </div>
+        </div>
+
+        {/* Business Operation Hours */}
+        <div className="pt-4 border-t border-[var(--border-hairline)] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="block text-xs font-medium text-[var(--text-secondary)]">
+                {t('businessOperationHours', lang)}
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {lang === 'bn'
+                  ? 'বন্ধের শেষ ৩ ঘণ্টায় শীর্ষ বিজ্ঞপ্তিতে বাকি লক্ষ্য মুনাফা দেখাবে।'
+                  : 'Used to trigger the last-3-hours remaining profit target notification.'}
+              </span>
+            </div>
+            <span className="text-xs font-semibold text-[var(--accent-ink)]">
+              {formatTime12h(businessOpenTime, lang)} – {formatTime12h(businessCloseTime, lang)}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
+            <div>
+              <label htmlFor="settings-open-time" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                {t('openTime', lang)}
+              </label>
+              <input
+                id="settings-open-time"
+                data-testid="settings-open-time"
+                type="time"
+                value={businessOpenTime}
+                onChange={(e) => {
+                  setBusinessOpenTime(e.target.value);
+                  markProfileDirty();
+                }}
+                className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('settings-open-time', profileError?.fieldId)}`}
+              />
+            </div>
+            <div>
+              <label htmlFor="settings-close-time" className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                {t('closeTime', lang)}
+              </label>
+              <input
+                id="settings-close-time"
+                data-testid="settings-close-time"
+                type="time"
+                value={businessCloseTime}
+                onChange={(e) => {
+                  setBusinessCloseTime(e.target.value);
+                  markProfileDirty();
+                }}
+                className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] text-sm font-mono-num ${fieldHighlightClass('settings-close-time', profileError?.fieldId)}`}
+              />
+            </div>
           </div>
         </div>
 

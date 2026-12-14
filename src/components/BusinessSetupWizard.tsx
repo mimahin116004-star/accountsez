@@ -14,6 +14,13 @@ import {
   FormFieldError,
   scrollAndFocusField,
 } from '../utils/formErrorHelper';
+import { t } from '../utils/i18n';
+import {
+  DEFAULT_BUSINESS_CLOSE_TIME,
+  DEFAULT_BUSINESS_OPEN_TIME,
+  formatTime12h,
+  normalizeTimeHHMM,
+} from '../utils/operationHours';
 import { AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BanglaTextInput } from './BanglaInputs';
@@ -56,6 +63,12 @@ export const BusinessSetupWizard: React.FC<Props> = ({
   const [phone, setPhone] = useState(initialProfile.phone || '');
   const [language, setLanguage] = useState<Language>(initialProfile.language || 'en');
   const [theme, setTheme] = useState<ThemeId>(initialProfile.theme || 'emerald');
+  const [businessOpenTime, setBusinessOpenTime] = useState(() =>
+    normalizeTimeHHMM(initialProfile.businessOpenTime, DEFAULT_BUSINESS_OPEN_TIME)
+  );
+  const [businessCloseTime, setBusinessCloseTime] = useState(() =>
+    normalizeTimeHHMM(initialProfile.businessCloseTime, DEFAULT_BUSINESS_CLOSE_TIME)
+  );
   const [mfsAccounts, setMfsAccounts] = useState<MfsAccount[]>(
     initialProfile.mfsAccounts?.length ? initialProfile.mfsAccounts : DEFAULT_MFS_ACCOUNTS
   );
@@ -181,10 +194,26 @@ export const BusinessSetupWizard: React.FC<Props> = ({
       });
       return;
     }
+    if (!businessOpenTime || !businessCloseTime || businessOpenTime === businessCloseTime) {
+      reportError({
+        fieldId: 'setup-close-time',
+        message:
+          language === 'bn'
+            ? 'ব্যবসা খোলা ও বন্ধের সময় আলাদা হতে হবে।'
+            : 'Business opening and closing times must be different.',
+        suggestion:
+          language === 'bn'
+            ? 'যেমন: সকাল ৯:০০ থেকে রাত ১০:০০ নির্বাচন করুন।'
+            : 'Set your regular daily hours (e.g. 9:00 AM to 10:00 PM).',
+      });
+      return;
+    }
     onComplete({
       ...initialProfile,
       businessName: cleanBiz,
       phone: cleanPhone,
+      businessOpenTime,
+      businessCloseTime,
       language,
       theme,
       mfsAccounts,
@@ -267,8 +296,51 @@ export const BusinessSetupWizard: React.FC<Props> = ({
               onChangeValue={setPhone}
               onWarningChange={setPhoneWarning}
               placeholder={language === 'bn' ? '০১৭১২-৩৪৫৬৭৮' : '+880 17XX-XXXXXX'}
-              className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] ${fieldHighlightClass('setup-phone', error?.fieldId)}`}
+              className={`w-full min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] ${fieldHighlightClass('setup-phone', error?.fieldId)}`}
             />
+          </div>
+
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-[var(--text-secondary)]">
+                {t('businessOperationHours', language)}
+              </span>
+              <span className="text-[11px] font-medium text-[var(--accent-ink)]">
+                {formatTime12h(businessOpenTime, language)} – {formatTime12h(businessCloseTime, language)}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="setup-open-time" className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                  {t('openTime', language)}
+                </label>
+                <input
+                  id="setup-open-time"
+                  type="time"
+                  value={businessOpenTime}
+                  onChange={(e) => {
+                    setBusinessOpenTime(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num text-[var(--text-primary)] ${fieldHighlightClass('setup-open-time', error?.fieldId)}`}
+                />
+              </div>
+              <div>
+                <label htmlFor="setup-close-time" className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                  {t('closeTime', language)}
+                </label>
+                <input
+                  id="setup-close-time"
+                  type="time"
+                  value={businessCloseTime}
+                  onChange={(e) => {
+                    setBusinessCloseTime(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  className={`w-full min-h-[42px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-mono-num text-[var(--text-primary)] ${fieldHighlightClass('setup-close-time', error?.fieldId)}`}
+                />
+              </div>
+            </div>
           </div>
 
           <div id="setup-mfs-section">

@@ -28,12 +28,26 @@ import {
 import type { BusinessWorkspaceSummary, Language, ModuleId } from '../types/ledger';
 import { localizeLedgerText, resolveLocalizedRecordField } from '../utils/bilingualEngine';
 import { formatMonthLabel } from '../utils/dateDhaka';
-import { t } from '../utils/i18n';
+import { formatBDT, t } from '../utils/i18n';
+import { formatDurationMinutes, formatTime12h } from '../utils/operationHours';
 import { AccountsEZSquareIcon } from './AccountsEZBrand';
 import { AccountsEZLoader } from './AccountsEZLoader';
 import { BrandBrushstroke, CardBrushAccents } from './BrandDecoration';
 import { DismissibleOverlay } from './DismissibleOverlay';
 import { PWAInstallButton } from './PWAInstallButton';
+
+export interface ClosingTargetAlert {
+  visible: boolean;
+  isHolidayToday: boolean;
+  todaysTarget: number;
+  todaysActualGp: number;
+  remainingToEarn: number;
+  surplusAmount: number;
+  openTime: string;
+  closeTime: string;
+  minutesUntilClose: number;
+  dateIso: string;
+}
 
 interface Props {
   businessName: string;
@@ -56,6 +70,7 @@ interface Props {
   isSyncing: boolean;
   onManualSync: () => void;
   onLogout: () => void;
+  closingTargetAlert?: ClosingTargetAlert | null;
   children: React.ReactNode;
 }
 
@@ -82,9 +97,11 @@ export const AppShell: React.FC<Props> = ({
   isSyncing,
   onManualSync,
   onLogout,
+  closingTargetAlert,
   children,
 }) => {
   const [rightMenuOpen, setRightMenuOpen] = useState(false);
+  const [dismissedAlertDate, setDismissedAlertDate] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return typeof window !== 'undefined' && window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1';
@@ -170,23 +187,25 @@ export const AppShell: React.FC<Props> = ({
               sidebarCollapsed ? 'flex-col gap-2 w-full' : 'justify-between gap-2'
             }`}
           >
-            <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'justify-center' : 'gap-2.5'}`}>
+            <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'justify-center' : 'gap-3'}`}>
               {businessLogoUrl ? (
                 <img
                   src={businessLogoUrl}
                   alt={businessName ? resolveLocalizedRecordField(businessName, businessNameBn, lang, 'business') : t('appName', lang)}
-                  className="w-9 h-9 rounded-lg object-contain border border-[var(--border-hairline)] bg-white p-0.5 shadow-xs shrink-0"
+                  className={`${
+                    sidebarCollapsed ? 'w-10 h-10' : 'w-11 h-11'
+                  } rounded-xl object-contain border border-[var(--border-hairline)] bg-white p-0.5 shadow-xs shrink-0`}
                 />
               ) : (
                 <AccountsEZSquareIcon
-                  size={36}
+                  size={sidebarCollapsed ? 40 : 44}
                   alt={t('appName', lang)}
                   className="border border-[var(--border-hairline)] shadow-xs shrink-0"
                 />
               )}
               {!sidebarCollapsed && (
                 <div className="min-w-0">
-                  <div className="text-sm font-bold text-[var(--text-primary)] truncate">
+                  <div className="text-base font-extrabold text-[var(--text-primary)] leading-tight truncate">
                     {businessName
                       ? resolveLocalizedRecordField(businessName, businessNameBn, lang, 'business')
                       : t('appName', lang)}
@@ -321,13 +340,13 @@ export const AppShell: React.FC<Props> = ({
         }`}
       >
         {/* Upper Ribbon */}
-        <header className="no-print sticky top-0 z-20 relative overflow-hidden bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 py-2 lg:py-0 lg:h-16 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-4">
+        <header className="no-print sticky top-0 z-20 relative overflow-hidden bg-[var(--bg-surface)]/95 backdrop-blur-md border-b border-[var(--border-hairline)] px-3 sm:px-6 py-2.5 lg:py-0 lg:h-[72px] flex items-center justify-between gap-2 lg:gap-4">
           <BrandBrushstroke
             variant="header-swoosh"
             className="hidden lg:block pointer-events-none absolute right-6 -bottom-1 w-80 h-7 text-[var(--accent)] opacity-15"
           />
-          {/* Line 1: Entity Logo + Entity Name, then Folder/Section Title (e.g. Dashboard, Cash Balance) */}
-          <div className="order-1 relative flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+          {/* Entity Logo + Entity Name, then Folder/Section Title (e.g. Dashboard, Cash Balance) */}
+          <div className="relative flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <BrandBrushstroke
               variant="header-swoosh"
               className="lg:hidden pointer-events-none absolute -right-4 -bottom-2 w-44 sm:w-60 h-6 text-[var(--accent)] opacity-20"
@@ -336,7 +355,7 @@ export const AppShell: React.FC<Props> = ({
               type="button"
               data-testid="topbar-entity-link"
               onClick={() => onNavigate('dashboard')}
-              className="relative z-10 rounded-lg inline-flex items-center gap-2 min-w-0 max-w-[56%] sm:max-w-[55%] lg:max-w-none shrink cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className="relative z-10 rounded-lg inline-flex items-center gap-2.5 sm:gap-3 min-w-0 max-w-[62%] sm:max-w-[60%] lg:max-w-none shrink cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               aria-label={`${resolvedEntityName} — ${t('dashboard', lang)}`}
               title={resolvedEntityName}
             >
@@ -345,20 +364,20 @@ export const AppShell: React.FC<Props> = ({
                   data-testid="topbar-entity-logo"
                   src={businessLogoUrl}
                   alt={resolvedEntityName}
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg object-contain border border-[var(--border-hairline)] bg-white p-0.5 shadow-xs shrink-0"
+                  className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl object-contain border border-[var(--border-hairline)] bg-white p-0.5 shadow-xs shrink-0"
                 />
               ) : (
                 <span data-testid="topbar-entity-logo-fallback" className="inline-flex shrink-0">
                   <AccountsEZSquareIcon
-                    size={34}
+                    size={44}
                     alt={resolvedEntityName}
-                    className="border border-[var(--border-hairline)] shadow-xs shrink-0"
+                    className="!w-10 !h-10 sm:!w-12 sm:!h-12 border border-[var(--border-hairline)] shadow-xs shrink-0"
                   />
                 </span>
               )}
               <span
                 data-testid="topbar-entity-name"
-                className="text-xs sm:text-base font-extrabold text-[var(--text-primary)] tracking-tight truncate"
+                className="text-sm sm:text-lg font-extrabold text-[var(--text-primary)] tracking-tight truncate"
               >
                 {resolvedEntityName}
               </span>
@@ -375,86 +394,125 @@ export const AppShell: React.FC<Props> = ({
             </h1>
           </div>
 
-          {/* Top-right three-line hamburger button (Row 1 right on mobile/tablet, far right on desktop) */}
-          <button
-            type="button"
-            data-testid="topbar-menu-button"
-            onClick={() => setRightMenuOpen(true)}
-            aria-label={lang === 'bn' ? 'নেভিগেশন মেনু খুলুন' : 'Open navigation menu'}
-            aria-expanded={rightMenuOpen}
-            aria-controls="right-slideout-sidebar"
-            className="order-2 lg:order-3 relative z-10 shrink-0 w-10 h-10 min-w-[40px] min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] flex items-center justify-center cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+          {/* Right: Sync Status (sm+) + Top-right three-line hamburger button */}
+          <div className="relative z-10 flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Connectivity / Sync Indicator */}
+            <button
+              type="button"
+              onClick={onManualSync}
+              disabled={!isOnline || isSyncing}
+              title={isOnline ? t('online', lang) : t('offline', lang)}
+              className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-medium text-[var(--text-secondary)] cursor-pointer whitespace-nowrap"
+            >
+              {!isOnline ? (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 text-amber-600" />
+                  <span className="text-amber-700">{t('offline', lang)}</span>
+                </>
+              ) : isSyncing ? (
+                <AccountsEZLoader
+                  variant="inline"
+                  size={16}
+                  label={t('syncing', lang)}
+                />
+              ) : hasPendingSync ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                  <span>{t('pendingSync', lang)}</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{t('online', lang)}</span>
+                </>
+              )}
+            </button>
 
-          {/* Line 2 (mobile/tablet) / Right group before menu button (desktop): Month, Sync Status, Language */}
-          <div className="order-3 lg:order-2 basis-full lg:basis-auto lg:w-auto relative z-10 flex items-center justify-between lg:justify-end gap-2 sm:gap-3 pt-1.5 lg:pt-0 border-t lg:border-t-0 border-[var(--border-hairline)]/70 shrink-0">
-            {/* Month Selector */}
-            <div className="flex-1 sm:flex-initial min-w-0">
-              <label htmlFor="global-month-select" className="sr-only">
-                {t('currentMonth', lang)}
-              </label>
-              <select
-                id="global-month-select"
-                value={selectedMonth}
-                onChange={(e) => onSelectMonth(e.target.value)}
-                className="w-full sm:w-auto min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs sm:text-sm font-medium text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              >
-                {availableMonths.map((mk) => (
-                  <option key={mk} value={mk}>
-                    {formatMonthLabel(mk, lang)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-              {/* Connectivity / Sync Indicator */}
-              <button
-                type="button"
-                onClick={onManualSync}
-                disabled={!isOnline || isSyncing}
-                title={isOnline ? t('online', lang) : t('offline', lang)}
-                className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-medium text-[var(--text-secondary)] cursor-pointer whitespace-nowrap"
-              >
-                {!isOnline ? (
-                  <>
-                    <WifiOff className="w-3.5 h-3.5 text-amber-600" />
-                    <span className="text-amber-700">{t('offline', lang)}</span>
-                  </>
-                ) : isSyncing ? (
-                  <AccountsEZLoader
-                    variant="inline"
-                    size={16}
-                    label={t('syncing', lang)}
-                  />
-                ) : hasPendingSync ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
-                    <span>{t('pendingSync', lang)}</span>
-                  </>
-                ) : (
-                  <>
-                    <Wifi className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{t('online', lang)}</span>
-                  </>
-                )}
-              </button>
-
-              {/* Language Switcher */}
-              <button
-                type="button"
-                onClick={onToggleLang}
-                aria-label={lang === 'bn' ? 'ভাষা পরিবর্তন করুন' : 'Toggle Language'}
-                className="inline-flex items-center gap-1.5 min-h-[36px] lg:min-h-[40px] px-2.5 sm:px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Languages className="w-3.5 h-3.5" />
-                <span>{lang === 'en' ? 'বাংলা' : 'English'}</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              data-testid="topbar-menu-button"
+              onClick={() => setRightMenuOpen(true)}
+              aria-label={lang === 'bn' ? 'নেভিগেশন মেনু খুলুন' : 'Open navigation menu'}
+              aria-expanded={rightMenuOpen}
+              aria-controls="right-slideout-sidebar"
+              className="shrink-0 w-10 h-10 min-w-[40px] min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] flex items-center justify-center cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
           </div>
         </header>
+
+        {/* Closing-Hours Remaining Profit Target Notification (last 3 hours before closing time) */}
+        {closingTargetAlert?.visible && dismissedAlertDate !== closingTargetAlert.dateIso && (
+          <div
+            role="status"
+            data-testid="closing-hours-target-notification"
+            className={`no-print border-b px-3 sm:px-6 py-2.5 ${
+              closingTargetAlert.remainingToEarn > 0.005
+                ? 'border-red-200 bg-gradient-to-r from-red-50 via-amber-50 to-red-50 text-red-900'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-950'
+            }`}
+          >
+            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-start sm:items-center gap-2 min-w-0">
+                <Target
+                  className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${
+                    closingTargetAlert.remainingToEarn > 0.005 ? 'text-red-700' : 'text-emerald-700'
+                  }`}
+                />
+                <div className="min-w-0">
+                  {closingTargetAlert.remainingToEarn > 0.005 ? (
+                    <span className="font-bold">
+                      {lang === 'bn'
+                        ? `ব্যবসা বন্ধ হতে ${formatDurationMinutes(closingTargetAlert.minutesUntilClose, lang)} বাকি (${formatTime12h(closingTargetAlert.closeTime, lang)}) — আজকের দৈনিক লক্ষ্য পূরণে আরও ${formatBDT(closingTargetAlert.remainingToEarn, lang)} মুনাফা অর্জন বাকি।`
+                        : `${formatDurationMinutes(closingTargetAlert.minutesUntilClose, lang)} left before closing (${formatTime12h(closingTargetAlert.closeTime, lang)}) — Remaining profit to earn today's target: ${formatBDT(closingTargetAlert.remainingToEarn, lang)}.`}
+                    </span>
+                  ) : (
+                    <span className="font-bold">
+                      {lang === 'bn'
+                        ? `ব্যবসা বন্ধ হতে ${formatDurationMinutes(closingTargetAlert.minutesUntilClose, lang)} বাকি (${formatTime12h(closingTargetAlert.closeTime, lang)}) — আজকের দৈনিক লক্ষ্য অর্জিত (+${formatBDT(closingTargetAlert.surplusAmount, lang)} অতিরিক্ত)।`
+                        : `${formatDurationMinutes(closingTargetAlert.minutesUntilClose, lang)} left before closing (${formatTime12h(closingTargetAlert.closeTime, lang)}) — Daily target met (+${formatBDT(closingTargetAlert.surplusAmount, lang)} surplus).`}
+                    </span>
+                  )}
+                  <span className="ml-2 text-[11px] opacity-80 font-mono-num">
+                    ({lang === 'bn' ? 'অর্জিত' : 'Earned'}: {formatBDT(closingTargetAlert.todaysActualGp, lang)} /{' '}
+                    {lang === 'bn' ? 'লক্ষ্য' : 'Target'}: {formatBDT(closingTargetAlert.todaysTarget, lang)})
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('sales')}
+                  className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold text-white cursor-pointer ${
+                    closingTargetAlert.remainingToEarn > 0.005
+                      ? 'bg-red-700 hover:bg-red-800'
+                      : 'bg-emerald-700 hover:bg-emerald-800'
+                  }`}
+                >
+                  {t('createSalesEntry', lang)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('daily-target')}
+                  className="min-h-[30px] px-2.5 rounded-lg border border-current/25 bg-white/75 hover:bg-white text-[11px] font-semibold cursor-pointer"
+                >
+                  {t('dailyTarget', lang)}
+                </button>
+                <button
+                  type="button"
+                  data-testid="closing-hours-target-dismiss"
+                  onClick={() => setDismissedAlertDate(closingTargetAlert.dateIso)}
+                  aria-label={lang === 'bn' ? 'বিজ্ঞপ্তি বন্ধ করুন' : 'Dismiss closing reminder'}
+                  className="min-w-[28px] min-h-[28px] rounded-lg hover:bg-black/5 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Main Viewport */}
         <main className="aez-main-backdrop flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
@@ -537,53 +595,89 @@ export const AppShell: React.FC<Props> = ({
                 </button>
               </div>
 
-              {(businesses.length > 0 || onAddBusiness) && (
-                <div className="relative z-10 space-y-1.5">
-                  {businesses.length > 0 && onSwitchBusiness && (
-                    <div>
-                      <label htmlFor="right-drawer-business-switcher" className="sr-only">
-                        {t('switchBusiness', lang)}
-                      </label>
-                      <div className="relative flex items-center">
-                        <Building2 className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 pointer-events-none" />
-                        <select
-                          id="right-drawer-business-switcher"
-                          aria-label={t('switchBusiness', lang)}
-                          value={activeBusinessId || businesses[0]?.id || ''}
-                          onChange={(e) => {
-                            onSwitchBusiness(e.target.value);
-                            setRightMenuOpen(false);
-                          }}
-                          className="w-full min-h-[38px] pl-8 pr-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
-                        >
-                          {businesses.map((biz) => (
-                            <option key={biz.id} value={biz.id}>
-                              {biz.businessName
-                                ? localizeLedgerText(biz.businessName, lang, 'business')
-                                : lang === 'bn'
-                                ? 'অসম্পূর্ণ ব্যবসা'
-                                : 'Unnamed Business'}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+              <div className="relative z-10 space-y-2">
+                {businesses.length > 0 && onSwitchBusiness && (
+                  <div>
+                    <label htmlFor="right-drawer-business-switcher" className="sr-only">
+                      {t('switchBusiness', lang)}
+                    </label>
+                    <div className="relative flex items-center">
+                      <Building2 className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 pointer-events-none" />
+                      <select
+                        id="right-drawer-business-switcher"
+                        aria-label={t('switchBusiness', lang)}
+                        value={activeBusinessId || businesses[0]?.id || ''}
+                        onChange={(e) => {
+                          onSwitchBusiness(e.target.value);
+                          setRightMenuOpen(false);
+                        }}
+                        className="w-full min-h-[38px] pl-8 pr-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
+                      >
+                        {businesses.map((biz) => (
+                          <option key={biz.id} value={biz.id}>
+                            {biz.businessName
+                              ? localizeLedgerText(biz.businessName, lang, 'business')
+                              : lang === 'bn'
+                              ? 'অসম্পূর্ণ ব্যবসা'
+                              : 'Unnamed Business'}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                  )}
-                  {onAddBusiness && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRightMenuOpen(false);
-                        onAddBusiness();
-                      }}
-                      className="w-full min-h-[36px] px-2.5 rounded-lg border border-dashed border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] flex items-center justify-center gap-1.5 cursor-pointer"
+                  </div>
+                )}
+                {onAddBusiness && (
+                  <button
+                    type="button"
+                    data-testid="right-drawer-add-business-btn"
+                    onClick={() => {
+                      setRightMenuOpen(false);
+                      onAddBusiness();
+                    }}
+                    className="w-full min-h-[36px] px-2.5 rounded-lg border border-dashed border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-soft)] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t('addBusiness', lang)}</span>
+                  </button>
+                )}
+
+                {/* Month & Language Shifter (directly under Add New Business) */}
+                <div
+                  data-testid="right-drawer-month-lang-controls"
+                  className="grid grid-cols-2 gap-2 pt-0.5"
+                >
+                  <div className="min-w-0">
+                    <label htmlFor="global-month-select" className="sr-only">
+                      {t('currentMonth', lang)}
+                    </label>
+                    <select
+                      id="global-month-select"
+                      data-testid="right-drawer-month-select"
+                      aria-label={t('currentMonth', lang)}
+                      value={selectedMonth}
+                      onChange={(e) => onSelectMonth(e.target.value)}
+                      className="w-full min-h-[38px] px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{t('addBusiness', lang)}</span>
-                    </button>
-                  )}
+                      {availableMonths.map((mk) => (
+                        <option key={mk} value={mk}>
+                          {formatMonthLabel(mk, lang)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="right-drawer-lang-toggle"
+                    onClick={onToggleLang}
+                    aria-label={lang === 'bn' ? 'ভাষা পরিবর্তন করুন' : 'Toggle Language'}
+                    className="w-full min-h-[38px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Languages className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lang === 'en' ? 'বাংলা' : 'English'}</span>
+                  </button>
                 </div>
-              )}
+              </div>
             </div>
 
             <nav

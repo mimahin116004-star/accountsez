@@ -12,6 +12,7 @@ import type {
 import {
   allocateInvoicePayments,
   ComputedLedgerState,
+  computeSaleDraftDailyTargetCascade,
   emptyPaymentAllocation,
   getSaleAvailabilityMap,
   getSellableProducts,
@@ -70,6 +71,7 @@ interface SaleLineDraft {
   productId: string;
   quantity: string;
   totalPrice: string;
+  discount: string;
   variableCost: string;
 }
 
@@ -183,6 +185,7 @@ export const SalesView: React.FC<Props> = ({
     productId: prodId,
     quantity: '',
     totalPrice: '',
+    discount: '',
     variableCost: '',
   });
 
@@ -672,7 +675,10 @@ export const SalesView: React.FC<Props> = ({
     return lines.map((line) => {
       const prod = ledger.products.find((p) => p.id === line.productId);
       const qtyNum = Math.max(0, Number(line.quantity) || 0);
-      const totalNum = Math.max(0, Number(line.totalPrice) || 0);
+      const grossTotalNum = Math.max(0, Number(line.totalPrice) || 0);
+      const discountNum = Math.max(0, Number(line.discount) || 0);
+      const totalNum = round2(Math.max(0, grossTotalNum - discountNum));
+      const hasPriceEntry = String(line.totalPrice).trim() !== '' && grossTotalNum > 0;
       const varCostNum = Math.max(0, Number(line.variableCost) || 0);
 
       const priorQtyForProd = qtyByProduct.get(line.productId) || 0;
@@ -684,7 +690,7 @@ export const SalesView: React.FC<Props> = ({
         : { availableQty: 0, currentAvgCost: 0 };
 
       const availableForLine = round2(Math.max(0, stockCheck.availableQty - priorQtyForProd));
-      const unitSellingPrice = qtyNum > 0 ? totalNum / qtyNum : 0;
+      const unitSellingPrice = qtyNum > 0 ? grossTotalNum / qtyNum : 0;
       const avgCost = stockCheck.currentAvgCost;
       const cogs = round2(qtyNum * avgCost);
       const remainingQty = round2(Math.max(0, availableForLine - qtyNum));
@@ -699,7 +705,10 @@ export const SalesView: React.FC<Props> = ({
         line,
         prod,
         qtyNum,
+        grossTotalNum,
+        discountNum,
         totalNum,
+        hasPriceEntry,
         varCostNum,
         availableForLine,
         stockValid: line.productId ? qtyNum <= availableForLine + 0.0001 : false,
@@ -717,6 +726,21 @@ export const SalesView: React.FC<Props> = ({
     });
   }, [lines, ledger.products, availabilityByProduct]);
 
+  const targetCascade = useMemo(
+    () =>
+      computeSaleDraftDailyTargetCascade({
+        ledger,
+        ledgerState,
+        saleDate: effectiveSaleDate,
+        excludeSaleIds: isEditing ? editingIds : undefined,
+        lines: lineComputations.map((c) => ({
+          hasPriceEntry: c.hasPriceEntry,
+          grossProfit: c.totalGrossProfit,
+        })),
+      }),
+    [ledger, ledgerState, effectiveSaleDate, isEditing, editingIds, lineComputations]
+  );
+
   const hasBanglaWarning = useMemo(() => {
     if (lang !== 'bn') return false;
     if (
@@ -733,6 +757,7 @@ export const SalesView: React.FC<Props> = ({
       if (
         banglaWarnings[`qty:${k}`] ||
         banglaWarnings[`total:${k}`] ||
+        banglaWarnings[`discount:${k}`] ||
         banglaWarnings[`varCost:${k}`]
       ) {
         return true;
@@ -741,6 +766,14 @@ export const SalesView: React.FC<Props> = ({
     return false;
   }, [lang, banglaWarnings, lineComputations]);
 
+  const totalGrossBeforeDiscount = useMemo(
+    () => round2(lineComputations.reduce((sum, c) => sum + c.grossTotalNum, 0)),
+    [lineComputations]
+  );
+  const totalDiscountAmount = useMemo(
+    () => round2(lineComputations.reduce((sum, c) => sum + c.discountNum, 0)),
+    [lineComputations]
+  );
   const grandTotal = useMemo(
     () => round2(lineComputations.reduce((sum, c) => sum + c.totalNum, 0)),
     [lineComputations]
@@ -847,7 +880,8 @@ export const SalesView: React.FC<Props> = ({
         key: sale.id,
         productId: sale.productId,
         quantity: String(sale.quantity),
-        totalPrice: String(sale.totalPrice),
+        totalPrice: String(round2(sale.totalPrice + (sale.discount || 0))),
+        discount: sale.discount ? String(sale.discount) : '',
         variableCost: sale.variableCost ? String(sale.variableCost) : '',
       },
     ]);
@@ -930,7 +964,8 @@ export const SalesView: React.FC<Props> = ({
         key: r.id,
         productId: r.productId,
         quantity: String(r.quantity),
-        totalPrice: String(r.totalPrice),
+        totalPrice: String(round2(r.totalPrice + (r.discount || 0))),
+        discount: r.discount ? String(r.discount) : '',
         variableCost: r.variableCost ? String(r.variableCost) : '',
       }))
     );
@@ -968,6 +1003,7 @@ export const SalesView: React.FC<Props> = ({
       const next = { ...prev };
       delete next[`qty:${key}`];
       delete next[`total:${key}`];
+      delete next[`discount:${key}`];
       delete next[`varCost:${key}`];
       return next;
     });
@@ -1033,6 +1069,14 @@ export const SalesView: React.FC<Props> = ({
             fieldId: `sale-total-${i}`,
             message: BANGLA_ONLY_WARNING,
             suggestion: 'মোট বিক্রয় মূল্যে শুধুমাত্র বাংলা সংখ্যা (০-৯) লিখুন।',
+          });
+          return;
+        }
+        if (banglaWarnings[`discount:${k}`]) {
+          reportError({
+            fieldId: `sale-discount-${i}`,
+            message: BANGLA_ONLY_WARNING,
+            suggestion: 'ছাড়ের ঘরে শুধুমাত্র বাংলা সংখ্যা (০-৯) লিখুন।',
           });
           return;
         }
@@ -1133,7 +1177,7 @@ export const SalesView: React.FC<Props> = ({
         });
         return;
       }
-      if (c.totalNum <= 0) {
+      if (c.grossTotalNum <= 0) {
         reportError({
           fieldId: `sale-total-${i}`,
           message:
@@ -1142,6 +1186,20 @@ export const SalesView: React.FC<Props> = ({
             lang === 'bn'
               ? 'এই পণ্যের মোট বিক্রয় মূল্য লিখুন।'
               : 'Enter the total selling price for this item.',
+        });
+        return;
+      }
+      if (c.discountNum > c.grossTotalNum + 0.001) {
+        reportError({
+          fieldId: `sale-discount-${i}`,
+          message:
+            lang === 'bn'
+              ? `${dispProdName}: ছাড় মোট বিক্রয় মূল্যের বেশি হতে পারবে না।`
+              : `${dispProdName}: Discount cannot exceed Total Selling Price.`,
+          suggestion:
+            lang === 'bn'
+              ? `সর্বোচ্চ ${formatBDT(c.grossTotalNum, lang)} বা তার কম ছাড় লিখুন।`
+              : `Enter a discount of ${formatBDT(c.grossTotalNum, lang)} or less.`,
         });
         return;
       }
@@ -1334,6 +1392,7 @@ export const SalesView: React.FC<Props> = ({
         productId: c.line.productId,
         quantity: c.qtyNum,
         totalPrice: round2(c.totalNum),
+        ...(c.discountNum > 0 ? { discount: round2(c.discountNum) } : {}),
         payments: lp,
         expectedCollectionDate: lp.credit > 0 && expectedCollectionDate ? expectedCollectionDate : undefined,
         variableCost: c.varCostNum > 0 ? round2(c.varCostNum) : undefined,
@@ -1703,6 +1762,7 @@ export const SalesView: React.FC<Props> = ({
 
               {lineComputations.map((comp, idx) => {
                 const { line, prod, qtyNum, availableForLine, stockValid } = comp;
+                const cascadeRow = targetCascade.rows[idx];
                 return (
                   <div
                     key={line.key}
@@ -1730,7 +1790,7 @@ export const SalesView: React.FC<Props> = ({
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                       <div className="sm:col-span-5">
                         <label
                           htmlFor={`sale-product-${idx}`}
@@ -1809,10 +1869,48 @@ export const SalesView: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                    {cascadeRow && (
+                      <div
+                        data-testid={`sale-gp-target-status-${idx}`}
+                        className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold ${
+                          cascadeRow.remainingAfterRow > 0.005
+                            ? 'border-red-200 bg-red-50 text-red-700'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        <span>
+                          {cascadeRow.remainingAfterRow > 0.005
+                            ? lang === 'bn'
+                              ? `দৈনিক লক্ষ্য অর্জনে বাকি গ্রস লাভ: ${formatBDT(cascadeRow.remainingAfterRow, lang)}`
+                              : `Remaining GP to earn daily target: ${formatBDT(cascadeRow.remainingAfterRow, lang)}`
+                            : targetCascade.isHoliday
+                            ? lang === 'bn'
+                              ? `ছুটির দিন · অতিরিক্ত গ্রস লাভ: +${formatBDT(cascadeRow.surplusAfterRow, lang)}`
+                              : `Holiday · Surplus GP: +${formatBDT(cascadeRow.surplusAfterRow, lang)}`
+                            : lang === 'bn'
+                            ? `দৈনিক লক্ষ্যের চেয়ে অতিরিক্ত গ্রস লাভ: +${formatBDT(cascadeRow.surplusAfterRow, lang)}`
+                            : `Surplus GP over daily target: +${formatBDT(cascadeRow.surplusAfterRow, lang)}`}
+                        </span>
+                        <span className="text-[11px] font-medium opacity-85 font-mono-num">
+                          {targetCascade.isHoliday
+                            ? lang === 'bn'
+                              ? 'ছুটির লক্ষ্য: ৳০'
+                              : 'Holiday Target: ৳0'
+                            : lang === 'bn'
+                            ? `দৈনিক লক্ষ্য: ${formatBDT(targetCascade.targetForDate, lang)}`
+                            : `Daily Target: ${formatBDT(targetCascade.targetForDate, lang)}`}
+                          {!comp.hasPriceEntry &&
+                            (lang === 'bn' ? ' · মূল্য লেখা হয়নি' : ' · awaiting selling price')}
+                          {comp.discountNum > 0 &&
+                            ` · ${lang === 'bn' ? 'নিট' : 'Net'}: ${formatBDT(comp.totalNum, lang)}`}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                       <div
                         data-testid={`sale-item-meta-${idx}`}
-                        className="text-xs text-[var(--text-muted)] leading-relaxed"
+                        className="sm:col-span-6 text-xs text-[var(--text-muted)] leading-relaxed self-center"
                       >
                         {prod && (
                           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -1848,7 +1946,33 @@ export const SalesView: React.FC<Props> = ({
                           </span>
                         )}
                       </div>
-                      <div>
+                      <div className="sm:col-span-3">
+                        <label
+                          htmlFor={`sale-discount-${idx}`}
+                          className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                        >
+                          {t('discount', lang)}
+                        </label>
+                        <LocalizedNumberInput
+                          id={`sale-discount-${idx}`}
+                          data-testid={`sale-discount-${idx}`}
+                          lang={lang}
+                          min="0"
+                          step="any"
+                          placeholder="0"
+                          value={line.discount}
+                          onChangeValue={(val) => updateLine(line.key, { discount: val })}
+                          onWarningChange={(w) => setFieldWarning(`discount:${line.key}`, w)}
+                          className={`w-full min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-mono-num ${fieldHighlightClass(`sale-discount-${idx}`, error?.fieldId)}`}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label
+                          htmlFor={`sale-varcost-${idx}`}
+                          className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                        >
+                          {t('variableCost', lang)}
+                        </label>
                         <LocalizedNumberInput
                           id={`sale-varcost-${idx}`}
                           lang={lang}
@@ -1857,7 +1981,7 @@ export const SalesView: React.FC<Props> = ({
                           value={line.variableCost}
                           onChangeValue={(val) => updateLine(line.key, { variableCost: val })}
                           onWarningChange={(w) => setFieldWarning(`varCost:${line.key}`, w)}
-                          placeholder={`${t('variableCost', lang)}`}
+                          placeholder="0"
                           aria-label={
                             lang === 'bn'
                               ? `${t('variableCost', lang)} ${formatNumber(idx + 1, lang)}`
@@ -2004,7 +2128,25 @@ export const SalesView: React.FC<Props> = ({
                     </div>
                   </>
                 )}
-                <div className="flex justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                {totalDiscountAmount > 0.005 && (
+                  <>
+                    <div className="flex justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                      <dt className="text-[var(--text-secondary)]">
+                        {lang === 'bn' ? 'মোট বিক্রয় মূল্য (ছাড় পূর্বে)' : 'Gross Selling Price'}
+                      </dt>
+                      <dd className="font-mono-num font-semibold text-[var(--text-primary)]">
+                        {formatBDT(totalGrossBeforeDiscount, lang)}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-[var(--text-secondary)]">{t('discount', lang)}</dt>
+                      <dd className="font-mono-num font-semibold text-amber-700">
+                        -{formatBDT(totalDiscountAmount, lang)}
+                      </dd>
+                    </div>
+                  </>
+                )}
+                <div className={`flex justify-between gap-2 ${totalDiscountAmount <= 0.005 ? 'pt-2 border-t border-[var(--border-hairline)]' : ''}`}>
                   <dt className="text-[var(--text-secondary)]">
                     {t('totalSellingPrice', lang)} ({formatNumber(lines.length, lang)} {lang === 'bn' ? 'টি পণ্য' : 'items'})
                   </dt>
@@ -2182,7 +2324,12 @@ export const SalesView: React.FC<Props> = ({
                         {formatNumber(s.quantity, lang)} {prod?.unit ? getUnitDisplayLabel(prod.unit, lang) : ''}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-num font-semibold">
-                        {formatBDT(s.totalPrice, lang)}
+                        <div>{formatBDT(s.totalPrice, lang)}</div>
+                        {(s.discount || 0) > 0.005 && (
+                          <div className="text-[10px] font-medium text-amber-700">
+                            {lang === 'bn' ? 'ছাড়' : 'Disc'} -{formatBDT(s.discount || 0, lang)}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-num text-[var(--text-secondary)]">
                         {formatBDT(s.cogs, lang)}

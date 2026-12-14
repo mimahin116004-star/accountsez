@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { AccountsEZLoader } from './components/AccountsEZLoader';
-import { AppShell } from './components/AppShell';
+import { AppShell, ClosingTargetAlert } from './components/AppShell';
 import { AuthCompletedPayload, AuthScreen } from './components/AuthScreen';
 import { BusinessSetupWizard } from './components/BusinessSetupWizard';
 import { CashBalanceView } from './components/CashBalanceView';
@@ -74,6 +74,7 @@ import { containsEnglishLetters, normalizeBanglaNFC } from './utils/banglaInput'
 import { formatDateDDMMYYYY, getDhakaMonthKey, getDhakaToday } from './utils/dateDhaka';
 import { clampAttachmentScale } from './utils/imageAssets';
 import { recordInvoicePreviewOrExport } from './utils/invoice';
+import { evaluateLastThreeHoursWindow, getDhakaTimeInfo } from './utils/operationHours';
 import { sanitizePdfPlacedImages } from './utils/pdfPageLayout';
 import { applyGlobalPartyUpdate, type GlobalPartyEditPayload } from './utils/partyDirectory';
 import type { ProductGroupDescriptor } from './utils/productGrouping';
@@ -243,6 +244,7 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [openNewProductInPurchase, setOpenNewProductInPurchase] = useState(false);
   const [targetProductGroup, setTargetProductGroup] = useState<ProductGroupDescriptor | null>(null);
+  const [dhakaNow, setDhakaNow] = useState<Date>(() => new Date());
   const [dhakaToday, setDhakaToday] = useState<string>(() => getDhakaToday());
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getDhakaMonthKey());
 
@@ -307,9 +309,11 @@ export default function App() {
     []
   );
 
-  // Midnight (12:00 AM Asia/Dhaka) automatic refresh check every 30s
+  // Midnight (12:00 AM Asia/Dhaka) & closing-window clock refresh every 30s
   useEffect(() => {
     const timer = window.setInterval(() => {
+      const now = new Date();
+      setDhakaNow(now);
       const nextToday = getDhakaToday();
       if (nextToday !== dhakaToday) {
         setDhakaToday(nextToday);
@@ -735,6 +739,40 @@ export default function App() {
     if (!ledger) return null;
     return recomputeLedgerState(ledger, dhakaToday);
   }, [ledger, dhakaToday]);
+
+  const closingTargetAlert = useMemo<ClosingTargetAlert | null>(() => {
+    if (!ledger || !ledgerState || !ledger.profile.setupCompleted) return null;
+    const { todayIso, minutesOfDay } = getDhakaTimeInfo(dhakaNow);
+    const win = evaluateLastThreeHoursWindow({
+      openTime: ledger.profile.businessOpenTime,
+      closeTime: ledger.profile.businessCloseTime,
+      nowMinutes: minutesOfDay,
+    });
+    if (!win.isInLastThreeHours) return null;
+
+    const todayMonthKey = todayIso.slice(0, 7);
+    const snap = ledgerState.months[todayMonthKey];
+    if (!snap) return null;
+    const dt = snap.dailyTarget;
+    if (dt.isHolidayToday || dt.todaysTarget <= 0.005) return null;
+
+    const todaysTarget = dt.todaysTarget;
+    const todaysActualGp = dt.todaysActualGrossProfit;
+    const diff = round2(todaysTarget - todaysActualGp);
+
+    return {
+      visible: true,
+      isHolidayToday: false,
+      todaysTarget,
+      todaysActualGp,
+      remainingToEarn: diff > 0.005 ? diff : 0,
+      surplusAmount: diff <= 0.005 ? round2(-diff) : 0,
+      openTime: win.openTime,
+      closeTime: win.closeTime,
+      minutesUntilClose: win.minutesUntilClose,
+      dateIso: todayIso,
+    };
+  }, [ledger, ledgerState, dhakaNow]);
 
   const handleEnsureInvoiceRevision = useCallback(
     (
@@ -1496,6 +1534,7 @@ export default function App() {
         }
       }}
       onLogout={handleLogout}
+      closingTargetAlert={closingTargetAlert}
     >
       {migrationBanner && (
         <div
@@ -2099,6 +2138,8 @@ export default function App() {
           monthSnapshot={monthSnapshot}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
+          businessOpenTime={ledger.profile.businessOpenTime}
+          businessCloseTime={ledger.profile.businessCloseTime}
           onToggleHoliday={(mk, date, currentlyHoliday) => {
             mutateLedger((prev) => {
               const custom = { ...(prev.profile.customHolidays || {}) };
@@ -2126,15 +2167,45 @@ export default function App() {
               };
             });
           }}
-          onSetManualAdjustment={(date, amount, reason) => {
-            mutateLedger((prev) => {
-              const filtered = prev.dailyTargetAdjustments.filter((a) => a.date !== date);
-              return {
-                ...prev,
-                dailyTargetAdjustments:
-                  amount !== 0 ? [...filtered, { date, amount, reason }] : filtered,
-              };
-            });
+          onSaveMonthlyTargetProfit={(amount) => {
+            const cleanAmt = round2(Math.max(0, Number.isFinite(amount) ? amount : 0));
+            mutateLedger((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                monthlyTargetProfit: cleanAmt,
+              },
+              auditLog: [
+                ...prev.auditLog,
+                {
+                  id: `aud_${Date.now()}`,
+                  timestamp: new Date().toISOString(),
+                  action: 'edit',
+                  entityType: 'DailyTarget',
+                  summary: `Updated monthly target profit to ${cleanAmt}`,
+                },
+              ],
+            }));
+          }}
+          onSaveBusinessHours={(openTime, closeTime) => {
+            mutateLedger((prev) => ({
+              ...prev,
+              profile: {
+                ...prev.profile,
+                businessOpenTime: openTime,
+                businessCloseTime: closeTime,
+              },
+              auditLog: [
+                ...prev.auditLog,
+                {
+                  id: `aud_${Date.now()}`,
+                  timestamp: new Date().toISOString(),
+                  action: 'edit',
+                  entityType: 'BusinessHours',
+                  summary: `Updated business operation hours (${openTime} - ${closeTime})`,
+                },
+              ],
+            }));
           }}
         />
       )}

@@ -22,6 +22,8 @@ export interface ConsolidatedInvoiceItem {
   unit: string;
   quantity: number;
   unitPrice: number;
+  grossTotalPrice?: number;
+  discount?: number;
   totalPrice: number;
 }
 
@@ -52,6 +54,7 @@ export interface ConsolidatedInvoice {
   supplySourceType?: SupplySourceType;
   items: ConsolidatedInvoiceItem[];
   subtotal: number;
+  totalDiscount?: number;
   grandTotal: number;
   paymentSummary: InvoicePaymentSummary;
   invoiceNumber?: string;
@@ -224,8 +227,10 @@ export function buildConsolidatedInvoices(
       const items: ConsolidatedInvoiceItem[] = sortedRows.map((r, idx) => {
         const prod = productMap.get(r.productId);
         const qty = Number.isFinite(r.quantity) ? r.quantity : 0;
-        const total = round2(Number.isFinite(r.totalPrice) ? r.totalPrice : 0);
-        const unitPrice = qty > 0 ? round2(total / qty) : 0;
+        const netTotal = round2(Number.isFinite(r.totalPrice) ? r.totalPrice : 0);
+        const disc = round2(typeof r.discount === 'number' && Number.isFinite(r.discount) && r.discount > 0 ? r.discount : 0);
+        const grossTotal = round2(netTotal + disc);
+        const unitPrice = qty > 0 ? round2((disc > 0 ? grossTotal : netTotal) / qty) : 0;
         return {
           sl: idx + 1,
           transactionId: r.id,
@@ -235,11 +240,14 @@ export function buildConsolidatedInvoices(
           unit: prod?.unit || '',
           quantity: qty,
           unitPrice,
-          totalPrice: total,
+          ...(disc > 0 ? { grossTotalPrice: grossTotal, discount: disc } : {}),
+          totalPrice: netTotal,
         };
       });
 
-      const subtotal = round2(items.reduce((sum, item) => sum + item.totalPrice, 0));
+      const totalDiscount = round2(items.reduce((sum, item) => sum + (item.discount || 0), 0));
+      const grandTotal = round2(items.reduce((sum, item) => sum + item.totalPrice, 0));
+      const subtotal = round2(grandTotal + totalDiscount);
       const paymentSummary = aggregatePaymentSummary(sortedRows, 'sale');
       const baseInv: ConsolidatedInvoice = {
         groupKey,
@@ -257,7 +265,8 @@ export function buildConsolidatedInvoices(
         partyAddressType: partyAddress ? partyAddressType : undefined,
         items,
         subtotal,
-        grandTotal: subtotal,
+        ...(totalDiscount > 0 ? { totalDiscount } : {}),
+        grandTotal,
         paymentSummary,
         invoiceNumber: registryEntries[groupKey]?.invoiceNumber,
       };
@@ -457,6 +466,7 @@ export function computeInvoiceContentHash(
     | 'partyAddressType'
     | 'items'
     | 'subtotal'
+    | 'totalDiscount'
     | 'grandTotal'
     | 'paymentSummary'
   >
@@ -480,9 +490,11 @@ export function computeInvoiceContentHash(
       productName: it.productName.trim(),
       quantity: round2(it.quantity),
       unitPrice: round2(it.unitPrice),
+      discount: round2(it.discount || 0),
       totalPrice: round2(it.totalPrice),
     })),
     subtotal: round2(invoice.subtotal),
+    totalDiscount: round2(invoice.totalDiscount || 0),
     grandTotal: round2(invoice.grandTotal),
     payments: {
       cash: round2(invoice.paymentSummary.cash),

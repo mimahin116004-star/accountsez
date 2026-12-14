@@ -202,6 +202,11 @@ const dict = {
     downloadPdf: 'Download Invoice PDF',
     createSalesEntry: 'Create Sales Entry',
     createPurchaseEntry: 'Create Purchase Entry',
+    discount: 'Discount (optional)',
+    monthlyTargetProfit: 'Monthly Target Profit',
+    businessOperationHours: 'Business Operation Hours',
+    openTime: 'Open Time',
+    closeTime: 'Close Time',
   },
   bn: {
     appName: 'একাউন্টস ইজি',
@@ -355,6 +360,11 @@ const dict = {
     downloadPdf: 'ইনভয়েস পিডিএফ ডাউনলোড',
     createSalesEntry: 'বিক্রয় এন্ট্রি তৈরি করুন',
     createPurchaseEntry: 'ক্রয় এন্ট্রি তৈরি করুন',
+    discount: 'ছাড় / ডিসকাউন্ট (ঐচ্ছিক)',
+    monthlyTargetProfit: 'মাসিক লক্ষ্যমাত্রা মুনাফা',
+    businessOperationHours: 'ব্যবসা পরিচালনার সময়সূচি',
+    openTime: 'খোলার সময়',
+    closeTime: 'বন্ধের সময়',
   },
 } as const;
 

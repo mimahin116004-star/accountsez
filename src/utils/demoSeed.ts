@@ -58,6 +58,8 @@ export function createEmptyLedger(params?: {
       initialMonthKey: currentMonth,
       customHolidays: {},
       removedDefaultHolidays: {},
+      businessOpenTime: '09:00',
+      businessCloseTime: '22:00',
       expenseCategories: DEFAULT_EXPENSE_CATEGORIES.map((c) => ({ ...c })),
     },
     products: [],
@@ -129,6 +131,8 @@ export function createDemoLedger(now: Date = new Date()): LedgerData {
       initialMonthKey: prevMonth,
       customHolidays: {},
       removedDefaultHolidays: {},
+      businessOpenTime: '09:00',
+      businessCloseTime: '22:00',
       expenseCategories: DEFAULT_EXPENSE_CATEGORIES.map((c) => ({ ...c })),
     },
     products: [

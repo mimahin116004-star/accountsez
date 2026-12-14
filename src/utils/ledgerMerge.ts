@@ -293,6 +293,22 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       : undefined;
   const safeReportCustomImages = sanitizePdfPlacedImages(rawProfile.reportCustomImages);
   const safeExtraSigBlanks = sanitizeExtraSignatureBlanks(rawProfile.extraSignatureBlanks);
+  const safeMonthlyTargetProfit =
+    typeof rawProfile.monthlyTargetProfit === 'number' &&
+    Number.isFinite(rawProfile.monthlyTargetProfit) &&
+    rawProfile.monthlyTargetProfit > 0
+      ? Math.round(rawProfile.monthlyTargetProfit * 100) / 100
+      : undefined;
+  const timeRe = /^([01]\d|2[0-3]):([0-5]\d)$/;
+  const safeOpenTime =
+    typeof rawProfile.businessOpenTime === 'string' && timeRe.test(rawProfile.businessOpenTime.trim())
+      ? rawProfile.businessOpenTime.trim()
+      : undefined;
+  const safeCloseTime =
+    typeof rawProfile.businessCloseTime === 'string' && timeRe.test(rawProfile.businessCloseTime.trim())
+      ? rawProfile.businessCloseTime.trim()
+      : undefined;
+
   const cleanRawProfile = { ...rawProfile };
   delete cleanRawProfile.businessNameBn;
   delete cleanRawProfile.addressBn;
@@ -302,6 +318,9 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
   delete cleanRawProfile.reportCustomImageScale;
   delete cleanRawProfile.reportCustomImages;
   delete cleanRawProfile.extraSignatureBlanks;
+  delete cleanRawProfile.monthlyTargetProfit;
+  delete cleanRawProfile.businessOpenTime;
+  delete cleanRawProfile.businessCloseTime;
   return {
     ...rawLedger,
     profile: {
@@ -310,6 +329,9 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
       ...(safeBizNameBn ? { businessNameBn: safeBizNameBn } : {}),
       phone: typeof rawProfile.phone === 'string' ? rawProfile.phone : '',
       ...(safeAddressBn ? { addressBn: safeAddressBn } : {}),
+      ...(safeMonthlyTargetProfit !== undefined ? { monthlyTargetProfit: safeMonthlyTargetProfit } : {}),
+      ...(safeOpenTime ? { businessOpenTime: safeOpenTime } : {}),
+      ...(safeCloseTime ? { businessCloseTime: safeCloseTime } : {}),
       ...(safeReportCustomNote ? { reportCustomNote: safeReportCustomNote } : {}),
       ...(safeReportCustomNoteBn ? { reportCustomNoteBn: safeReportCustomNoteBn } : {}),
       ...(safeReportCustomImage ? { reportCustomImageDataUrl: safeReportCustomImage } : {}),
@@ -408,7 +430,17 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
           otherMfs: {},
         },
     openingInventory: Array.isArray(rawLedger.openingInventory) ? rawLedger.openingInventory : [],
-    sales: Array.isArray(rawLedger.sales) ? rawLedger.sales : [],
+    sales: Array.isArray(rawLedger.sales)
+      ? rawLedger.sales.map((s) => {
+          const copy = { ...s };
+          if (typeof copy.discount === 'number' && Number.isFinite(copy.discount) && copy.discount > 0) {
+            copy.discount = Math.round(copy.discount * 100) / 100;
+          } else {
+            delete copy.discount;
+          }
+          return copy;
+        })
+      : [],
     purchases: Array.isArray(rawLedger.purchases)
       ? rawLedger.purchases.map((p) => {
           if (p?.supplySourceType === 'factory' || p?.supplySourceType === 'vendor') {
@@ -419,7 +451,17 @@ export function hydrateCloudLedger(rawLedger: LedgerData): LedgerData {
           return copy;
         })
       : [],
-    settlements: Array.isArray(rawLedger.settlements) ? rawLedger.settlements : [],
+    settlements: Array.isArray(rawLedger.settlements)
+      ? rawLedger.settlements.map((st) => {
+          const copy = { ...st };
+          if (typeof copy.discount === 'number' && Number.isFinite(copy.discount) && copy.discount > 0) {
+            copy.discount = Math.round(copy.discount * 100) / 100;
+          } else {
+            delete copy.discount;
+          }
+          return copy;
+        })
+      : [],
     expenses: Array.isArray(rawLedger.expenses) ? rawLedger.expenses : [],
     transfers: Array.isArray(rawLedger.transfers) ? rawLedger.transfers : [],
     balanceAdjustments: Array.isArray(rawLedger.balanceAdjustments)
@@ -649,6 +691,24 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
   const cleanReportCustomImages = sanitizePdfPlacedImages(clean.profile?.reportCustomImages);
   const cleanExtraSigBlanks = sanitizeExtraSignatureBlanks(clean.profile?.extraSignatureBlanks);
 
+  const cleanMonthlyTargetProfit =
+    typeof clean.profile?.monthlyTargetProfit === 'number' &&
+    Number.isFinite(clean.profile.monthlyTargetProfit) &&
+    clean.profile.monthlyTargetProfit > 0
+      ? Math.round(clean.profile.monthlyTargetProfit * 100) / 100
+      : undefined;
+  const timeRe = /^([01]\d|2[0-3]):([0-5]\d)$/;
+  const cleanOpenTime =
+    typeof clean.profile?.businessOpenTime === 'string' &&
+    timeRe.test(clean.profile.businessOpenTime.trim())
+      ? clean.profile.businessOpenTime.trim()
+      : undefined;
+  const cleanCloseTime =
+    typeof clean.profile?.businessCloseTime === 'string' &&
+    timeRe.test(clean.profile.businessCloseTime.trim())
+      ? clean.profile.businessCloseTime.trim()
+      : undefined;
+
   const cleanProfileBase = { ...clean.profile };
   delete cleanProfileBase.businessNameBn;
   delete cleanProfileBase.addressBn;
@@ -658,6 +718,9 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
   delete cleanProfileBase.reportCustomImageScale;
   delete cleanProfileBase.reportCustomImages;
   delete cleanProfileBase.extraSignatureBlanks;
+  delete cleanProfileBase.monthlyTargetProfit;
+  delete cleanProfileBase.businessOpenTime;
+  delete cleanProfileBase.businessCloseTime;
   delete cleanProfileBase.email;
   delete cleanProfileBase.address;
   delete cleanProfileBase.logoPngDataUrl;
@@ -686,6 +749,11 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       ...(hasProfileEmail ? { email: cleanEmail } : {}),
       ...(hasProfileAddress ? { address: cleanAddress } : {}),
       ...(cleanAddressBn ? { addressBn: cleanAddressBn } : {}),
+      ...(cleanMonthlyTargetProfit !== undefined
+        ? { monthlyTargetProfit: cleanMonthlyTargetProfit }
+        : {}),
+      ...(cleanOpenTime ? { businessOpenTime: cleanOpenTime } : {}),
+      ...(cleanCloseTime ? { businessCloseTime: cleanCloseTime } : {}),
       ...(cleanReportCustomNote ? { reportCustomNote: cleanReportCustomNote } : {}),
       ...(cleanReportCustomNoteBn ? { reportCustomNoteBn: cleanReportCustomNoteBn } : {}),
       ...(cleanReportCustomImage ? { reportCustomImageDataUrl: cleanReportCustomImage } : {}),
@@ -755,6 +823,11 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       if (bnName) copy.customerNameBn = bnName; else delete copy.customerNameBn;
       if (bnEnt) copy.customerEntityBn = bnEnt; else delete copy.customerEntityBn;
       if (bnAddr) copy.customerAddressBn = bnAddr; else delete copy.customerAddressBn;
+      if (typeof s?.discount === 'number' && Number.isFinite(s.discount) && s.discount > 0) {
+        copy.discount = Math.round(s.discount * 100) / 100;
+      } else {
+        delete copy.discount;
+      }
       return copy;
     }),
     purchases: (clean.purchases || []).slice(-5000).map((p) => {
@@ -770,7 +843,15 @@ export function sanitizeLedgerForCloud(ledger: LedgerData): LedgerData {
       if (bnAddr) copy.supplierAddressBn = bnAddr; else delete copy.supplierAddressBn;
       return copy;
     }),
-    settlements: (clean.settlements || []).slice(-5000),
+    settlements: (clean.settlements || []).slice(-5000).map((st) => {
+      const copy = { ...st };
+      if (typeof st?.discount === 'number' && Number.isFinite(st.discount) && st.discount > 0) {
+        copy.discount = Math.round(st.discount * 100) / 100;
+      } else {
+        delete copy.discount;
+      }
+      return copy;
+    }),
     expenses: (clean.expenses || []).slice(-3000),
     transfers: (clean.transfers || []).slice(-3000),
     balanceAdjustments: (clean.balanceAdjustments || []).slice(-2000),

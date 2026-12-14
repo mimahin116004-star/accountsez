@@ -1,4 +1,5 @@
 import type { BusinessProfile, Language, SignaturePosition } from '../types/ledger';
+import { round2 } from './accounting';
 import { toAsciiDigits, toBanglaDigits } from './banglaInput';
 import { resolveBusinessEntityInfo, resolveLocalizedRecordField } from './bilingualEngine';
 import { formatDateDDMMYYYY } from './dateDhaka';
@@ -184,60 +185,83 @@ export async function downloadConsolidatedInvoicePdf(params: {
     tone?: 'green' | 'amber' | 'strong';
   }> = [];
 
-  if (ps.cash > 0 || ps.immediateTotal === 0) {
+  const isFactoryPurchase = !isSale && invoice.supplySourceType === 'factory';
+  const unallocatedFactoryAmount = isFactoryPurchase
+    ? round2(Math.max(0, invoice.grandTotal - round2(ps.immediateTotal + ps.credit)))
+    : 0;
+  const isFactoryNoPayableInvoice = isFactoryPurchase && unallocatedFactoryAmount > 0.01;
+
+  if (isFactoryNoPayableInvoice && ps.immediateTotal <= 0.005 && ps.credit <= 0.005) {
     paymentRows.push({
-      label: isBn ? `নগদ ${verb}` : `Cash ${verb}`,
-      value: formatBDT(ps.cash, lang),
+      label: isBn ? 'পেমেন্ট ও বকেয়া' : 'Payment / Payable',
+      value: isBn ? 'ঐচ্ছিক (রেকর্ড করা হয়নি)' : 'Optional (Not Recorded)',
     });
-  }
-  if (ps.bank > 0) {
     paymentRows.push({
-      label: isBn ? `ব্যাংক ${verb}` : `Bank ${verb}`,
-      value: formatBDT(ps.bank, lang),
+      label: isBn ? 'বকেয়া দেনা' : 'Accounts Payable',
+      value: formatBDT(0, lang),
     });
-  }
-  if (ps.bkash > 0) {
-    paymentRows.push({
-      label: isBn ? `বিকাশ ${verb}` : `bKash ${verb}`,
-      value: formatBDT(ps.bkash, lang),
-    });
-  }
-  for (const [mfsId, amt] of Object.entries(ps.otherMfs)) {
-    if (amt > 0) {
-      const mfsLabel = getAccountDisplayName(mfsId, mfsAccounts, lang);
-      paymentRows.push({ label: `${mfsLabel} ${verb}`, value: formatBDT(amt, lang) });
+  } else {
+    if (ps.cash > 0 || ps.immediateTotal === 0) {
+      paymentRows.push({
+        label: isBn ? `নগদ ${verb}` : `Cash ${verb}`,
+        value: formatBDT(ps.cash, lang),
+      });
     }
-  }
-  const activeInstantChannels = [
-    ps.cash,
-    ps.bank,
-    ps.bkash,
-    ...Object.values(ps.otherMfs),
-  ].filter((v) => v > 0).length;
-  if (activeInstantChannels > 1) {
+    if (ps.bank > 0) {
+      paymentRows.push({
+        label: isBn ? `ব্যাংক ${verb}` : `Bank ${verb}`,
+        value: formatBDT(ps.bank, lang),
+      });
+    }
+    if (ps.bkash > 0) {
+      paymentRows.push({
+        label: isBn ? `বিকাশ ${verb}` : `bKash ${verb}`,
+        value: formatBDT(ps.bkash, lang),
+      });
+    }
+    for (const [mfsId, amt] of Object.entries(ps.otherMfs)) {
+      if (amt > 0) {
+        const mfsLabel = getAccountDisplayName(mfsId, mfsAccounts, lang);
+        paymentRows.push({ label: `${mfsLabel} ${verb}`, value: formatBDT(amt, lang) });
+      }
+    }
+    const activeInstantChannels = [
+      ps.cash,
+      ps.bank,
+      ps.bkash,
+      ...Object.values(ps.otherMfs),
+    ].filter((v) => v > 0).length;
+    if (activeInstantChannels > 1) {
+      paymentRows.push({
+        label: isBn ? `মোট ${verb}` : `Total ${verb}`,
+        value: formatBDT(ps.immediateTotal, lang),
+        tone: 'green',
+      });
+    }
     paymentRows.push({
-      label: isBn ? `মোট ${verb}` : `Total ${verb}`,
-      value: formatBDT(ps.immediateTotal, lang),
-      tone: 'green',
+      label: isBn
+        ? isSale
+          ? 'বকেয়া পাওনা'
+          : 'বকেয়া দেনা'
+        : isSale
+        ? 'Payments Due'
+        : 'Accounts Payable',
+      value: formatBDT(ps.credit, lang),
+      tone: ps.credit > 0 ? 'amber' : undefined,
     });
-  }
-  paymentRows.push({
-    label: isBn
-      ? isSale
-        ? 'বকেয়া পাওনা'
-        : 'বকেয়া দেনা'
-      : isSale
-      ? 'Payments Due'
-      : 'Accounts Payable',
-    value: formatBDT(ps.credit, lang),
-    tone: ps.credit > 0 ? 'amber' : undefined,
-  });
-  if (ps.credit > 0 && ps.expectedDates.length > 0) {
-    paymentRows.push({
-      label: isBn ? 'পরিশোধের সম্ভাব্য তারিখ' : 'Expected Date to Pay',
-      value: ps.expectedDates.map((d) => formatDateDDMMYYYY(d, lang)).join(', '),
-      tone: 'strong',
-    });
+    if (isFactoryNoPayableInvoice) {
+      paymentRows.push({
+        label: isBn ? 'বকেয়াবিহীন কারখানা সরবরাহ' : 'Factory Supply (No Payable)',
+        value: formatBDT(unallocatedFactoryAmount, lang),
+      });
+    }
+    if (ps.credit > 0 && ps.expectedDates.length > 0) {
+      paymentRows.push({
+        label: isBn ? 'পরিশোধের সম্ভাব্য তারিখ' : 'Expected Date to Pay',
+        value: ps.expectedDates.map((d) => formatDateDDMMYYYY(d, lang)).join(', '),
+        tone: 'strong',
+      });
+    }
   }
 
   const partyRows: Array<{ label: string; value: string }> = [
@@ -534,6 +558,14 @@ export async function downloadConsolidatedInvoicePdf(params: {
                 <span style="color:#475569;font-weight:500;">${isBn ? 'উপ-মোট' : 'Subtotal'}</span>
                 <span style="color:#0F172A;font-weight:600;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.subtotal, lang))}</span>
               </div>
+              ${
+                (invoice.totalDiscount || 0) > 0.005
+                  ? `<div style="display:flex;justify-content:space-between;padding:7px 12px;font-size:12px;border-bottom:1px solid ${palette.border};background:#FFFBEB;">
+                <span style="color:#92400E;font-weight:600;">${isBn ? 'ছাড় (ডিসকাউন্ট)' : 'Discount'}</span>
+                <span style="color:#B45309;font-weight:700;font-variant-numeric:tabular-nums;">-${escapeHtml(formatBDT(invoice.totalDiscount || 0, lang))}</span>
+              </div>`
+                  : ''
+              }
               <div style="display:flex;justify-content:space-between;padding:10px 12px;font-size:14px;background:${palette.accentSoft};">
                 <span style="color:${palette.accentInk};font-weight:800;">${isBn ? 'সর্বমোট' : 'Grand Total'}</span>
                 <span style="color:${palette.accentInk};font-weight:800;font-variant-numeric:tabular-nums;">${escapeHtml(formatBDT(invoice.grandTotal, lang))}</span>
