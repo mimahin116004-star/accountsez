@@ -205,8 +205,8 @@ export const InvoicePreviewModal: React.FC<Props> = ({
   const [uploadErr, setUploadErr] = useState('');
   const [inlineErr, setInlineErr] = useState('');
   const [activeEdit, setActiveEdit] = useState<EditSection>(null);
-  const [showActionsSegment, setShowActionsSegment] = useState(false);
-  const [showMediaSegment, setShowMediaSegment] = useState(false);
+  const [showZoomSizeSegment, setShowZoomSizeSegment] = useState(false);
+  const [showActionsImageSegment, setShowActionsImageSegment] = useState(false);
 
   // Draft states for inline editing any PDF component
   const [bizDraft, setBizDraft] = useState({
@@ -400,6 +400,11 @@ export const InvoicePreviewModal: React.FC<Props> = ({
       vp.removeEventListener('touchend', handleTouchEnd);
     };
   }, [zoomFactor]);
+
+  useEffect(() => {
+    setShowZoomSizeSegment(false);
+    setShowActionsImageSegment(false);
+  }, [invoice.groupKey]);
 
   useEffect(() => {
     const cleanupPrint = () => {
@@ -1159,116 +1164,255 @@ export const InvoicePreviewModal: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="w-full sm:w-auto flex flex-nowrap items-center justify-between sm:justify-end gap-1.5">
-            <div className="flex flex-nowrap items-center gap-1.5 min-w-0">
-              <button
-                type="button"
-                data-testid="invoice-segment-actions-toggle"
-                aria-expanded={showActionsSegment}
-                onClick={() => setShowActionsSegment((prev) => !prev)}
-                className={`min-h-[32px] px-2 sm:px-2.5 rounded-lg border text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                  showActionsSegment
-                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
-                }`}
-              >
-                <span>{isBn ? 'জুম ও অ্যাকশন' : 'Zoom & Actions'}</span>
-                {showActionsSegment ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
+          <div
+            data-testid="invoice-toolbar-primary-row"
+            className="w-full sm:w-auto flex flex-nowrap items-center justify-between sm:justify-end gap-1 sm:gap-1.5 overflow-x-auto"
+          >
+            <button
+              type="button"
+              data-testid="invoice-segment-zoom-size-toggle"
+              aria-expanded={showZoomSizeSegment}
+              onClick={() => setShowZoomSizeSegment((prev) => !prev)}
+              className={`min-h-[32px] px-1.5 sm:px-2.5 rounded-lg border text-[10.5px] sm:text-xs font-semibold inline-flex items-center gap-0.5 sm:gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                showZoomSizeSegment
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              <span>{isBn ? 'জুম ও সাইজ' : 'Zoom & Size'}</span>
+              {showZoomSizeSegment ? (
+                <ChevronUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              )}
+            </button>
 
-              <button
-                type="button"
-                data-testid="invoice-segment-media-toggle"
-                aria-expanded={showMediaSegment}
-                onClick={() => setShowMediaSegment((prev) => !prev)}
-                className={`min-h-[32px] px-2 sm:px-2.5 rounded-lg border text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                  showMediaSegment
-                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
-                }`}
-              >
-                <span>{isBn ? 'সাইজ ও ছবি' : 'Sizes & Add Image'}</span>
-                {showMediaSegment ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
+            <button
+              type="button"
+              data-testid="invoice-segment-actions-image-toggle"
+              aria-expanded={showActionsImageSegment}
+              onClick={() => setShowActionsImageSegment((prev) => !prev)}
+              className={`min-h-[32px] px-1.5 sm:px-2.5 rounded-lg border text-[10.5px] sm:text-xs font-semibold inline-flex items-center gap-0.5 sm:gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                showActionsImageSegment
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-ink)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]'
+              }`}
+            >
+              <span>{isBn ? 'অ্যাকশন ও ছবি' : 'Actions & Image'}</span>
+              {showActionsImageSegment ? (
+                <ChevronUp className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="invoice-preview-download-btn"
+              disabled={downloading}
+              onClick={() => {
+                setSelectedImageId(null);
+                onDownloadPdf({
+                  logoScale,
+                  signatureScale,
+                });
+              }}
+              className="min-h-[32px] px-2 sm:px-3 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10.5px] sm:text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span>
+                {downloading
+                  ? isBn
+                    ? 'তৈরি হচ্ছে...'
+                    : 'Saving...'
+                  : isBn
+                  ? 'পিডিএফ'
+                  : 'Download PDF'}
+              </span>
+            </button>
 
             <button
               type="button"
               data-testid="invoice-preview-close-btn"
               onClick={onClose}
               aria-label={isBn ? 'প্রিভিউ বন্ধ করুন' : 'Close invoice preview'}
-              className="min-w-[32px] min-h-[32px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer shrink-0"
+              className="min-w-[30px] min-h-[32px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center rounded-lg hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Segment 1 (Collapsible): Zoom 100% through Edit, Signature, Print & Download PDF */}
-        {showActionsSegment && (
+        {/* Group 1 (Collapsible, collapsed by default): Zoom & Size */}
+        {showZoomSizeSegment && (
+          <div
+            data-testid="invoice-size-controls"
+            className="aez-invoice-toolbar px-4 sm:px-5 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 flex flex-wrap items-center gap-3 sm:gap-4 text-xs shrink-0"
+          >
+            {/* PDF-Only Zoom Controls */}
+            <div
+              data-testid="pdf-zoom-controls"
+              className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5"
+            >
+              <button
+                type="button"
+                data-testid="pdf-zoom-out"
+                onClick={() => setZoomFactor((z) => clampPdfZoom(z - PDF_ZOOM_STEP))}
+                disabled={zoomFactor <= MIN_PDF_ZOOM}
+                title={isBn ? 'পিডিএফ জুম আউট' : 'Zoom Out PDF'}
+                aria-label={isBn ? 'পিডিএফ জুম আউট' : 'Zoom Out PDF'}
+                className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="pdf-zoom-reset"
+                onClick={() => setZoomFactor(DEFAULT_PDF_ZOOM)}
+                title={isBn ? 'স্ক্রিনে ফিট করুন (১০০%)' : 'Reset PDF zoom to Fit (100%)'}
+                className="px-2 min-h-[30px] text-[11px] font-mono-num font-bold text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] rounded cursor-pointer"
+              >
+                {formatNumber(Math.round(zoomFactor * 100), lang)}%
+              </button>
+              <button
+                type="button"
+                data-testid="pdf-zoom-in"
+                onClick={() => setZoomFactor((z) => clampPdfZoom(z + PDF_ZOOM_STEP))}
+                disabled={zoomFactor >= MAX_PDF_ZOOM}
+                title={isBn ? 'পিডিএফ জুম ইন' : 'Zoom In PDF'}
+                aria-label={isBn ? 'পিডিএফ জুম ইন' : 'Zoom In PDF'}
+                className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {businessProfile.logoPngDataUrl && (
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="invoice-logo-size-slider"
+                  className="font-semibold text-[var(--text-secondary)] whitespace-nowrap"
+                >
+                  {isBn ? 'লোগোর আকার' : 'Logo Size'}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => commitLogoScale(logoScale - 10)}
+                  aria-label={isBn ? 'লোগো ছোট করুন' : 'Decrease logo size'}
+                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+                >
+                  −
+                </button>
+                <input
+                  id="invoice-logo-size-slider"
+                  data-testid="invoice-logo-size-slider"
+                  type="range"
+                  min={MIN_IMAGE_SCALE}
+                  max={MAX_IMAGE_SCALE}
+                  step={5}
+                  value={logoScale}
+                  onChange={(e) => setLogoScale(clampImageScale(e.target.value))}
+                  onPointerUp={() => onChangeLogoScale?.(logoScale)}
+                  onKeyUp={() => onChangeLogoScale?.(logoScale)}
+                  onBlur={() => onChangeLogoScale?.(logoScale)}
+                  className="w-24 sm:w-28 accent-[var(--accent)] cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => commitLogoScale(logoScale + 10)}
+                  aria-label={isBn ? 'লোগো বড় করুন' : 'Increase logo size'}
+                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+                >
+                  +
+                </button>
+                <span className="font-mono-num font-semibold text-[var(--text-primary)] w-10">
+                  {formatNumber(logoScale, lang)}%
+                </span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="invoice-signature-size-slider"
+                className="font-semibold text-[var(--text-secondary)] whitespace-nowrap"
+              >
+                {isBn ? 'উভয় স্বাক্ষরের আকার' : 'Both Signatures Size'}
+              </label>
+              <button
+                type="button"
+                data-testid="invoice-signature-size-dec"
+                onClick={() => commitSignatureScale(signatureScale - 10)}
+                aria-label={isBn ? 'স্বাক্ষর ছোট করুন' : 'Decrease signature size'}
+                className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+              >
+                −
+              </button>
+              <input
+                id="invoice-signature-size-slider"
+                data-testid="invoice-signature-size-slider"
+                type="range"
+                min={MIN_IMAGE_SCALE}
+                max={MAX_IMAGE_SCALE}
+                step={5}
+                value={signatureScale}
+                onChange={(e) => setSignatureScale(clampImageScale(e.target.value))}
+                onPointerUp={() => onChangeSignatureScale?.(signatureScale)}
+                onKeyUp={() => onChangeSignatureScale?.(signatureScale)}
+                onBlur={() => onChangeSignatureScale?.(signatureScale)}
+                className="w-24 sm:w-28 accent-[var(--accent)] cursor-pointer"
+              />
+              <button
+                type="button"
+                data-testid="invoice-signature-size-inc"
+                onClick={() => commitSignatureScale(signatureScale + 10)}
+                aria-label={isBn ? 'স্বাক্ষর বড় করুন' : 'Increase signature size'}
+                className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
+              >
+                +
+              </button>
+              <span
+                data-testid="invoice-signature-size-value"
+                className="font-mono-num font-semibold text-[var(--text-primary)] w-10"
+              >
+                {formatNumber(signatureScale, lang)}%
+              </span>
+            </div>
+
+            {(logoScale !== DEFAULT_IMAGE_SCALE || signatureScale !== DEFAULT_IMAGE_SCALE) && (
+              <button
+                type="button"
+                data-testid="invoice-reset-sizes-btn"
+                onClick={() => {
+                  commitLogoScale(DEFAULT_IMAGE_SCALE);
+                  commitSignatureScale(DEFAULT_IMAGE_SCALE);
+                }}
+                className="px-2.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer"
+              >
+                {isBn ? 'আকার রিসেট' : 'Reset Sizes'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Group 2 (Collapsible, collapsed by default): Actions & Image */}
+        {showActionsImageSegment && (
           <div
             data-testid="invoice-preview-toolbar"
-            className="aez-invoice-toolbar px-4 sm:px-5 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2 shrink-0"
+            className="aez-invoice-toolbar px-4 sm:px-5 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
           >
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {/* PDF-Only Zoom Controls */}
-              <div
-                data-testid="pdf-zoom-controls"
-                className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/70 p-0.5"
-              >
-                <button
-                  type="button"
-                  data-testid="pdf-zoom-out"
-                  onClick={() => setZoomFactor((z) => clampPdfZoom(z - PDF_ZOOM_STEP))}
-                  disabled={zoomFactor <= MIN_PDF_ZOOM}
-                  title={isBn ? 'পিডিএফ জুম আউট' : 'Zoom Out PDF'}
-                  aria-label={isBn ? 'পিডিএফ জুম আউট' : 'Zoom Out PDF'}
-                  className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                >
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  data-testid="pdf-zoom-reset"
-                  onClick={() => setZoomFactor(DEFAULT_PDF_ZOOM)}
-                  title={isBn ? 'স্ক্রিনে ফিট করুন (১০০%)' : 'Reset PDF zoom to Fit (100%)'}
-                  className="px-2 min-h-[30px] text-[11px] font-mono-num font-bold text-[var(--text-primary)] hover:bg-[var(--bg-surface)] rounded cursor-pointer"
-                >
-                  {formatNumber(Math.round(zoomFactor * 100), lang)}%
-                </button>
-                <button
-                  type="button"
-                  data-testid="pdf-zoom-in"
-                  onClick={() => setZoomFactor((z) => clampPdfZoom(z + PDF_ZOOM_STEP))}
-                  disabled={zoomFactor >= MAX_PDF_ZOOM}
-                  title={isBn ? 'পিডিএফ জুম ইন' : 'Zoom In PDF'}
-                  aria-label={isBn ? 'পিডিএফ জুম ইন' : 'Zoom In PDF'}
-                  className="min-w-[30px] min-h-[30px] flex items-center justify-center rounded hover:bg-[var(--bg-surface)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
-                >
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
               <button
                 type="button"
                 data-testid="invoice-preview-edit-btn"
                 onClick={() => onEditOrder(invoice)}
-                className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Edit2 className="w-3.5 h-3.5" />
                 <span>{isBn ? 'অর্ডার সম্পাদনা' : 'Edit Order'}</span>
               </button>
 
               {onUploadSignaturePng && (
-                <label className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5 cursor-pointer">
+                <label className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-secondary)] inline-flex items-center gap-1.5 cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
                   <span>
                     {businessProfile.signaturePngDataUrl
@@ -1289,156 +1433,6 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                 </label>
               )}
 
-              <button
-                type="button"
-                data-testid="invoice-preview-print-btn"
-                onClick={handlePrint}
-                className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>{isBn ? 'প্রিন্ট' : 'Print'}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="invoice-preview-download-btn"
-                disabled={downloading}
-                onClick={() => {
-                  setSelectedImageId(null);
-                  onDownloadPdf({
-                    logoScale,
-                    signatureScale,
-                  });
-                }}
-                className="min-h-[36px] px-3.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-              >
-                <FileDown className="w-3.5 h-3.5" />
-                <span>
-                  {downloading
-                    ? isBn
-                      ? 'তৈরি হচ্ছে...'
-                      : 'Generating...'
-                    : isBn
-                    ? 'পিডিএফ ডাউনলোড'
-                    : 'Download PDF'}
-                </span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Segment 2 (Collapsible): Logo Size, Signature Size, Signature Blank & Add Image */}
-        {showMediaSegment && (
-          <div
-            data-testid="invoice-size-controls"
-            className="aez-invoice-toolbar px-4 sm:px-5 py-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0"
-          >
-            <div className="flex flex-wrap items-center gap-4">
-              {businessProfile.logoPngDataUrl && (
-                <div className="flex items-center gap-2">
-                  <label
-                    htmlFor="invoice-logo-size-slider"
-                    className="font-semibold text-[var(--text-secondary)] whitespace-nowrap"
-                  >
-                    {isBn ? 'লোগোর আকার' : 'Logo Size'}
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => commitLogoScale(logoScale - 10)}
-                    aria-label={isBn ? 'লোগো ছোট করুন' : 'Decrease logo size'}
-                    className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
-                  >
-                    −
-                  </button>
-                  <input
-                    id="invoice-logo-size-slider"
-                    data-testid="invoice-logo-size-slider"
-                    type="range"
-                    min={MIN_IMAGE_SCALE}
-                    max={MAX_IMAGE_SCALE}
-                    step={5}
-                    value={logoScale}
-                    onChange={(e) => setLogoScale(clampImageScale(e.target.value))}
-                    onPointerUp={() => onChangeLogoScale?.(logoScale)}
-                    onKeyUp={() => onChangeLogoScale?.(logoScale)}
-                    onBlur={() => onChangeLogoScale?.(logoScale)}
-                    className="w-24 sm:w-28 accent-[var(--accent)] cursor-pointer"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => commitLogoScale(logoScale + 10)}
-                    aria-label={isBn ? 'লোগো বড় করুন' : 'Increase logo size'}
-                    className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
-                  >
-                    +
-                  </button>
-                  <span className="font-mono-num font-semibold text-[var(--text-primary)] w-10">
-                    {formatNumber(logoScale, lang)}%
-                  </span>
-                </div>
-              )}
-
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="invoice-signature-size-slider"
-                  className="font-semibold text-[var(--text-secondary)] whitespace-nowrap"
-                >
-                  {isBn ? 'উভয় স্বাক্ষরের আকার' : 'Both Signatures Size'}
-                </label>
-                <button
-                  type="button"
-                  data-testid="invoice-signature-size-dec"
-                  onClick={() => commitSignatureScale(signatureScale - 10)}
-                  aria-label={isBn ? 'স্বাক্ষর ছোট করুন' : 'Decrease signature size'}
-                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
-                >
-                  −
-                </button>
-                <input
-                  id="invoice-signature-size-slider"
-                  data-testid="invoice-signature-size-slider"
-                  type="range"
-                  min={MIN_IMAGE_SCALE}
-                  max={MAX_IMAGE_SCALE}
-                  step={5}
-                  value={signatureScale}
-                  onChange={(e) => setSignatureScale(clampImageScale(e.target.value))}
-                  onPointerUp={() => onChangeSignatureScale?.(signatureScale)}
-                  onKeyUp={() => onChangeSignatureScale?.(signatureScale)}
-                  onBlur={() => onChangeSignatureScale?.(signatureScale)}
-                  className="w-24 sm:w-28 accent-[var(--accent)] cursor-pointer"
-                />
-                <button
-                  type="button"
-                  data-testid="invoice-signature-size-inc"
-                  onClick={() => commitSignatureScale(signatureScale + 10)}
-                  aria-label={isBn ? 'স্বাক্ষর বড় করুন' : 'Increase signature size'}
-                  className="w-6 h-6 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] font-bold cursor-pointer"
-                >
-                  +
-                </button>
-                <span
-                  data-testid="invoice-signature-size-value"
-                  className="font-mono-num font-semibold text-[var(--text-primary)] w-10"
-                >
-                  {formatNumber(signatureScale, lang)}%
-                </span>
-              </div>
-
-              {(logoScale !== DEFAULT_IMAGE_SCALE || signatureScale !== DEFAULT_IMAGE_SCALE) && (
-                <button
-                  type="button"
-                  data-testid="invoice-reset-sizes-btn"
-                  onClick={() => {
-                    commitLogoScale(DEFAULT_IMAGE_SCALE);
-                    commitSignatureScale(DEFAULT_IMAGE_SCALE);
-                  }}
-                  className="px-2.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] cursor-pointer"
-                >
-                  {isBn ? 'আকার রিসেট' : 'Reset Sizes'}
-                </button>
-              )}
-
               {onUpdateBusinessProfile && (
                 <button
                   type="button"
@@ -1454,9 +1448,9 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                       ? 'একই লাইনে আরেকটি ফাঁকা স্বাক্ষর স্থান যোগ করুন'
                       : 'Add another blank signature slot on the same row'
                   }
-                  className="px-2.5 py-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-[11px] font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
+                  className="min-h-[34px] px-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-xs font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1 disabled:opacity-45 cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-3.5 h-3.5" />
                   <span>{isBn ? 'স্বাক্ষর স্থান' : 'Signature Blank'}</span>
                 </button>
               )}
@@ -1469,9 +1463,9 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                       ? 'পিডিএফে এক বা একাধিক ছবি যোগ করুন এবং যেকোনো স্থানে টেনে বসান'
                       : 'Add one or more images and drag them anywhere on the PDF'
                   }
-                  className="px-2.5 py-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-[11px] font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[34px] px-2.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] hover:opacity-90 text-xs font-semibold text-[var(--accent-ink)] inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <ImageIcon className="w-3 h-3" />
+                  <ImageIcon className="w-3.5 h-3.5" />
                   <span>
                     {isBn
                       ? placedImages.length > 0
@@ -1490,6 +1484,16 @@ export const InvoicePreviewModal: React.FC<Props> = ({
                   />
                 </label>
               )}
+
+              <button
+                type="button"
+                data-testid="invoice-preview-print-btn"
+                onClick={handlePrint}
+                className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{isBn ? 'প্রিন্ট' : 'Print'}</span>
+              </button>
             </div>
 
             <span className="text-[11px] text-[var(--text-muted)]">

@@ -567,3 +567,152 @@ export function applyGlobalPartyUpdate(
     ],
   };
 }
+
+export interface DeletePartyResult {
+  nextLedger: LedgerData;
+  removedIds: string[];
+  removedTransactionCount: number;
+  removedSettlementCount: number;
+}
+
+/**
+ * Deletes a customer or supplier from savedCustomers/savedSuppliers and, when
+ * `deleteTransactions` is true (default), also removes their matching sales or
+ * purchases and linked AR/AP settlements so the party does not reappear in the
+ * synthesized directory and cloud sync propagates deletion tombstones.
+ */
+export function deletePartyFromLedger(
+  ledger: LedgerData,
+  role: 'customer' | 'supplier',
+  partyName: string,
+  options?: { deleteTransactions?: boolean }
+): DeletePartyResult {
+  const targetKey = normalizePartyKey(partyName);
+  if (!targetKey) {
+    return {
+      nextLedger: ledger,
+      removedIds: [],
+      removedTransactionCount: 0,
+      removedSettlementCount: 0,
+    };
+  }
+
+  const deleteTransactions = options?.deleteTransactions !== false;
+  const nowIso = new Date().toISOString();
+  const removedIds: string[] = [];
+
+  let nextSavedCustomers = ledger.savedCustomers;
+  let nextSavedSuppliers = ledger.savedSuppliers;
+  let nextSales = ledger.sales;
+  let nextPurchases = ledger.purchases;
+  let nextSettlements = ledger.settlements;
+  const removedTxnIdSet = new Set<string>();
+  let removedSettlementCount = 0;
+
+  if (role === 'customer') {
+    nextSavedCustomers = (ledger.savedCustomers || []).filter((c) => {
+      if (normalizePartyKey(c.name) === targetKey) {
+        removedIds.push(c.id);
+        return false;
+      }
+      return true;
+    });
+
+    if (deleteTransactions) {
+      nextSales = ledger.sales.filter((s) => {
+        if (normalizePartyKey(s.customerName) === targetKey) {
+          removedTxnIdSet.add(s.id);
+          removedIds.push(s.id);
+          return false;
+        }
+        return true;
+      });
+      if (removedTxnIdSet.size > 0) {
+        nextSettlements = ledger.settlements.filter((st) => {
+          if (st.kind === 'ar' && removedTxnIdSet.has(st.referenceId)) {
+            removedIds.push(st.id);
+            removedSettlementCount += 1;
+            return false;
+          }
+          return true;
+        });
+      }
+    }
+  } else {
+    nextSavedSuppliers = (ledger.savedSuppliers || []).filter((s) => {
+      if (normalizePartyKey(s.name) === targetKey) {
+        removedIds.push(s.id);
+        return false;
+      }
+      return true;
+    });
+
+    if (deleteTransactions) {
+      nextPurchases = ledger.purchases.filter((p) => {
+        if (normalizePartyKey(p.supplierName) === targetKey) {
+          removedTxnIdSet.add(p.id);
+          removedIds.push(p.id);
+          return false;
+        }
+        return true;
+      });
+      if (removedTxnIdSet.size > 0) {
+        nextSettlements = ledger.settlements.filter((st) => {
+          if (st.kind === 'ap' && removedTxnIdSet.has(st.referenceId)) {
+            removedIds.push(st.id);
+            removedSettlementCount += 1;
+            return false;
+          }
+          return true;
+        });
+      }
+    }
+  }
+
+  let nextRegistry = ledger.invoiceRegistry;
+  if (deleteTransactions && nextRegistry && removedTxnIdSet.size > 0) {
+    const kindPrefix = `${role === 'customer' ? 'sale' : 'purchase'}::`;
+    const partySegment = `::${targetKey}::`;
+    const nextEntries = { ...nextRegistry.entries };
+    let changed = false;
+    for (const k of Object.keys(nextEntries)) {
+      if (k.startsWith(kindPrefix) && k.includes(partySegment)) {
+        delete nextEntries[k];
+        changed = true;
+      }
+    }
+    if (changed) {
+      nextRegistry = { ...nextRegistry, entries: nextEntries };
+    }
+  }
+
+  const nextLedger: LedgerData = {
+    ...ledger,
+    savedCustomers: nextSavedCustomers,
+    savedSuppliers: nextSavedSuppliers,
+    sales: nextSales,
+    purchases: nextPurchases,
+    settlements: nextSettlements,
+    ...(nextRegistry ? { invoiceRegistry: nextRegistry } : {}),
+    auditLog: [
+      ...ledger.auditLog,
+      {
+        id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: nowIso,
+        action: 'delete',
+        entityType: role === 'customer' ? 'CustomerProfile' : 'SupplierProfile',
+        summary: `Deleted ${role} ${partyName.trim()}${
+          removedTxnIdSet.size > 0 ? ` (${removedTxnIdSet.size} transactions)` : ''
+        }`,
+      },
+    ],
+  };
+
+  return {
+    nextLedger,
+    removedIds,
+    removedTransactionCount: removedTxnIdSet.size,
+    removedSettlementCount,
+  };
+}
+

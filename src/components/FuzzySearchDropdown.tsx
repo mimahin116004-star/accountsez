@@ -495,7 +495,8 @@ export function FuzzySearchDropdown<T extends FuzzySearchItem>({
               ? 'পণ্যের নাম বা কোড লিখে খুঁজুন...'
               : 'Search item by name or SKU...')
           }
-          className={`w-full min-h-[44px] pl-9 pr-14 rounded-lg border bg-[var(--bg-surface)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 disabled:opacity-60 ${
+          title={query || undefined}
+          className={`w-full min-h-[44px] pl-9 pr-14 rounded-lg border bg-[var(--bg-surface)] text-xs sm:text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 disabled:opacity-60 ${
             lang === 'bn' && hasBanglaWarning
               ? 'border-red-500 focus:ring-red-500/20'
               : 'border-[var(--border-hairline)] focus:ring-[var(--accent)]'
@@ -574,7 +575,7 @@ export function FuzzySearchDropdown<T extends FuzzySearchItem>({
 
       {isOpen && (
         <div
-          className={`absolute left-0 right-0 sm:min-w-[360px] max-w-[calc(100vw-2rem)] top-full mt-1.5 z-40 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-lg overflow-hidden ${dropdownClassName}`}
+          className={`absolute left-0 right-0 sm:min-w-[400px] sm:max-w-[520px] max-w-[calc(100vw-2rem)] top-full mt-1.5 z-40 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-lg overflow-hidden ${dropdownClassName}`}
         >
           {wordSuggestions.length > 0 && (
             <div className="px-3 py-2 bg-[var(--bg-subtle)]/75 border-b border-[var(--border-hairline)]">
@@ -794,12 +795,12 @@ export function FuzzySearchDropdown<T extends FuzzySearchItem>({
                       onClick={() => handleSelectItem(item)}
                       className="flex-1 min-w-0 text-left px-3.5 py-2.5 space-y-1 cursor-pointer"
                     >
-                      <div className="flex items-center justify-between gap-2.5">
-                        <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <span className="text-xs sm:text-[13px] font-semibold text-[var(--text-primary)] whitespace-normal break-words leading-snug min-w-0">
                           {item.name}
                         </span>
                         <span
-                          className={`shrink-0 text-xs font-mono-num font-semibold ${
+                          className={`shrink-0 text-[11px] sm:text-xs font-mono-num font-semibold whitespace-nowrap ${
                             outOfStock ? 'text-red-700' : 'text-[var(--accent-ink)]'
                           }`}
                         >

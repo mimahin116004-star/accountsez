@@ -2317,7 +2317,7 @@ export const SalesView: React.FC<Props> = ({
                           </div>
                         )}
                       </td>
-                      <td className="py-2.5 px-4">
+                      <td className="py-2.5 px-4 text-xs sm:text-[13px] whitespace-normal break-words min-w-[140px] leading-snug">
                         {prod ? resolveLocalizedRecordField(prod.name, prod.nameBn, lang, 'product') : '—'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">

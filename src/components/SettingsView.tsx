@@ -190,7 +190,7 @@ export const SettingsView: React.FC<Props> = ({
   const [profileError, setProfileError] = useState<FormFieldError | null>(null);
   const [profileSaved, setProfileSaved] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
-  const [activeBox, setActiveBox] = useState<SettingsBoxId>('business');
+  const [activeBox, setActiveBox] = useState<SettingsBoxId | null>(null);
   const activePanelRef = useRef<HTMLDivElement | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{
     kind: 'logo' | 'signature' | 'mfs' | 'pair';
@@ -230,11 +230,16 @@ export const SettingsView: React.FC<Props> = ({
   };
 
   const handleSelectBox = (boxId: SettingsBoxId) => {
-    setActiveBox(boxId);
-    window.requestAnimationFrame(() => {
-      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-        activePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    setActiveBox((prev) => {
+      const next = prev === boxId ? null : boxId;
+      if (next !== null) {
+        window.requestAnimationFrame(() => {
+          if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+            activePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        });
       }
+      return next;
     });
   };
 
@@ -929,8 +934,9 @@ export const SettingsView: React.FC<Props> = ({
     (lang === 'bn' ? businessName.trim() : (ledger.profile.businessNameBn || '').trim()) ||
     'একাউন্টস ইজি শপ';
 
-  const activeBoxDescriptor =
-    SETTINGS_BOX_DESCRIPTORS.find((b) => b.id === activeBox) ?? SETTINGS_BOX_DESCRIPTORS[0];
+  const activeBoxDescriptor = activeBox
+    ? SETTINGS_BOX_DESCRIPTORS.find((b) => b.id === activeBox) ?? null
+    : null;
 
   const themeSummary = getThemeSummaryLabel({
     themeMode,
@@ -1051,6 +1057,7 @@ export const SettingsView: React.FC<Props> = ({
               type="button"
               data-testid={`settings-box-${box.id}`}
               aria-pressed={isActive}
+              aria-expanded={isActive}
               onClick={() => handleSelectBox(box.id)}
               className={`min-h-[76px] p-3.5 rounded-xl border text-left cursor-pointer flex items-start gap-3 ${
                 isActive
@@ -1091,7 +1098,7 @@ export const SettingsView: React.FC<Props> = ({
 
       {/* Active Box Workspace */}
       <div ref={activePanelRef} data-testid="settings-active-panel">
-        {isProfileSettingsBox(activeBox) && (
+        {activeBox && activeBoxDescriptor && isProfileSettingsBox(activeBox) && (
           <form
             noValidate
             onSubmit={handleSaveProfile}
@@ -2160,7 +2167,7 @@ export const SettingsView: React.FC<Props> = ({
         )}
 
       {/* Account Email & Password Login */}
-      {activeBox === 'credentials' && (
+      {activeBox === 'credentials' && activeBoxDescriptor && (
         <form
           noValidate
           onSubmit={handleSaveCredentials}
@@ -2367,7 +2374,7 @@ export const SettingsView: React.FC<Props> = ({
         </form>
       )}
 
-      {activeBox === 'backup' && (
+      {activeBox === 'backup' && activeBoxDescriptor && (
         <div
           data-testid="settings-backup-panel"
           className="aez-card-decorated rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5"

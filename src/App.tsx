@@ -7,6 +7,7 @@ import { BusinessSetupWizard } from './components/BusinessSetupWizard';
 import { CashBalanceView } from './components/CashBalanceView';
 import { DailyTargetView } from './components/DailyTargetView';
 import { DashboardView } from './components/DashboardView';
+import { DismissibleOverlay } from './components/DismissibleOverlay';
 import { InventoryView } from './components/InventoryView';
 import { MonthlyFixedExpenseView } from './components/MonthlyFixedExpenseView';
 import { PartiesDirectoryView } from './components/PartiesDirectoryView';
@@ -75,8 +76,18 @@ import { formatDateDDMMYYYY, getDhakaMonthKey, getDhakaToday } from './utils/dat
 import { clampAttachmentScale } from './utils/imageAssets';
 import { recordInvoicePreviewOrExport } from './utils/invoice';
 import { evaluateLastThreeHoursWindow, getDhakaTimeInfo } from './utils/operationHours';
+import {
+  buildExitGuardHistoryState,
+  buildModuleHistoryState,
+  buildRootHistoryState,
+  resolvePopStateDecision,
+} from './utils/navigationHistory';
 import { sanitizePdfPlacedImages } from './utils/pdfPageLayout';
-import { applyGlobalPartyUpdate, type GlobalPartyEditPayload } from './utils/partyDirectory';
+import {
+  applyGlobalPartyUpdate,
+  deletePartyFromLedger,
+  type GlobalPartyEditPayload,
+} from './utils/partyDirectory';
 import type { ProductGroupDescriptor } from './utils/productGrouping';
 import { applyThemeToDocument } from './utils/themeStudio';
 import { DEFAULT_MFS_ACCOUNTS } from './utils/demoSeed';
@@ -244,6 +255,12 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [openNewProductInPurchase, setOpenNewProductInPurchase] = useState(false);
   const [targetProductGroup, setTargetProductGroup] = useState<ProductGroupDescriptor | null>(null);
+  const [targetPurchaseProductId, setTargetPurchaseProductId] = useState<string | null>(null);
+  const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const historyInitializedRef = useRef(false);
+  const allowExitRef = useRef(false);
+  const activeModuleRef = useRef<ModuleId>('dashboard');
+  activeModuleRef.current = activeModule;
   const [dhakaNow, setDhakaNow] = useState<Date>(() => new Date());
   const [dhakaToday, setDhakaToday] = useState<string>(() => getDhakaToday());
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getDhakaMonthKey());
@@ -1094,6 +1111,76 @@ export default function App() {
     [mutateLedger]
   );
 
+  const handleDeleteParty = useCallback(
+    (role: 'customer' | 'supplier', partyName: string) => {
+      const curLedger = latestRef.current.ledger;
+      if (!curLedger) return;
+      const preview = deletePartyFromLedger(curLedger, role, partyName, {
+        deleteTransactions: true,
+      });
+      if (preview.removedIds.length === 0 && curLedger === preview.nextLedger) return;
+      mutateLedger(
+        (prev) =>
+          deletePartyFromLedger(prev, role, partyName, {
+            deleteTransactions: true,
+          }).nextLedger,
+        preview.removedIds
+      );
+    },
+    [mutateLedger]
+  );
+
+  const navigateToModule = useCallback((next: ModuleId) => {
+    setExitConfirmOpen(false);
+    if (next === activeModuleRef.current) return;
+    if (typeof window !== 'undefined' && historyInitializedRef.current) {
+      if (next === 'dashboard') {
+        window.history.replaceState(buildExitGuardHistoryState(), '');
+      } else {
+        window.history.pushState(buildModuleHistoryState(next), '');
+      }
+    }
+    setActiveModule(next);
+  }, []);
+
+  const isAuthenticatedWorkspace = Boolean(user && ledger?.profile.setupCompleted);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!isAuthenticatedWorkspace) {
+      historyInitializedRef.current = false;
+      allowExitRef.current = false;
+      setExitConfirmOpen(false);
+      return;
+    }
+
+    if (!historyInitializedRef.current) {
+      historyInitializedRef.current = true;
+      allowExitRef.current = false;
+      window.history.replaceState(buildRootHistoryState(), '');
+      window.history.pushState(buildExitGuardHistoryState(), '');
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      if (allowExitRef.current) return;
+      const decision = resolvePopStateDecision(event.state, activeModuleRef.current);
+      if (decision.action === 'navigate') {
+        setExitConfirmOpen(false);
+        setActiveModule(decision.moduleId);
+        if (event.state && typeof event.state === 'object' && 'aezRoot' in event.state) {
+          window.history.pushState(buildExitGuardHistoryState(), '');
+        }
+      } else if (decision.action === 'show-exit-confirm') {
+        setExitConfirmOpen(true);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isAuthenticatedWorkspace]);
+
   const handleUpdateProductGrouping = useCallback(
     (payload: {
       customProductClusters: NonNullable<LedgerData['customProductClusters']>;
@@ -1503,7 +1590,7 @@ export default function App() {
       }}
       onAddBusiness={() => setAddingBusiness(true)}
       activeModule={activeModule}
-      onNavigate={setActiveModule}
+      onNavigate={navigateToModule}
       selectedMonth={monthSnapshot.monthKey}
       availableMonths={ledgerState.orderedMonthKeys}
       onSelectMonth={setSelectedMonth}
@@ -1566,7 +1653,7 @@ export default function App() {
           mfsAccounts={ledger.profile.mfsAccounts}
           lang={activeLang}
           isRefreshing={isSyncing || switchingBusiness}
-          onNavigate={setActiveModule}
+          onNavigate={navigateToModule}
           onUpdatePartyProfile={handleUpdatePartyProfile}
         />
       )}
@@ -1578,7 +1665,7 @@ export default function App() {
           activeBusinessId={activeBusinessId}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
-          onGoToInventory={() => setActiveModule('inventory')}
+          onGoToInventory={() => navigateToModule('inventory')}
           onQuickEditProduct={handleQuickEditProduct}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
           onUpdateInvoiceNumber={handleUpdateInvoiceNumber}
@@ -1701,10 +1788,12 @@ export default function App() {
           activeBusinessId={activeBusinessId}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
-          onGoToInventory={() => setActiveModule('inventory')}
+          onGoToInventory={() => navigateToModule('inventory')}
           onQuickEditProduct={handleQuickEditProduct}
           openNewProductOnEnter={openNewProductInPurchase}
           targetProductGroup={targetProductGroup}
+          targetProductId={targetPurchaseProductId}
+          onTargetProductConsumed={() => setTargetPurchaseProductId(null)}
           onClearTargetProductGroup={() => setTargetProductGroup(null)}
           onNewProductIntentConsumed={() => setOpenNewProductInPurchase(false)}
           onEnsureInvoiceRevision={handleEnsureInvoiceRevision}
@@ -1894,8 +1983,15 @@ export default function App() {
           lang={activeLang}
           onGoToPurchaseNewProduct={(group) => {
             setTargetProductGroup(group || null);
+            setTargetPurchaseProductId(null);
             setOpenNewProductInPurchase(true);
-            setActiveModule('purchases');
+            navigateToModule('purchases');
+          }}
+          onGoToPurchaseProduct={(productId) => {
+            setTargetProductGroup(null);
+            setOpenNewProductInPurchase(false);
+            setTargetPurchaseProductId(productId);
+            navigateToModule('purchases');
           }}
           onQuickEditProduct={handleQuickEditProduct}
           onUpdatePartyProfile={handleUpdatePartyProfile}
@@ -1997,7 +2093,7 @@ export default function App() {
           monthSnapshot={monthSnapshot}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
-          onNavigate={setActiveModule}
+          onNavigate={navigateToModule}
           onSaveOpeningBalances={(opening: OpeningBalanceEntry) => {
             mutateLedger((prev) => ({ ...prev, openingBalances: opening }));
           }}
@@ -2063,7 +2159,7 @@ export default function App() {
           monthSnapshot={monthSnapshot}
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
-          onNavigate={setActiveModule}
+          onNavigate={navigateToModule}
           onSaveExpense={(exp: ExpenseRecord, isEdit: boolean) => {
             mutateLedger((prev) => ({
               ...prev,
@@ -2261,6 +2357,7 @@ export default function App() {
           selectedMonth={monthSnapshot.monthKey}
           lang={activeLang}
           onUpdatePartyProfile={handleUpdatePartyProfile}
+          onDeleteParty={handleDeleteParty}
         />
       )}
 
@@ -2335,6 +2432,58 @@ export default function App() {
             mutateLedger(() => imported);
           }}
         />
+      )}
+
+      {exitConfirmOpen && (
+        <DismissibleOverlay
+          onClose={() => {
+            setExitConfirmOpen(false);
+            window.history.pushState(buildExitGuardHistoryState(), '');
+          }}
+          ariaLabel={activeLang === 'bn' ? 'অ্যাপ থেকে বের হওয়ার নিশ্চিতকরণ' : 'Exit confirmation'}
+          overlayClassName="!z-[100]"
+        >
+          <div
+            data-testid="exit-confirm-modal"
+            className="w-full max-w-sm rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-[var(--text-primary)]">
+                {activeLang === 'bn' ? 'আপনি কি বের হতে চান?' : 'Do you want to exit?'}
+              </h3>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                {activeLang === 'bn'
+                  ? 'হ্যাঁ চাপলে আপনি Accounts EZ থেকে বের হয়ে যাবেন।'
+                  : 'Press Yes to leave Accounts EZ, or No to stay on the Dashboard.'}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                data-testid="exit-confirm-no"
+                onClick={() => {
+                  setExitConfirmOpen(false);
+                  window.history.pushState(buildExitGuardHistoryState(), '');
+                }}
+                className="min-h-[40px] px-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-sm font-semibold text-[var(--text-primary)] cursor-pointer"
+              >
+                {activeLang === 'bn' ? 'না' : 'No'}
+              </button>
+              <button
+                type="button"
+                data-testid="exit-confirm-yes"
+                onClick={() => {
+                  setExitConfirmOpen(false);
+                  allowExitRef.current = true;
+                  window.history.back();
+                }}
+                className="min-h-[40px] px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer"
+              >
+                {activeLang === 'bn' ? 'হ্যাঁ' : 'Yes'}
+              </button>
+            </div>
+          </div>
+        </DismissibleOverlay>
       )}
     </AppShell>
   );

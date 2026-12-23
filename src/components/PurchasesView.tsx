@@ -118,8 +118,10 @@ interface Props {
   onQuickEditProduct?: (productId: string, patch: { name: string; unit: UnitType }) => void;
   openNewProductOnEnter?: boolean;
   targetProductGroup?: ProductGroupDescriptor | null;
+  targetProductId?: string | null;
   onClearTargetProductGroup?: () => void;
   onNewProductIntentConsumed?: () => void;
+  onTargetProductConsumed?: () => void;
   onEnsureInvoiceRevision: (
     kind: 'sale' | 'purchase',
     groupKey: string,
@@ -155,8 +157,10 @@ export const PurchasesView: React.FC<Props> = ({
   onQuickEditProduct,
   openNewProductOnEnter = false,
   targetProductGroup = null,
+  targetProductId = null,
   onClearTargetProductGroup,
   onNewProductIntentConsumed,
+  onTargetProductConsumed,
   onEnsureInvoiceRevision,
   onUpdateInvoiceNumber,
   onUpdateInvoiceNote,
@@ -204,7 +208,7 @@ export const PurchasesView: React.FC<Props> = ({
     makeLine(openNewProductOnEnter || ledger.products.length === 0),
   ]);
   const [entryOpen, setEntryOpen] = useState(
-    () => Boolean(openNewProductOnEnter || targetProductGroup)
+    () => Boolean(openNewProductOnEnter || targetProductGroup || targetProductId)
   );
   const [outOfStockOpen, setOutOfStockOpen] = useState(true);
   const [calcPreviewOpen, setCalcPreviewOpen] = useState(true);
@@ -804,6 +808,41 @@ export const PurchasesView: React.FC<Props> = ({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openNewProductOnEnter]);
+
+  // Redirected from Inventory product "+" button -> open Purchase Entry with that specific product selected
+  useEffect(() => {
+    if (!targetProductId) return;
+    if (!ledger.products.some((p) => p.id === targetProductId)) {
+      onTargetProductConsumed?.();
+      return;
+    }
+    setEntryOpen(true);
+    setEditingIds([]);
+    setError(null);
+    let targetIdx = 0;
+    setLines((prev) => {
+      if (
+        prev.length === 1 &&
+        !prev[0].newGoodName.trim() &&
+        !prev[0].quantity.trim() &&
+        !prev[0].totalPrice.trim()
+      ) {
+        targetIdx = 0;
+        return [{ ...prev[0], isNewProduct: false, productId: targetProductId, newGoodName: '' }];
+      }
+      targetIdx = prev.length;
+      return [...prev, { ...makeLine(false), productId: targetProductId }];
+    });
+    onTargetProductConsumed?.();
+    window.setTimeout(() => {
+      const el = document.getElementById(`pur-qty-${targetIdx}`) as HTMLInputElement | null;
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ block: 'center', behavior: 'auto' });
+      }
+    }, 60);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetProductId]);
 
   const editingOrigRows = useMemo(
     () =>
@@ -1891,6 +1930,16 @@ export const PurchasesView: React.FC<Props> = ({
                 </span>
               </button>
             </div>
+            {supplySourceType === 'factory' && (
+              <p
+                data-testid="factory-cost-mandatory-note"
+                className="text-[11px] font-medium text-purple-900 bg-purple-50 border border-purple-200 rounded-lg px-3 py-1.5"
+              >
+                {lang === 'bn'
+                  ? 'প্রতিটি পণ্যের খরচ (মূল্য) অবশ্যই লিখতে হবে এবং এটি সাধারণ ক্রয়ের মতো মজুদে হিসাব হবে; পেমেন্ট বা বকেয়া ঐচ্ছিক।'
+                  : 'Each product cost is mandatory and counts in Inventory & average cost like a normal purchase; payment or payables are optional.'}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2336,7 +2385,11 @@ export const PurchasesView: React.FC<Props> = ({
                         htmlFor={`pur-total-${idx}`}
                         className="block text-xs font-medium text-[var(--text-secondary)] mb-1"
                       >
-                        {t('totalPurchasePrice', lang)} *
+                        {supplySourceType === 'factory'
+                          ? lang === 'bn'
+                            ? 'পণ্যের মোট খরচ (মজুদের জন্য আবশ্যক) *'
+                            : 'Total Product Cost (Mandatory for Inventory) *'
+                          : `${t('totalPurchasePrice', lang)} *`}
                       </label>
                       <LocalizedNumberInput
                         id={`pur-total-${idx}`}
@@ -2463,7 +2516,7 @@ export const PurchasesView: React.FC<Props> = ({
               {lineComputations.map((c, idx) => (
                 <div key={c.line.key} className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
                   {lines.length > 1 && (
-                    <div className="font-semibold text-[var(--text-primary)] truncate">
+                    <div className="font-semibold text-[var(--text-primary)] whitespace-normal break-words leading-snug">
                       #{formatNumber(idx + 1, lang)} · {c.selectedProduct?.name ? resolveLocalizedRecordField(c.selectedProduct.name, c.selectedProduct.nameBn, lang, 'product') : ''}
                     </div>
                   )}
@@ -2649,7 +2702,7 @@ export const PurchasesView: React.FC<Props> = ({
                           </div>
                         )}
                       </td>
-                      <td className="py-2.5 px-4">
+                      <td className="py-2.5 px-4 text-xs sm:text-[13px] whitespace-normal break-words min-w-[140px]">
                         {prod ? resolveLocalizedRecordField(prod.name, prod.nameBn, lang, 'product') : '—'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono-num whitespace-nowrap">

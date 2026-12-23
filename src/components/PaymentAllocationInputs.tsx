@@ -380,8 +380,8 @@ export const PaymentAllocationInputs: React.FC<Props> = ({
           ) : allocated <= 0.005 ? (
             <span data-testid="payment-optional-status" className="font-medium text-purple-800">
               {lang === 'bn'
-                ? 'ঐচ্ছিক — কোনো পেমেন্ট বা বকেয়া রেকর্ড হবে না'
-                : 'Optional — No payment or payable recorded'}
+                ? 'ঐচ্ছিক — কোনো পেমেন্ট বা বকেয়া নেই (পণ্যের খরচ মজুদে যুক্ত হবে)'
+                : 'Optional — No payment or payable (goods cost still counts in inventory)'}
             </span>
           ) : Math.abs(diff) <= 0.01 ? (
             <span className="font-medium text-emerald-700">

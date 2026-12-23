@@ -1468,4 +1468,105 @@ test('allocateInvoicePayments preserves zero and partial allocations without for
   assert.equal(partialAlloc[1].credit, 100);
 });
 
+test('Multi-item factory purchase with no payment/payable updates inventory, moving-average cost, and subsequent sale COGS like a normal purchase', () => {
+  const ledger = createEmptyLedger({ setupCompleted: true });
+  ledger.profile.initialMonthKey = '2026-10';
+  ledger.openingBalances = { monthKey: '2026-10', cash: 25000, bank: 0, bkash: 0, otherMfs: {} };
+  ledger.products = [
+    { id: 'p1', name: 'Steel Rod', unit: 'KG', createdAt: '2026-10-01T08:00:00Z' },
+    { id: 'p2', name: 'Copper Wire', unit: 'Coil', createdAt: '2026-10-01T08:00:00Z' },
+  ];
+  ledger.purchases = [
+    // Normal vendor purchase of 10 KG Steel Rod @ 100 = 1000
+    {
+      id: 'pur-vendor-1',
+      supplierName: 'Rahman Traders',
+      supplySourceType: 'vendor',
+      date: '2026-10-02',
+      productId: 'p1',
+      quantity: 10,
+      totalPrice: 1000,
+      payments: { cash: 1000, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-10-02T09:00:00Z',
+      updatedAt: '2026-10-02T09:00:00Z',
+    },
+    // Factory purchase (no payment, no payable) of 10 KG Steel Rod @ 200 = 2000 & 5 Coil Copper Wire @ 400 = 2000
+    {
+      id: 'pur-fac-a',
+      invoiceGroupId: 'inv-fac-1',
+      supplierName: 'Apex Rolling Mill',
+      supplySourceType: 'factory',
+      date: '2026-10-05',
+      productId: 'p1',
+      quantity: 10,
+      totalPrice: 2000,
+      payments: { cash: 0, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-10-05T10:00:00Z',
+      updatedAt: '2026-10-05T10:00:00Z',
+    },
+    {
+      id: 'pur-fac-b',
+      invoiceGroupId: 'inv-fac-1',
+      supplierName: 'Apex Rolling Mill',
+      supplySourceType: 'factory',
+      date: '2026-10-05',
+      productId: 'p2',
+      quantity: 5,
+      totalPrice: 2000,
+      payments: { cash: 0, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-10-05T10:00:00Z',
+      updatedAt: '2026-10-05T10:00:00Z',
+    },
+  ];
+  ledger.sales = [
+    {
+      id: 'sale-1',
+      customerName: 'Karim Enterprise',
+      date: '2026-10-06',
+      productId: 'p1',
+      quantity: 8,
+      totalPrice: 2000,
+      payments: { cash: 2000, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-10-06T12:00:00Z',
+      updatedAt: '2026-10-06T12:00:00Z',
+    },
+    {
+      id: 'sale-2',
+      customerName: 'Karim Enterprise',
+      date: '2026-10-06',
+      productId: 'p2',
+      quantity: 2,
+      totalPrice: 1100,
+      payments: { cash: 1100, bank: 0, bkash: 0, otherMfs: {}, credit: 0 },
+      createdAt: '2026-10-06T12:05:00Z',
+      updatedAt: '2026-10-06T12:05:00Z',
+    },
+  ];
+
+  const state = recomputeLedgerState(ledger, '2026-10-10');
+  const sale1 = state.months['2026-10'].sales.find((s) => s.id === 'sale-1');
+  const sale2 = state.months['2026-10'].sales.find((s) => s.id === 'sale-2');
+  assert.ok(sale1 && sale2);
+
+  // Steel Rod moving average: (1000 + 2000) / (10 + 10) = 150/KG; 8 sold -> COGS 1200, remaining 12 KG = 1800
+  assert.equal(sale1.cogs, 1200);
+  assert.equal(sale1.grossProfit, 800);
+  assert.equal(state.currentStockByProduct.p1.quantity, 12);
+  assert.equal(state.currentStockByProduct.p1.avgCost, 150);
+  assert.equal(state.currentStockByProduct.p1.totalValue, 1800);
+
+  // Copper Wire: 5 * 400 = 2000; 2 sold -> COGS 800, GP 300, remaining 3 Coil = 1200
+  assert.equal(sale2.cogs, 800);
+  assert.equal(sale2.grossProfit, 300);
+  assert.equal(state.currentStockByProduct.p2.quantity, 3);
+  assert.equal(state.currentStockByProduct.p2.avgCost, 400);
+  assert.equal(state.currentStockByProduct.p2.totalValue, 1200);
+
+  // Cash: 25000 - 1000 (vendor) + 2000 + 1100 (sales) = 27100; 0 AP created
+  assert.equal(state.months['2026-10'].closingBalances.cash, 27100);
+  assert.equal(state.months['2026-10'].totalPurchases, 5000);
+  assert.equal(state.payables.length, 0);
+});
+
+
 

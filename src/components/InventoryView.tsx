@@ -69,6 +69,7 @@ interface Props {
   lang: Language;
   onAddProduct?: (product: Product) => void;
   onGoToPurchaseNewProduct?: (targetGroup?: ProductGroupDescriptor) => void;
+  onGoToPurchaseProduct?: (productId: string) => void;
   onAddOpeningInventory: (product: Product, opening: OpeningInventoryItem) => void;
   onEditProduct: (updatedProduct: Product, updatedOpening?: OpeningInventoryItem | null) => void;
   onQuickEditProduct?: (productId: string, patch: { name: string; unit: UnitType }) => void;
@@ -89,6 +90,7 @@ export const InventoryView: React.FC<Props> = ({
   selectedMonth,
   lang,
   onGoToPurchaseNewProduct,
+  onGoToPurchaseProduct,
   onAddOpeningInventory,
   onEditProduct,
   onQuickEditProduct,
@@ -665,7 +667,7 @@ export const InventoryView: React.FC<Props> = ({
     [inventoryClusters]
   );
 
-  const defaultExpanded = groupClusters.length <= 6;
+  const defaultExpanded = false;
   const isClusterExpanded = (key: string) =>
     key in expandedGroups ? Boolean(expandedGroups[key]) : defaultExpanded;
 
@@ -859,7 +861,7 @@ export const InventoryView: React.FC<Props> = ({
                 ? 'পণ্য তালিকা (বিস্তারিত দেখতে গ্রুপ বা পণ্যে ক্লিক করুন)'
                 : 'Inventory Valuation Sheet (Click any group or product row)'}
             </h3>
-            {groupClusters.length >= 2 && (
+            {groupClusters.length >= 1 && (
               <button
                 type="button"
                 onClick={() => setAllGroupsExpanded(!allGroupsExpanded)}
@@ -950,53 +952,113 @@ export const InventoryView: React.FC<Props> = ({
                     indented: boolean
                   ) => {
                     const isSelected = selectedProductId === p.id;
+                    const isOutOfStock = st.quantity <= 0.0001;
+                    const localizedName = resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product');
                     return (
                       <tr
                         key={p.id}
                         onClick={() => setSelectedProductId(p.id)}
                         data-testid={`inventory-row-${p.id}`}
+                        data-out-of-stock={isOutOfStock ? 'true' : 'false'}
                         aria-selected={isSelected}
                         className={`cursor-pointer transition-colors ${
-                          isSelected
+                          isOutOfStock
+                            ? isSelected
+                              ? 'bg-red-100 hover:bg-red-100 border-l-4 border-l-red-600'
+                              : 'bg-red-50/90 hover:bg-red-100/80 border-l-4 border-l-red-500'
+                            : isSelected
                             ? 'bg-[var(--accent-soft)]/70'
                             : 'hover:bg-[var(--bg-subtle)]/75'
                         }`}
                       >
                         <td className={`py-2.5 pr-4 font-medium ${indented ? 'pl-9 sm:pl-11' : 'px-4'}`}>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedProductId(p.id);
-                            }}
-                            className="text-left font-semibold text-[var(--text-primary)] hover:text-[var(--accent)] underline-offset-2 hover:underline cursor-pointer"
-                          >
-                            {resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedProductId(p.id);
+                              }}
+                              className={`text-left font-semibold underline-offset-2 hover:underline cursor-pointer whitespace-normal break-words ${
+                                isOutOfStock
+                                  ? 'text-red-700 hover:text-red-900 font-bold'
+                                  : 'text-[var(--text-primary)] hover:text-[var(--accent)]'
+                              }`}
+                            >
+                              {localizedName}
+                            </button>
+                            {isOutOfStock && (
+                              <span
+                                data-testid={`inventory-zero-badge-${p.id}`}
+                                className="inline-flex items-center px-1.5 py-0.5 rounded bg-red-100 text-red-800 border border-red-300 text-[10px] font-bold whitespace-nowrap"
+                              >
+                                {lang === 'bn' ? 'মজুদ ০' : 'Out of Stock'}
+                              </span>
+                            )}
+                          </div>
                         </td>
-                        <td className="py-2.5 px-4 text-[var(--text-secondary)]">
+                        <td
+                          className={`py-2.5 px-4 ${
+                            isOutOfStock ? 'text-red-700/90 font-medium' : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
                           {getUnitDisplayLabel(p.unit, lang)}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-mono-num">
+                        <td
+                          className={`py-2.5 px-4 text-right font-mono-num ${
+                            isOutOfStock ? 'text-red-700 font-bold' : ''
+                          }`}
+                        >
                           {formatNumber(st.quantity, lang)}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-mono-num">
+                        <td
+                          className={`py-2.5 px-4 text-right font-mono-num ${
+                            isOutOfStock ? 'text-red-700/90' : ''
+                          }`}
+                        >
                           {formatBDT(st.avgCost, lang)}
                         </td>
-                        <td className="py-2.5 px-4 text-right font-mono-num font-semibold">
+                        <td
+                          className={`py-2.5 px-4 text-right font-mono-num font-semibold ${
+                            isOutOfStock ? 'text-red-700' : ''
+                          }`}
+                        >
                           {formatBDT(st.totalValue, lang)}
                         </td>
                         <td
                           className="py-2.5 px-4 text-right whitespace-nowrap"
                           onClick={(e) => e.stopPropagation()}
                         >
+                          {onGoToPurchaseProduct && (
+                            <button
+                              type="button"
+                              data-testid={`inventory-purchase-product-${p.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onGoToPurchaseProduct(p.id);
+                              }}
+                              title={
+                                lang === 'bn'
+                                  ? `${localizedName} ক্রয় করুন`
+                                  : `Purchase / restock ${localizedName}`
+                              }
+                              aria-label={
+                                lang === 'bn'
+                                  ? `${localizedName} ক্রয় পেজে যান`
+                                  : `Go to purchase entry for ${localizedName}`
+                              }
+                              className="p-2 mr-0.5 rounded-lg text-emerald-700 hover:text-emerald-900 hover:bg-emerald-100/80 border border-transparent hover:border-emerald-300 cursor-pointer"
+                            >
+                              <Plus className="w-4 h-4 stroke-[2.5]" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               openEditModal(p);
                             }}
-                            aria-label={`${lang === 'bn' ? 'সম্পাদনা' : 'Edit'} ${resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')}`}
+                            aria-label={`${lang === 'bn' ? 'সম্পাদনা' : 'Edit'} ${localizedName}`}
                             className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
                           >
                             <Edit2 className="w-4 h-4" />
@@ -1007,7 +1069,7 @@ export const InventoryView: React.FC<Props> = ({
                               e.stopPropagation();
                               setDeletingProduct(p);
                             }}
-                            aria-label={`${lang === 'bn' ? 'মুছুন' : 'Delete'} ${resolveLocalizedRecordField(p.name, p.nameBn, lang, 'product')}`}
+                            aria-label={`${lang === 'bn' ? 'মুছুন' : 'Delete'} ${localizedName}`}
                             className="p-2 rounded-lg text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1024,10 +1086,19 @@ export const InventoryView: React.FC<Props> = ({
 
                   const expanded = isClusterExpanded(cluster.key);
                   const groupTitle = getGroupDisplayLabel(cluster, lang);
+                  const outOfStockCount = cluster.items.filter(
+                    (it) => it.stock.quantity <= 0.0001
+                  ).length;
 
                   return (
                     <React.Fragment key={cluster.key}>
-                      <tr className="bg-[var(--bg-subtle)]/75 hover:bg-[var(--bg-subtle)]">
+                      <tr
+                        className={
+                          outOfStockCount > 0
+                            ? 'bg-red-50/55 hover:bg-red-50/90 border-l-4 border-l-red-400'
+                            : 'bg-[var(--bg-subtle)]/75 hover:bg-[var(--bg-subtle)]'
+                        }
+                      >
                         <td colSpan={6} className="p-0">
                           <div className="flex items-center justify-between gap-2">
                             <button
@@ -1037,14 +1108,14 @@ export const InventoryView: React.FC<Props> = ({
                               onClick={() => toggleGroup(cluster.key)}
                               className="flex-1 min-w-0 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-left cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                             >
-                              <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
                                 <ChevronDown
                                   className={`w-4 h-4 shrink-0 text-[var(--accent-ink)] transition-transform duration-150 ${
                                     expanded ? 'rotate-0' : '-rotate-90'
                                   }`}
                                 />
                                 <Layers className="w-4 h-4 shrink-0 text-[var(--accent-ink)]" />
-                                <span className="font-bold text-sm text-[var(--text-primary)] truncate">
+                                <span className="font-bold text-sm text-[var(--text-primary)] whitespace-normal break-words">
                                   {groupTitle}
                                 </span>
                                 <span className="text-xs text-[var(--text-muted)] font-medium whitespace-nowrap tabular-nums">
@@ -1060,6 +1131,16 @@ export const InventoryView: React.FC<Props> = ({
                                       : ' · Custom'
                                     : ''}
                                 </span>
+                                {outOfStockCount > 0 && (
+                                  <span
+                                    data-testid={`group-zero-badge-${cluster.key}`}
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-red-100 text-red-800 border border-red-300 text-[10px] font-bold whitespace-nowrap"
+                                  >
+                                    {lang === 'bn'
+                                      ? `${formatNumber(outOfStockCount, lang)}টি মজুদ ০`
+                                      : `${outOfStockCount} out of stock`}
+                                  </span>
+                                )}
                               </div>
 
                               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono-num">

@@ -206,4 +206,120 @@ test('applyGlobalPartyUpdate propagates explicit Bangla *Bn fields across saved 
   assert.equal(entry?.addressBn, 'নতুন বাজার, কেরানীগঞ্জ');
 });
 
+test('deletePartyFromLedger deletes prospect without touching transactions', async () => {
+  const { deletePartyFromLedger } = await import('./partyDirectory.ts');
+  const ledger = createDemoLedger(new Date('2026-12-10T10:00:00Z'));
+  ledger.savedCustomers = [
+    ...(ledger.savedCustomers || []),
+    {
+      id: 'cust-prospect-del',
+      role: 'customer',
+      name: 'Prospect To Remove',
+      status: 'prospect',
+      updatedAt: '2026-12-09T10:00:00Z',
+    },
+  ];
+  const initialSalesCount = ledger.sales.length;
+  const res = deletePartyFromLedger(ledger, 'customer', 'Prospect To Remove');
+  assert.equal(res.removedTransactionCount, 0);
+  assert.deepEqual(res.removedIds, ['cust-prospect-del']);
+  assert.equal(res.nextLedger.sales.length, initialSalesCount);
+  assert.equal(
+    res.nextLedger.savedCustomers?.some((c) => c.id === 'cust-prospect-del'),
+    false
+  );
+  const dir = buildPartyDirectory(res.nextLedger, {
+    period: 'annual',
+    monthKey: '2026-12',
+    roleFilter: 'customer',
+  });
+  assert.equal(dir.some((p) => p.name === 'Prospect To Remove'), false);
+});
 
+test('deletePartyFromLedger cascades sales, AR settlements, and invoice registry entries for a customer', async () => {
+  const { deletePartyFromLedger } = await import('./partyDirectory.ts');
+  const ledger = createDemoLedger(new Date('2026-12-10T10:00:00Z'));
+  const targetSale = ledger.sales.find((s) => s.customerName === 'Nadia Traders');
+  assert.ok(targetSale);
+
+  ledger.savedCustomers = [
+    ...(ledger.savedCustomers || []),
+    {
+      id: 'cust-nadia-1',
+      role: 'customer',
+      name: 'Nadia Traders',
+      status: 'active',
+      updatedAt: '2026-12-09T10:00:00Z',
+    },
+  ];
+  ledger.settlements = [
+    ...ledger.settlements,
+    {
+      id: 'set-ar-nadia',
+      kind: 'ar',
+      referenceId: targetSale.id,
+      date: targetSale.date,
+      amount: 500,
+      accountId: 'cash',
+      createdAt: '2026-12-10T10:00:00Z',
+    },
+  ];
+  const regKey = `sale::biz_default::nadia traders::${targetSale.date}`;
+  ledger.invoiceRegistry = {
+    salesSeq: 1,
+    purchasesSeq: 0,
+    entries: {
+      [regKey]: {
+        invoiceNumber: 'INV-S-0001',
+        createdAt: '2026-12-08T10:00:00Z',
+        revisionCount: 0,
+      },
+    },
+  };
+
+  const res = deletePartyFromLedger(ledger, 'customer', 'nadia traders');
+  assert.ok(res.removedIds.includes('cust-nadia-1'));
+  assert.ok(res.removedIds.includes(targetSale.id));
+  assert.ok(res.removedIds.includes('set-ar-nadia'));
+  assert.equal(res.removedSettlementCount, 1);
+  assert.equal(res.nextLedger.sales.some((s) => s.customerName === 'Nadia Traders'), false);
+  assert.equal(res.nextLedger.settlements.some((st) => st.id === 'set-ar-nadia'), false);
+  assert.equal(res.nextLedger.invoiceRegistry?.entries[regKey], undefined);
+
+  const dir = buildPartyDirectory(res.nextLedger, {
+    period: 'annual',
+    monthKey: '2026-12',
+    roleFilter: 'customer',
+  });
+  assert.equal(dir.some((p) => p.name === 'Nadia Traders'), false);
+});
+
+test('deletePartyFromLedger cascades purchases and AP settlements for a supplier', async () => {
+  const { deletePartyFromLedger } = await import('./partyDirectory.ts');
+  const ledger = createDemoLedger(new Date('2026-12-10T10:00:00Z'));
+  const targetPur = ledger.purchases[0];
+  assert.ok(targetPur);
+  ledger.settlements = [
+    ...ledger.settlements,
+    {
+      id: 'set-ap-del',
+      kind: 'ap',
+      referenceId: targetPur.id,
+      date: targetPur.date,
+      amount: 1000,
+      accountId: 'cash',
+      createdAt: '2026-12-10T10:00:00Z',
+    },
+  ];
+
+  const res = deletePartyFromLedger(ledger, 'supplier', targetPur.supplierName);
+  assert.ok(res.removedTransactionCount >= 1);
+  assert.ok(res.removedIds.includes(targetPur.id));
+  assert.ok(res.removedIds.includes('set-ap-del'));
+  const dir = buildPartyDirectory(res.nextLedger, {
+    period: 'annual',
+    monthKey: '2026-12',
+    roleFilter: 'supplier',
+  });
+  assert.equal(dir.some((p) => p.name === targetPur.supplierName), false);
+});

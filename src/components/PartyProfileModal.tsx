@@ -10,6 +10,7 @@ import {
   Minimize2,
   Pencil,
   Phone,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ import { normalizePartyKey } from '../utils/invoice';
 import type { GlobalPartyEditPayload } from '../utils/partyDirectory';
 import { getUnitDisplayLabel } from '../utils/units';
 import { CardBrushAccents } from './BrandDecoration';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DismissibleOverlay } from './DismissibleOverlay';
 import { EditPartyModal } from './EditPartyModal';
 
@@ -37,6 +39,7 @@ interface Props {
   partyName: string;
   lang: Language;
   onUpdatePartyProfile?: (payload: GlobalPartyEditPayload) => void;
+  onDeleteParty?: (role: 'customer' | 'supplier', partyName: string) => void;
   onRename?: (nextPartyName: string) => void;
   onClose: () => void;
 }
@@ -48,6 +51,7 @@ export const PartyProfileModal: React.FC<Props> = ({
   partyName,
   lang,
   onUpdatePartyProfile,
+  onDeleteParty,
   onRename,
   onClose,
 }) => {
@@ -56,6 +60,7 @@ export const PartyProfileModal: React.FC<Props> = ({
   const [fullHistoryMode, setFullHistoryMode] = useState(false);
   const [ledgerCollapsed, setLedgerCollapsed] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const statement = useMemo(
     () => buildPartyLedgerStatement(ledger, role, partyName),
@@ -278,6 +283,17 @@ export const PartyProfileModal: React.FC<Props> = ({
                         <span>{lang === 'bn' ? 'এডিট' : 'Edit'}</span>
                       </button>
                     )}
+                    {onDeleteParty && (
+                      <button
+                        type="button"
+                        data-testid="party-profile-delete-btn-mobile"
+                        onClick={() => setConfirmDeleteOpen(true)}
+                        aria-label={lang === 'bn' ? 'প্রোফাইল মুছে ফেলুন' : 'Delete party'}
+                        className="min-w-[32px] min-h-[32px] rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={onClose}
@@ -361,6 +377,18 @@ export const PartyProfileModal: React.FC<Props> = ({
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   <span>{lang === 'bn' ? 'প্রোফাইল এডিট' : 'Edit Profile'}</span>
+                </button>
+              )}
+              {onDeleteParty && (
+                <button
+                  type="button"
+                  data-testid="party-profile-delete-btn"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  aria-label={lang === 'bn' ? 'মুছে ফেলুন' : 'Delete party'}
+                  className="min-h-[34px] px-3 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{lang === 'bn' ? 'মুছে ফেলুন' : 'Delete'}</span>
                 </button>
               )}
               <button
@@ -864,6 +892,26 @@ export const PartyProfileModal: React.FC<Props> = ({
           onClose={() => setShowEditModal(false)}
         />
       )}
+
+      <ConfirmDeleteModal
+        open={confirmDeleteOpen}
+        lang={lang}
+        message={
+          buySellRecords.length > 0
+            ? lang === 'bn'
+              ? `"${displayPartyName}" এবং এর সাথে যুক্ত ${formatNumber(buySellRecords.length, lang)}টি লেনদেন স্থায়ীভাবে মুছে ফেলতে চান?`
+              : `Delete "${displayPartyName}" and its ${buySellRecords.length} linked transaction${buySellRecords.length === 1 ? '' : 's'}?`
+            : lang === 'bn'
+            ? `"${displayPartyName}" স্থায়ীভাবে মুছে ফেলতে চান?`
+            : `Delete "${displayPartyName}"?`
+        }
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false);
+          onDeleteParty?.(role, effectiveName);
+          onClose();
+        }}
+      />
     </DismissibleOverlay>
   );
 };

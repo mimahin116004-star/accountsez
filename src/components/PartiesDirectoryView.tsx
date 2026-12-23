@@ -12,6 +12,7 @@ import {
   Search,
   Star,
   Tag,
+  Trash2,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ import {
   type StarRank,
 } from '../utils/partyDirectory';
 import { CardBrushAccents } from './BrandDecoration';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { EditPartyModal } from './EditPartyModal';
 import { PartyProfileModal } from './PartyProfileModal';
 
@@ -39,6 +41,7 @@ interface Props {
   selectedMonth: string;
   lang: Language;
   onUpdatePartyProfile: (payload: GlobalPartyEditPayload) => void;
+  onDeleteParty?: (role: 'customer' | 'supplier', partyName: string) => void;
 }
 
 const StarTierBadge: React.FC<{ starRank: StarRank; lang: Language }> = ({ starRank, lang }) => {
@@ -93,6 +96,7 @@ export const PartiesDirectoryView: React.FC<Props> = ({
   selectedMonth,
   lang,
   onUpdatePartyProfile,
+  onDeleteParty,
 }) => {
   const [rankingPeriod, setRankingPeriod] = useState<RankingPeriod>('monthly');
   const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'supplier' | 'factory'>('all');
@@ -107,6 +111,7 @@ export const PartiesDirectoryView: React.FC<Props> = ({
     role: 'customer' | 'supplier';
     name: string;
   } | null>(null);
+  const [pendingDeleteParty, setPendingDeleteParty] = useState<PartyDirectoryRecord | null>(null);
 
   const targetMonth = useMemo(
     () => selectedMonth || getDhakaMonthKey(),
@@ -703,6 +708,22 @@ export const PartiesDirectoryView: React.FC<Props> = ({
                             <span>{lang === 'bn' ? 'খতিয়ান' : 'Ledger'}</span>
                             <ArrowUpRight className="w-3.5 h-3.5" />
                           </button>
+                          {onDeleteParty && (
+                            <button
+                              type="button"
+                              data-testid={`party-delete-btn-${rec.name}`}
+                              onClick={() => setPendingDeleteParty(rec)}
+                              aria-label={
+                                lang === 'bn'
+                                  ? `${resolveLocalizedRecordField(rec.name, rec.nameBn, lang, 'person')} মুছে ফেলুন`
+                                  : `Delete ${rec.name}`
+                              }
+                              title={lang === 'bn' ? 'মুছে ফেলুন' : 'Delete'}
+                              className="min-w-[32px] min-h-[32px] px-2 rounded-lg border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 inline-flex items-center justify-center cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -733,12 +754,66 @@ export const PartiesDirectoryView: React.FC<Props> = ({
           partyName={ledgerParty.name}
           lang={lang}
           onUpdatePartyProfile={onUpdatePartyProfile}
+          onDeleteParty={
+            onDeleteParty
+              ? (r, name) => {
+                  onDeleteParty(r, name);
+                  setLedgerParty(null);
+                }
+              : undefined
+          }
           onRename={(nextName) =>
             setLedgerParty((prev) => (prev ? { ...prev, name: nextName } : null))
           }
           onClose={() => setLedgerParty(null)}
         />
       )}
+
+      <ConfirmDeleteModal
+        open={pendingDeleteParty !== null}
+        lang={lang}
+        message={
+          pendingDeleteParty
+            ? (() => {
+                const displayName = resolveLocalizedRecordField(
+                  pendingDeleteParty.name,
+                  pendingDeleteParty.nameBn,
+                  lang,
+                  pendingDeleteParty.role === 'supplier' &&
+                    pendingDeleteParty.sourceType === 'factory'
+                    ? 'business'
+                    : 'person'
+                );
+                const roleText =
+                  pendingDeleteParty.role === 'customer'
+                    ? lang === 'bn'
+                      ? 'ক্রেতা'
+                      : 'customer'
+                    : pendingDeleteParty.sourceType === 'factory'
+                    ? lang === 'bn'
+                      ? 'কারখানা'
+                      : 'factory'
+                    : lang === 'bn'
+                    ? 'সরবরাহকারী'
+                    : 'supplier';
+                if (pendingDeleteParty.transactionCount > 0) {
+                  return lang === 'bn'
+                    ? `"${displayName}" (${roleText}) এবং এর সাথে যুক্ত ${formatNumber(pendingDeleteParty.transactionCount, lang)}টি লেনদেন স্থায়ীভাবে মুছে ফেলতে চান?`
+                    : `Delete ${roleText} "${displayName}" and its ${pendingDeleteParty.transactionCount} linked transaction${pendingDeleteParty.transactionCount === 1 ? '' : 's'}?`;
+                }
+                return lang === 'bn'
+                  ? `"${displayName}" (${roleText}) স্থায়ীভাবে মুছে ফেলতে চান?`
+                  : `Delete ${roleText} "${displayName}"?`;
+              })()
+            : ''
+        }
+        onCancel={() => setPendingDeleteParty(null)}
+        onConfirm={() => {
+          if (!pendingDeleteParty || !onDeleteParty) return;
+          onDeleteParty(pendingDeleteParty.role, pendingDeleteParty.name);
+          setPendingDeleteParty(null);
+        }}
+      />
     </div>
   );
 };
